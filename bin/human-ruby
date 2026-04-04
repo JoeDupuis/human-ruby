@@ -4,6 +4,8 @@ $LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
 
 require "bytecode_parser"
 require "instruction_generator"
+require "spreadsheet_instruction_generator"
+require "spreadsheet_bridge"
 require "answer_reader"
 require "optparse"
 
@@ -33,6 +35,7 @@ class HumanRubyCLI
   def parse_compile_options
     parser = OptionParser.new do |opts|
       opts.on("-o", "--output FILE", "Output file path") { |f| @options[:output] = f }
+      opts.on("--xlsx", "Generate spreadsheet instead of markdown") { @options[:xlsx] = true }
       opts.on("--inputs VALS", "Comma-separated input values") { |v| @options[:inputs] = v.split(",") }
       opts.on("--optimize", "Enable mruby compiler optimizations") { @options[:optimize] = true }
     end
@@ -53,16 +56,34 @@ class HumanRubyCLI
   end
 
   def compile
+    if @options[:xlsx]
+      compile_xlsx
+    else
+      compile_markdown
+    end
+  end
+
+  def compile_markdown
     worksheet = generate_worksheet
-    output_path = @options[:output] || default_worksheet_path
+    output_path = @options[:output] || default_worksheet_path(".md")
     dir = File.dirname(output_path)
     Dir.mkdir(dir) unless Dir.exist?(dir)
     File.write(output_path, worksheet)
     puts output_path
   end
 
+  def compile_xlsx
+    irep = BytecodeParser.new(@source, optimize: !!@options[:optimize]).parse
+    inputs = @options[:inputs] || []
+    output_path = @options[:output] || default_worksheet_path(".xlsx")
+    dir = File.dirname(output_path)
+    Dir.mkdir(dir) unless Dir.exist?(dir)
+    SpreadsheetBridge.new(irep, inputs: inputs, output_path: output_path).generate
+    puts output_path
+  end
+
   def run_program
-    output_path = default_worksheet_path
+    output_path = default_worksheet_path(".md")
     dir = File.dirname(output_path)
     Dir.mkdir(dir) unless Dir.exist?(dir)
 
@@ -96,9 +117,9 @@ class HumanRubyCLI
     InstructionGenerator.new(irep, inputs: inputs).generate
   end
 
-  def default_worksheet_path
+  def default_worksheet_path(ext = ".md")
     basename = File.basename(@source, File.extname(@source))
-    File.join("worksheets", "#{basename}_worksheet.md")
+    File.join("worksheets", "#{basename}_worksheet#{ext}")
   end
 end
 
