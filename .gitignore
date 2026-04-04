@@ -1,0 +1,4 @@
+tmp/
+*.mrb
+mruby
+worktrees/

@@ -1,0 +1,105 @@
+#!/usr/bin/env ruby
+
+$LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
+
+require "bytecode_parser"
+require "instruction_generator"
+require "answer_reader"
+require "optparse"
+
+class HumanRubyCLI
+  def initialize(args)
+    @args = args
+    @options = {}
+  end
+
+  def run
+    command = @args.shift
+
+    case command
+    when "compile"
+      parse_compile_options
+      compile
+    when "run"
+      parse_run_options
+      run_program
+    else
+      abort "Usage: human-ruby <compile|run> program.rb [options]"
+    end
+  end
+
+  private
+
+  def parse_compile_options
+    parser = OptionParser.new do |opts|
+      opts.on("-o", "--output FILE", "Output file path") { |f| @options[:output] = f }
+      opts.on("--inputs VALS", "Comma-separated input values") { |v| @options[:inputs] = v.split(",") }
+      opts.on("--optimize", "Enable mruby compiler optimizations") { @options[:optimize] = true }
+    end
+    parser.parse!(@args)
+    @source = @args.shift
+    abort "Usage: human-ruby compile program.rb [-o output.md]" unless @source
+  end
+
+  def parse_run_options
+    parser = OptionParser.new do |opts|
+      opts.on("--inputs VALS", "Comma-separated input values") { |v| @options[:inputs] = v.split(",") }
+      opts.on("--auto", "Skip waiting, read immediately") { @options[:auto] = true }
+      opts.on("--optimize", "Enable mruby compiler optimizations") { @options[:optimize] = true }
+    end
+    parser.parse!(@args)
+    @source = @args.shift
+    abort "Usage: human-ruby run program.rb [--inputs a,b,c] [--auto]" unless @source
+  end
+
+  def compile
+    worksheet = generate_worksheet
+    output_path = @options[:output] || default_worksheet_path
+    dir = File.dirname(output_path)
+    Dir.mkdir(dir) unless Dir.exist?(dir)
+    File.write(output_path, worksheet)
+    puts output_path
+  end
+
+  def run_program
+    output_path = default_worksheet_path
+    dir = File.dirname(output_path)
+    Dir.mkdir(dir) unless Dir.exist?(dir)
+
+    unless File.exist?(output_path)
+      worksheet = generate_worksheet
+      File.write(output_path, worksheet)
+      puts "Worksheet generated at: #{output_path}"
+    end
+
+    if @options[:auto]
+      reader = AnswerReader.new(File.read(output_path))
+      puts reader.output
+      return
+    end
+
+    puts "Waiting for worksheet completion..."
+    done_path = output_path.sub(/\.md$/, ".done")
+    loop do
+      if File.exist?(done_path)
+        reader = AnswerReader.new(File.read(output_path))
+        puts reader.output
+        break
+      end
+      sleep 2
+    end
+  end
+
+  def generate_worksheet
+    irep = BytecodeParser.new(@source, optimize: !!@options[:optimize]).parse
+    inputs = @options[:inputs] || []
+    InstructionGenerator.new(irep, inputs: inputs).generate
+  end
+
+  def default_worksheet_path
+    basename = File.basename(@source, File.extname(@source))
+    File.join("worksheets", "#{basename}_worksheet.md")
+  end
+end
+
+HumanRubyCLI.new(ARGV.dup).run
