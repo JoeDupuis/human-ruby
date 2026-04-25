@@ -19,13 +19,12 @@ class BytecodeParser
   private
 
   def compile
-    tmp_dir = File.join(File.dirname(__FILE__), "..", "tmp")
-    Dir.mkdir(tmp_dir) unless Dir.exist?(tmp_dir)
-    tmpfile = Tempfile.new(["mruby_out", ".mrb"], tmp_dir)
+    tmpfile = Tempfile.new(["mruby_out", ".mrb"])
     args = [MRBC_PATH, "--verbose"]
     args << "--no-optimize" unless @optimize
     args.push("-o", tmpfile.path, @source_path)
     output, _status = Open3.capture2e(*args)
+    tmpfile.close
     tmpfile.unlink
     output
   end

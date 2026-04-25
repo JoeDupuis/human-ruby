@@ -8,6 +8,7 @@ require "spreadsheet_instruction_generator"
 require "spreadsheet_bridge"
 require "answer_reader"
 require "optparse"
+require "fileutils"
 
 class HumanRubyCLI
   def initialize(args)
@@ -34,18 +35,19 @@ class HumanRubyCLI
 
   def parse_compile_options
     parser = OptionParser.new do |opts|
-      opts.on("-o", "--output FILE", "Output file path") { |f| @options[:output] = f }
-      opts.on("--xlsx", "Generate spreadsheet instead of markdown") { @options[:xlsx] = true }
+      opts.on("-o", "--output FILE", "Output file path (default: ./<name>.xlsx)") { |f| @options[:output] = f }
+      opts.on("--md", "Generate a markdown worksheet instead of an xlsx spreadsheet") { @options[:md] = true }
       opts.on("--inputs VALS", "Comma-separated input values") { |v| @options[:inputs] = v.split(",") }
       opts.on("--optimize", "Enable mruby compiler optimizations") { @options[:optimize] = true }
     end
     parser.parse!(@args)
     @source = @args.shift
-    abort "Usage: human-ruby compile program.rb [-o output.md]" unless @source
+    abort "Usage: human-ruby compile program.rb [-o output.xlsx] [--md]" unless @source
   end
 
   def parse_run_options
     parser = OptionParser.new do |opts|
+      opts.on("-o", "--output FILE", "Output file path (default: ./<name>.md)") { |f| @options[:output] = f }
       opts.on("--inputs VALS", "Comma-separated input values") { |v| @options[:inputs] = v.split(",") }
       opts.on("--auto", "Skip waiting, read immediately") { @options[:auto] = true }
       opts.on("--optimize", "Enable mruby compiler optimizations") { @options[:optimize] = true }
@@ -56,40 +58,35 @@ class HumanRubyCLI
   end
 
   def compile
-    if @options[:xlsx]
-      compile_xlsx
-    else
+    if @options[:md]
       compile_markdown
+    else
+      compile_xlsx
     end
   end
 
   def compile_markdown
-    worksheet = generate_worksheet
-    output_path = @options[:output] || default_worksheet_path(".md")
-    dir = File.dirname(output_path)
-    Dir.mkdir(dir) unless Dir.exist?(dir)
-    File.write(output_path, worksheet)
+    output_path = @options[:output] || default_output_path(".md")
+    ensure_dir(output_path)
+    File.write(output_path, generate_worksheet)
     puts output_path
   end
 
   def compile_xlsx
     irep = BytecodeParser.new(@source, optimize: !!@options[:optimize]).parse
     inputs = @options[:inputs] || []
-    output_path = @options[:output] || default_worksheet_path(".xlsx")
-    dir = File.dirname(output_path)
-    Dir.mkdir(dir) unless Dir.exist?(dir)
+    output_path = @options[:output] || default_output_path(".xlsx")
+    ensure_dir(output_path)
     SpreadsheetBridge.new(irep, inputs: inputs, output_path: output_path).generate
     puts output_path
   end
 
   def run_program
-    output_path = default_worksheet_path(".md")
-    dir = File.dirname(output_path)
-    Dir.mkdir(dir) unless Dir.exist?(dir)
+    output_path = @options[:output] || default_output_path(".md")
+    ensure_dir(output_path)
 
     unless File.exist?(output_path)
-      worksheet = generate_worksheet
-      File.write(output_path, worksheet)
+      File.write(output_path, generate_worksheet)
       puts "Worksheet generated at: #{output_path}"
     end
 
@@ -100,7 +97,7 @@ class HumanRubyCLI
     end
 
     puts "Waiting for worksheet completion..."
-    done_path = output_path.sub(/\.md$/, ".done")
+    done_path = "#{output_path.sub(/\.[^.\/]+$/, "")}.done"
     loop do
       if File.exist?(done_path)
         reader = AnswerReader.new(File.read(output_path))
@@ -117,9 +114,15 @@ class HumanRubyCLI
     InstructionGenerator.new(irep, inputs: inputs).generate
   end
 
-  def default_worksheet_path(ext = ".md")
+  def default_output_path(ext)
     basename = File.basename(@source, File.extname(@source))
-    File.join("worksheets", "#{basename}_worksheet#{ext}")
+    "./#{basename}#{ext}"
+  end
+
+  def ensure_dir(path)
+    dir = File.dirname(path)
+    return if dir.empty? || dir == "." || Dir.exist?(dir)
+    FileUtils.mkdir_p(dir)
   end
 end
 

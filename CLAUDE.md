@@ -12,4 +12,6 @@ The mruby source lives at `/Users/joedupuis/workspace/mruby`. Use it as referenc
 
 ## Temp Files
 
-Always use `./tmp/` for temporary files (e.g., mrbc output, test artifacts). Do NOT use `$TMPDIR` or `Dir.tmpdir` — those resolve to system paths outside the sandbox and will trigger permission prompts. When using `Tempfile.new`, pass `./tmp/` as the second argument.
+For your own scratch files (test scripts, sample programs, debug artifacts) use `./tmp/` — it's gitignored and always sandbox-writable.
+
+Runtime code (anything shipped in `lib/` or `bin/`) should use the system temp dir via `Tempfile.new` or `Dir.tmpdir`. The sandbox maps `TMPDIR` to a writable location, so this works fine in dev too.
