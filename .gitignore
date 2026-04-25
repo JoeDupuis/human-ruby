@@ -2,3 +2,5 @@ tmp/
 *.mrb
 mruby
 worktrees/
+testprogram.*
+~$*
