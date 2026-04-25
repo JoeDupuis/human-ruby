@@ -39,6 +39,7 @@ class HumanRubyCLI
       opts.on("--md", "Generate a markdown worksheet instead of an xlsx spreadsheet") { @options[:md] = true }
       opts.on("--inputs VALS", "Comma-separated input values") { |v| @options[:inputs] = v.split(",") }
       opts.on("--optimize", "Enable mruby compiler optimizations") { @options[:optimize] = true }
+      opts.on("--open", "Open the output file after generating") { @options[:open] = true }
     end
     parser.parse!(@args)
     @source = @args.shift
@@ -51,6 +52,7 @@ class HumanRubyCLI
       opts.on("--inputs VALS", "Comma-separated input values") { |v| @options[:inputs] = v.split(",") }
       opts.on("--auto", "Skip waiting, read immediately") { @options[:auto] = true }
       opts.on("--optimize", "Enable mruby compiler optimizations") { @options[:optimize] = true }
+      opts.on("--open", "Open the worksheet after generating") { @options[:open] = true }
     end
     parser.parse!(@args)
     @source = @args.shift
@@ -70,6 +72,7 @@ class HumanRubyCLI
     ensure_dir(output_path)
     File.write(output_path, generate_worksheet)
     puts output_path
+    open_file(output_path) if @options[:open]
   end
 
   def compile_xlsx
@@ -79,6 +82,7 @@ class HumanRubyCLI
     ensure_dir(output_path)
     SpreadsheetBridge.new(irep, inputs: inputs, output_path: output_path).generate
     puts output_path
+    open_file(output_path) if @options[:open]
   end
 
   def run_program
@@ -89,6 +93,8 @@ class HumanRubyCLI
       File.write(output_path, generate_worksheet)
       puts "Worksheet generated at: #{output_path}"
     end
+
+    open_file(output_path) if @options[:open]
 
     if @options[:auto]
       reader = AnswerReader.new(File.read(output_path))
@@ -123,6 +129,15 @@ class HumanRubyCLI
     dir = File.dirname(path)
     return if dir.empty? || dir == "." || Dir.exist?(dir)
     FileUtils.mkdir_p(dir)
+  end
+
+  def open_file(path)
+    opener = case RUBY_PLATFORM
+    when /darwin/ then "open"
+    when /mswin|mingw|cygwin/ then "start"
+    else "xdg-open"
+    end
+    system(opener, path)
   end
 end
 
