@@ -64,13 +64,26 @@ def write_reference_table(ws, row, refs):
     return row
 
 
+def box_label_text(box, key):
+    label = f"Box {box[key]}"
+    if box.get("label"):
+        label += f" ({box['label']})"
+    return label
+
+
 def build_main_sheet(wb, data):
     ws = wb.active
     ws.title = "Main"
 
-    ws.column_dimensions["A"].width = 10
-    ws.column_dimensions["B"].width = 18
-    ws.column_dimensions["C"].width = 25
+    boxes = data["main"]["boxes"]
+    max_box_chars = max((len(box_label_text(b, "number")) for b in boxes), default=8)
+    a_width = 8
+    b_width = max(18, min(45, max_box_chars + 2 - a_width))
+    c_width = 25
+    ws.column_dimensions["A"].width = a_width
+    ws.column_dimensions["B"].width = b_width
+    ws.column_dimensions["C"].width = c_width
+    instr_chars = max(20, b_width + c_width - 7)
 
     row = 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
@@ -98,12 +111,23 @@ def build_main_sheet(wb, data):
     style_cell(ws, row, 1, "YOUR BOXES", font=SECTION_FONT)
     row += 1
 
-    write_table_header(ws, row, ["Box", "Label", "Value"])
+    header_font = Font(name="Arial", bold=True, size=11)
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=2)
+    style_cell(ws, row, 1, "Box", font=header_font, fill=GREY, border=THIN_BORDER,
+               alignment=Alignment(horizontal="center"))
+    ws.cell(row=row, column=2).fill = GREY
+    ws.cell(row=row, column=2).border = THIN_BORDER
+    style_cell(ws, row, 3, "Value", font=header_font, fill=GREY, border=THIN_BORDER,
+               alignment=Alignment(horizontal="center"))
     row += 1
-    for box in data["main"]["boxes"]:
-        style_cell(ws, row, 1, f"Box {box['number']}", font=NORMAL_FONT, fill=GREY, border=THIN_BORDER)
-        style_cell(ws, row, 2, box["label"], font=NORMAL_FONT, fill=GREY, border=THIN_BORDER)
-        style_cell(ws, row, 3, "", font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER)
+    for box in boxes:
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=2)
+        style_cell(ws, row, 1, box_label_text(box, "number"), font=NORMAL_FONT, fill=GREY,
+                   border=THIN_BORDER, alignment=WRAP_ALIGNMENT)
+        ws.cell(row=row, column=2).fill = GREY
+        ws.cell(row=row, column=2).border = THIN_BORDER
+        style_cell(ws, row, 3, "", font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER,
+                   alignment=WRAP_ALIGNMENT)
         row += 1
 
     refs = data["main"]["references"]
@@ -149,7 +173,7 @@ def build_main_sheet(wb, data):
         style_cell(ws, row, 1, note, font=ITALIC_FONT, alignment=WRAP_ALIGNMENT)
         row += 1
 
-    row = write_steps(ws, row, data["main"]["steps"], instr_col_width=38, instr_end_col=3)
+    row = write_steps(ws, row, data["main"]["steps"], instr_col_width=instr_chars, instr_end_col=3)
     return ws
 
 
@@ -196,7 +220,9 @@ def build_recipe_card_sheet(wb, card, has_things):
         sheet_name = sheet_name[:28] + "..."
     ws = wb.create_sheet(title=sheet_name)
 
-    ws.column_dimensions["A"].width = 12
+    boxes = card.get("boxes", [])
+    max_box_chars = max((len(box_label_text(b, "letter")) for b in boxes), default=8)
+    ws.column_dimensions["A"].width = max(12, min(40, max_box_chars + 2))
     ws.column_dimensions["B"].width = 80
 
     row = 1
@@ -240,8 +266,10 @@ def build_recipe_card_sheet(wb, card, has_things):
             box_label = f"Box {box['letter']}"
             if label:
                 box_label += f" ({label})"
-            style_cell(ws, row, 1, box_label, font=NORMAL_FONT, fill=GREY, border=THIN_BORDER)
-            style_cell(ws, row, 2, "", font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER)
+            style_cell(ws, row, 1, box_label, font=NORMAL_FONT, fill=GREY, border=THIN_BORDER,
+                       alignment=WRAP_ALIGNMENT)
+            style_cell(ws, row, 2, "", font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER,
+                       alignment=WRAP_ALIGNMENT)
             row += 1
 
     refs = card.get("references", [])
