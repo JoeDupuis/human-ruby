@@ -549,7 +549,7 @@ class InstructionGenerator
       load_int(args[0], extract_int(args[1..], inst[:comment]))
 
     when "LOADNIL"
-      step("Clear", "Write **nothing** in #{box_name(args[0])}.")
+      step("Clear", "Clear #{box_name(args[0])} (if not empty).")
     when "LOADTRUE"
       step("", "Write **true** in #{box_name(args[0])}.")
     when "LOADFALSE"

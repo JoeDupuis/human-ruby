@@ -149,21 +149,42 @@ def build_main_sheet(wb, data):
         style_cell(ws, row, 1, note, font=ITALIC_FONT, alignment=WRAP_ALIGNMENT)
         row += 1
 
-    row = write_steps(ws, row, data["main"]["steps"], instr_col_width=80)
+    row = write_steps(ws, row, data["main"]["steps"], instr_col_width=38, instr_end_col=3)
     return ws
 
 
-def write_steps(ws, row, steps, instr_col_width=80, col_start=1):
+def estimate_wrapped_lines(text, col_width):
+    if not text:
+        return 1
+    total = 0
+    for line in text.split("\n"):
+        if not line:
+            total += 1
+        else:
+            total += -(-len(line) // col_width)
+    return max(total, 1)
+
+
+def write_steps(ws, row, steps, instr_col_width=80, col_start=1, instr_end_col=None):
+    instr_col = col_start + 1
+    end_col = instr_end_col if instr_end_col is not None else instr_col
     write_table_header(ws, row, ["Step", "Instruction"], col_start)
+    if end_col > instr_col:
+        ws.merge_cells(start_row=row, start_column=instr_col, end_row=row, end_column=end_col)
     row += 1
     for s in steps:
         body = s.get("body", "")
         style_cell(ws, row, col_start, str(s["num"]), font=SMALL_FONT, fill=GREY, border=THIN_BORDER,
                    alignment=Alignment(horizontal="center", vertical="top"))
-        style_cell(ws, row, col_start + 1, body, font=NORMAL_FONT, fill=WHITE, border=THIN_BORDER,
+        style_cell(ws, row, instr_col, body, font=NORMAL_FONT, fill=WHITE, border=THIN_BORDER,
                    alignment=WRAP_ALIGNMENT)
-        lines = len(body) // instr_col_width + 1
-        ws.row_dimensions[row].height = max(15, lines * 15)
+        if end_col > instr_col:
+            ws.merge_cells(start_row=row, start_column=instr_col, end_row=row, end_column=end_col)
+            for c in range(instr_col + 1, end_col + 1):
+                ws.cell(row=row, column=c).fill = WHITE
+                ws.cell(row=row, column=c).border = THIN_BORDER
+        lines = estimate_wrapped_lines(body, instr_col_width)
+        ws.row_dimensions[row].height = max(18, lines * 16 + 4)
         row += 1
     return row
 
@@ -251,7 +272,7 @@ def build_recipe_card_sheet(wb, card, has_things):
         style_cell(ws, row, 1, note, font=ITALIC_FONT, alignment=WRAP_ALIGNMENT)
         row += 1
 
-    row = write_steps(ws, row, card["steps"], instr_col_width=80)
+    row = write_steps(ws, row, card["steps"], instr_col_width=70)
 
     row += 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=2)
