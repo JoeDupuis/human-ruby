@@ -52,5 +52,11 @@ module Opcodes
     def render
       raise NotImplementedError, "#{self.class} must implement #render"
     end
+
+    def reg_at(reg, offset)
+      m = reg.to_s.match(/^R(\d+)$/)
+      raise "expected register, got #{reg.inspect}" unless m
+      "R#{m[1].to_i + offset}"
+    end
   end
 end
