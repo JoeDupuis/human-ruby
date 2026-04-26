@@ -1,0 +1,10 @@
+module Opcodes
+  class Alias < Opcode
+    handles "ALIAS"
+    description "Alias one method name to another on the target class (the class currently being opened): `alias new old`."
+
+    def render
+      "On the target class (the class currently being opened), make #{args[0]} an alias for #{args[1]}."
+    end
+  end
+end
