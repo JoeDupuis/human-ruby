@@ -1,0 +1,10 @@
+module Opcodes
+  class Loadi2 < Opcode
+    handles "LOADI_2"
+    description "Set the target register to the integer 2."
+
+    def render
+      "Set #{args[0]} to 2."
+    end
+  end
+end
