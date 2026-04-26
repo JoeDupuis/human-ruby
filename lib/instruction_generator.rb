@@ -25,19 +25,6 @@ class InstructionGenerator
     build_recipe_cards
   end
 
-  def generate
-    @current_irep = @irep
-    @current_section = nil
-    @class_in_reg = {}
-    parts = []
-    parts << "# Task Sheet"
-    parts << how_this_works
-    parts << workspace_parts
-    parts << main_steps
-    parts << recipe_cards_section if @recipe_cards.any?
-    parts.compact.join("\n\n")
-  end
-
   private
 
   def build_sections(irep, parent_class: nil)
@@ -145,160 +132,10 @@ class InstructionGenerator
     @sections.any? { |s| s[:title] == "Class: #{name}" || s[:title] == "Module: #{name}" }
   end
 
-  def how_this_works
-    has_refs = @irep[:pools].any? || @recipe_cards.any? { |c| c[:irep][:pools].any? }
-    has_iv = all_irep_instructions.any? { |i| %w[GETIV SETIV].include?(i[:op]) }
-
-    lines = []
-    lines << "## How This Works"
-    lines << "You're going to follow numbered steps. Each step tells you exactly what to do."
-    lines << ""
-    lines << "- You have numbered **Boxes** (like mailboxes). Each box holds one value."
-    lines << "- There's a **Reference Sheet** with fixed values you can look up." if has_refs
-    lines << "- There are **Recipe Cards** at the back — you only use them when a step tells you to." if @recipe_cards.any?
-    lines << "- There's an **Output Sheet** where you write down results to show."
-    lines << "- Some steps create **Things** — each Thing gets its own **Properties Sheet** where you track its details." if has_iv
-    lines << "- The word **nothing** means empty/no value."
-    lines.join("\n")
-  end
-
   def all_irep_instructions
     result = @irep[:instructions].dup
     @sections.each { |s| result.concat(s[:irep][:instructions]) }
     result
-  end
-
-  def workspace_parts
-    parts = []
-    parts << boxes_table
-    parts << reference_sheet if @current_irep[:pools].any?
-    parts << "## Output Sheet\n(Write here when a step tells you to display something)"
-    parts << input_section if @inputs.any?
-    parts.join("\n\n")
-  end
-
-  def boxes_table
-    lines = ["## Your Boxes", "| Box | Label | Value |", "|-----|-------|-------|"]
-    (1...@current_irep[:nregs]).each do |i|
-      label = @current_irep[:local_vars][i] || ""
-      lines << "| Box #{i} | #{label} | |"
-    end
-    lines.join("\n")
-  end
-
-  def reference_sheet
-    lines = ["## Reference Sheet", "| # | Value |", "|---|-------|"]
-    @current_irep[:pools].each_with_index do |val, i|
-      lines << "| Ref #{i + 1} | #{display_pool_value(val)} |"
-    end
-    lines.join("\n")
-  end
-
-  def recipe_card_boxes_table
-    lines = ["| Box | Label | Value |", "|-----|-------|-------|"]
-    (1...@current_irep[:nregs]).each do |i|
-      letter = LETTERS[i - 1]
-      label = @current_irep[:local_vars][i] || ""
-      lines << "| Box #{letter} | #{label} | |"
-    end
-    lines.join("\n")
-  end
-
-  def recipe_card_reference_sheet
-    return nil unless @current_irep[:pools].any?
-    lines = ["**Reference Sheet for this Recipe Card:**", "| # | Value |", "|---|-------|"]
-    @current_irep[:pools].each_with_index do |val, i|
-      lines << "| Ref #{i + 1} | #{display_pool_value(val)} |"
-    end
-    lines.join("\n")
-  end
-
-  def input_section
-    lines = ["## Input Values", "(Pre-filled input values, used in order when an INPUT step appears)"]
-    @inputs.each_with_index do |val, i|
-      lines << "#{i + 1}. #{val.inspect}"
-    end
-    lines.join("\n")
-  end
-
-  def main_steps
-    steps, addr_to_step = build_steps
-    lines = ["## Steps"]
-
-    error_handling_notes(addr_to_step).each do |note|
-      lines << ""
-      lines << note
-    end
-
-    steps.each do |s|
-      lines << ""
-      if s[:title] && !s[:title].empty?
-        lines << "### Step #{s[:num]}: #{s[:title]}"
-      else
-        lines << "### Step #{s[:num]}"
-      end
-      lines << s[:body]
-    end
-    lines.join("\n")
-  end
-
-  def recipe_cards_section
-    return nil if @recipe_cards.empty?
-    parts = ["---\n\n## Recipe Cards"]
-    @recipe_cards.each do |card|
-      @current_irep = card[:irep]
-      @current_section = card
-      parts << recipe_card_content(card)
-    end
-    @current_irep = @irep
-    @current_section = nil
-    parts.join("\n\n")
-  end
-
-  def recipe_card_content(card)
-    title = card[:title]
-
-    header = if title =~ /^Method: (.+)$/
-      label = card[:parent_class] ? "#{$1} (#{card[:parent_class]})" : $1.to_s
-      "### Recipe Card #{card[:card_number]}: #{label}"
-    else
-      "### Recipe Card #{card[:card_number]}"
-    end
-
-    preamble = recipe_card_preamble(card)
-    box_tbl = recipe_card_boxes_table
-    ref_tbl = recipe_card_reference_sheet
-
-    steps, addr_to_step = build_steps
-
-    step_lines = []
-    error_handling_notes(addr_to_step).each do |note|
-      step_lines << ""
-      step_lines << note
-    end
-
-    steps.each do |s|
-      step_lines << ""
-      if s[:title] && !s[:title].empty?
-        step_lines << "#### Step #{s[:num]}: #{s[:title]}"
-      else
-        step_lines << "#### Step #{s[:num]}"
-      end
-      step_lines << s[:body]
-    end
-
-    result = [header, "", preamble, "", box_tbl]
-    result << "" << ref_tbl if ref_tbl
-    result << step_lines.join("\n")
-    result.join("\n")
-  end
-
-  def recipe_card_preamble(card)
-    if card[:parent_class]
-      "The current Thing is a **#{card[:parent_class]}**."
-    else
-      "Your starting values are in the boxes below."
-    end
   end
 
   def should_skip?(inst)
@@ -466,7 +303,7 @@ class InstructionGenerator
 
   def box_name(reg_str)
     num = reg_str.sub("R", "").to_i
-    return "the current Thing" if num == 0 && @current_section
+    return "this Thing" if num == 0 && @current_section
     return "the program itself" if num == 0
 
     if @current_section
@@ -556,7 +393,7 @@ class InstructionGenerator
       step("", "Write **false** in #{box_name(args[0])}.")
     when "LOADSELF"
       if @current_section
-        step("", "Write **the current Thing** in #{box_name(args[0])}.")
+        step("", "Write **this Thing** in #{box_name(args[0])}.")
       else
         step("", "Write **the program itself** in #{box_name(args[0])}.")
       end
@@ -655,7 +492,7 @@ class InstructionGenerator
     when "RETURN"
       return_step(args[0])
     when "RETSELF"
-      return_value_step("**the current Thing**")
+      return_value_step("**this Thing**")
     when "RETNIL"
       return_value_step("**nothing**")
     when "RETTRUE"
@@ -703,10 +540,10 @@ class InstructionGenerator
 
     when "GETIV"
       iv_name = args[1].to_s.sub(/^@/, "")
-      step("Read property", "Look at the current Thing's Properties Sheet. Find **#{iv_name}** and write its value in #{box_name(args[0])}.")
+      step("Read property", "Look at this Thing's Properties Sheet. Find the row whose Property is **#{iv_name}** and write its Value in #{box_name(args[0])}.")
     when "SETIV"
       iv_name = args[0].to_s.sub(/^@/, "")
-      step("Set property", "On the current Thing's Properties Sheet, find the row for **#{iv_name}**. Write the value from #{box_name(args[1])} next to it. (If there's no row for **#{iv_name}**, add one.)")
+      step("Set property", "On this Thing's Properties Sheet, add a row: write **#{iv_name}** in the Property column and the value from #{box_name(args[1])} in the Value column. (If a row for **#{iv_name}** already exists, just overwrite its Value.)")
     when "GETCV"
       cv_name = args[1].to_s.sub(/^@@/, "")
       step("", "Look up the shared value **#{cv_name}** for this blueprint. Write it in #{box_name(args[0])}.")
@@ -946,9 +783,9 @@ class InstructionGenerator
         arg_parts = (1..nargs).map { |i|
           "put the value from #{box_name("R#{rnum + i}")} in the recipe card's Box #{LETTERS[i - 1]}"
         }.join("; ")
-        parts << "Then follow **Recipe Card #{init_card}** to set it up — #{arg_parts}. The current Thing is this new Thing."
+        parts << "Then follow **Recipe Card #{init_card}** to set it up — #{arg_parts}. This Thing is now the new Thing."
       else
-        parts << "Then follow **Recipe Card #{init_card}** to set it up. The current Thing is this new Thing."
+        parts << "Then follow **Recipe Card #{init_card}** to set it up. This Thing is now the new Thing."
       end
       parts << "When done, come back here and continue with the next step. (Ignore the recipe card's result — the Thing in #{box_name(reg)} is what matters.)"
     end
@@ -995,7 +832,7 @@ class InstructionGenerator
       other = box_name("R#{rnum + 1}")
       step("Combine", "Stick together the value in #{box_name(reg)} and the value in #{other}, in that order. Write the combined result in #{box_name(reg)}.")
     else
-      receiver = on_self ? "the current Thing" : "the value in #{box_name(reg)}"
+      receiver = on_self ? "this Thing" : "the value in #{box_name(reg)}"
       if nargs > 0
         arg_regs = (1..nargs).map { |i| box_name("R#{rnum + i}") }.join(", ")
         step("Do an operation", "Do the **#{sym}** operation on #{receiver} with values #{arg_regs}. Write the result in #{box_name(reg)}.")
@@ -1033,7 +870,7 @@ class InstructionGenerator
   def iteration_step(sym, receiver_reg, section, nargs, on_self:)
     card_num = @recipe_card_map[section]
     receiver_desc = if on_self
-      "the current Thing"
+      "this Thing"
     elsif sym == :times
       "the number in #{box_name(receiver_reg)}"
     else
