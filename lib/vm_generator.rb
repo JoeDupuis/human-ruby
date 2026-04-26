@@ -71,12 +71,13 @@ class VmGenerator
   end
 
   def child_name_for(parent_irep, idx, parent_name)
-    parent_irep[:instructions].each do |inst|
+    parent_irep[:instructions].each_with_index do |inst, pos|
       case inst[:op]
       when "TDEF"
         next unless parse_irep_index(inst[:args].last) == idx
         sym = inst[:args][1].to_s.sub(/^:/, "")
-        return parent_name.start_with?("class ") ? "#{parent_name.sub('class ', '')}##{sym}" : "#{sym}"
+        owner = parent_name.sub(/^(class|module) /, "")
+        return owner == parent_name ? sym.to_s : "#{owner}##{sym}"
       when "SDEF"
         next unless parse_irep_index(inst[:args].last) == idx
         sym = inst[:args][1].to_s.sub(/^:/, "")
@@ -92,15 +93,27 @@ class VmGenerator
         return "lambda_#{idx}"
       when "EXEC"
         next unless parse_irep_index(inst[:args][1]) == idx
-        class_inst = parent_irep[:instructions].find { |i| %w[CLASS MODULE].include?(i[:op]) && i[:args][0] == inst[:args][0] }
-        if class_inst
-          name = class_inst[:args][1].to_s.sub(/^:/, "")
-          return "class #{name}"
-        end
-        return "class_body_#{idx}"
+        return exec_label(parent_irep, pos, inst[:args][0], idx)
       end
     end
     "child_#{idx}"
+  end
+
+  def exec_label(parent_irep, exec_pos, target_reg, idx)
+    parent_irep[:instructions][0...exec_pos].reverse_each do |i|
+      case i[:op]
+      when "CLASS"
+        next unless i[:args][0] == target_reg
+        return "class #{i[:args][1].to_s.sub(/^:/, "")}"
+      when "MODULE"
+        next unless i[:args][0] == target_reg
+        return "module #{i[:args][1].to_s.sub(/^:/, "")}"
+      when "SCLASS"
+        next unless i[:args][0] == target_reg
+        return "singleton_of_#{target_reg}"
+      end
+    end
+    "class_body_#{idx}"
   end
 
   def parse_irep_index(arg)
