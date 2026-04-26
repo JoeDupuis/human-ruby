@@ -58,5 +58,33 @@ module Opcodes
       raise "expected register, got #{reg.inspect}" unless m
       "R#{m[1].to_i + offset}"
     end
+
+    def parse_send_arity(arg)
+      n_str, nk_str = arg.to_s.split("|", 2)
+      n = n_str.sub(/^n=/, "")
+      n_val = n == "*" ? :splat : n.to_i
+      nk = nk_str&.sub(/^nk=/, "")
+      nk_val = nk.nil? ? 0 : (nk == "*" ? :splat : nk.to_i)
+      [n_val, nk_val]
+    end
+
+    def positional_arg_phrase(arity, first_reg)
+      n, _nk = arity
+      case n
+      when :splat then "a splatted array of args (the array sits in #{first_reg})"
+      when 0 then "no positional args"
+      when 1 then "1 positional arg in #{first_reg}"
+      else "#{n} positional args in #{first_reg}..#{reg_at(first_reg, n - 1)}"
+      end
+    end
+
+    def keyword_arg_phrase(arity)
+      _n, nk = arity
+      case nk
+      when :splat then ", plus a splatted keyword-args dict"
+      when 0 then ""
+      else ", plus #{nk} keyword pair#{nk == 1 ? "" : "s"}"
+      end
+    end
   end
 end
