@@ -9,7 +9,7 @@ class SpreadsheetInstructionGenerator < InstructionGenerator
 
     main_steps, main_addr_to_step = build_steps
     main_steps = post_process_steps(main_steps)
-    main_steps_data = main_steps.map { |s| { num: s[:num], title: s[:title], body: s[:body] } }
+    main_steps_data = main_steps.map { |s| { num: s[:num], title: s[:title], body: s[:body], opcodes: s[:opcodes] || [] } }
 
     main_boxes = filter_used_boxes(boxes_data, main_steps, /Box (\d+)/, :number)
 
@@ -98,14 +98,22 @@ class SpreadsheetInstructionGenerator < InstructionGenerator
       step_num += 1
       if group.is_a?(Array)
         result = generate_interpolation_step(group)
+        opcodes = group.map { |i| inst_signature(i) }
       else
         result = generate_step(group, addr_to_step, input_index)
         input_index += 1 if result[:consumes_input]
+        opcodes = [inst_signature(group)]
       end
-      steps << { num: step_num, title: result[:title], body: result[:body], meta: result[:meta] }
+      steps << { num: step_num, title: result[:title], body: result[:body], meta: result[:meta], opcodes: opcodes }
     end
 
     [steps, addr_to_step]
+  end
+
+  def inst_signature(inst)
+    parts = [inst[:op]]
+    parts.concat(inst[:args]) if inst[:args] && !inst[:args].empty?
+    parts.join(" ")
   end
 
   def filter_used_boxes(boxes, steps, pattern, key)
@@ -138,7 +146,7 @@ class SpreadsheetInstructionGenerator < InstructionGenerator
         parent_class: card[:parent_class],
         boxes: filtered_boxes,
         references: references_data(card[:irep]),
-        steps: steps.map { |s| { num: s[:num], title: s[:title], body: s[:body] } },
+        steps: steps.map { |s| { num: s[:num], title: s[:title], body: s[:body], opcodes: s[:opcodes] || [] } },
         error_notes: error_handling_notes(addr_to_step)
       }
     end
@@ -164,7 +172,9 @@ class SpreadsheetInstructionGenerator < InstructionGenerator
     while i < steps.length
       s = steps[i]
       if s[:title] == "Look up blueprint" && i + 1 < steps.length && steps[i + 1][:title] == "Make a new Thing"
+        combined_opcodes = (s[:opcodes] || []) + (steps[i + 1][:opcodes] || [])
         merged = merge_new_thing_steps(s, steps[i + 1])
+        merged.each { |m| m[:opcodes] = combined_opcodes }
         result.concat(merged)
         i += 2
       else
@@ -203,7 +213,7 @@ class SpreadsheetInstructionGenerator < InstructionGenerator
 
     if init_card
       parts = ["Go to the 'Recipe Card #{init_card}' tab."]
-      parts << "Write #{thing_label} in the CURRENT THING cell."
+      parts << "Write #{thing_label} in the THIS THING cell at the top — that tells the recipe which Thing to work on."
       if nargs > 0
         arg_parts = (1..nargs).map { |i|
           "put the value from #{box_name("R#{rnum + i}")} in Box #{LETTERS[i - 1]}"
@@ -248,10 +258,10 @@ class SpreadsheetInstructionGenerator < InstructionGenerator
       end
     when "GETIV"
       iv_name = args[1].to_s.sub(/^@/, "")
-      step("Read property", "Go to the 'Things & Properties' tab. Find the current Thing's section. Look up #{iv_name} and write its value in #{box_name(args[0])}.")
+      step("Read property", "Go to the 'Things & Properties' tab. Find this Thing's section. Find the row whose Property is `#{iv_name}`, and write its Value in #{box_name(args[0])}.")
     when "SETIV"
       iv_name = args[0].to_s.sub(/^@/, "")
-      step("Set property", "Go to the 'Things & Properties' tab. Find the current Thing's section. Write the value from #{box_name(args[1])} next to #{iv_name}. (Add a row if needed.)")
+      step("Set property", "Go to the 'Things & Properties' tab. Find this Thing's section. Add a row: write `#{iv_name}` in the Property column and the value from #{box_name(args[1])} in the Value column. (If a row for `#{iv_name}` already exists, just overwrite its Value.)")
     when "JMPNOT"
       target = resolve_jump_target(args, addr_to_step)
       step("Check and maybe skip", "Look at #{box_name(args[0])}. If it's empty or says false, skip to Step #{target}. Otherwise keep going.")
@@ -365,7 +375,7 @@ class SpreadsheetInstructionGenerator < InstructionGenerator
       other = box_name("R#{rnum + 1}")
       step("Combine", "Stick together the value in #{box_name(reg)} and the value in #{other}, in that order. Write the combined result in #{box_name(reg)}.")
     else
-      receiver = on_self ? "the current Thing" : "the value in #{box_name(reg)}"
+      receiver = on_self ? "this Thing" : "the value in #{box_name(reg)}"
       if nargs > 0
         arg_regs = (1..nargs).map { |i| box_name("R#{rnum + i}") }.join(", ")
         step("Do an operation", "Do the #{sym} operation on #{receiver} with values #{arg_regs}. Write the result in #{box_name(reg)}.")

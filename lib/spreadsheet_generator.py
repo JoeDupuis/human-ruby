@@ -102,8 +102,7 @@ def build_main_sheet(wb, data):
     style_cell(ws, row, 1, "HOW THIS WORKS", font=SECTION_FONT)
     row += 1
     for instr in instructions:
-        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
-        style_cell(ws, row, 1, instr, font=NORMAL_FONT, alignment=WRAP_ALIGNMENT)
+        style_cell(ws, row, 1, instr, font=NORMAL_FONT)
         row += 1
 
     row += 1
@@ -169,8 +168,7 @@ def build_main_sheet(wb, data):
 
     error_notes = data["main"].get("error_notes", [])
     for note in error_notes:
-        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
-        style_cell(ws, row, 1, note, font=ITALIC_FONT, alignment=WRAP_ALIGNMENT)
+        style_cell(ws, row, 1, note, font=ITALIC_FONT)
         row += 1
 
     row = write_steps(ws, row, data["main"]["steps"], instr_col_width=instr_chars, instr_end_col=3)
@@ -198,17 +196,34 @@ def write_steps(ws, row, steps, instr_col_width=80, col_start=1, instr_end_col=N
     row += 1
     for s in steps:
         body = s.get("body", "")
+        opcodes = s.get("opcodes") or []
+        op_prefix = ""
+        if opcodes:
+            op_prefix = "\n".join(opcodes) + "\n"
+        cell_value = op_prefix + body
         style_cell(ws, row, col_start, str(s["num"]), font=SMALL_FONT, fill=GREY, border=THIN_BORDER,
                    alignment=Alignment(horizontal="center", vertical="top"))
-        style_cell(ws, row, instr_col, body, font=NORMAL_FONT, fill=WHITE, border=THIN_BORDER,
+        cell = style_cell(ws, row, instr_col, cell_value, font=NORMAL_FONT, fill=WHITE, border=THIN_BORDER,
                    alignment=WRAP_ALIGNMENT)
+        if op_prefix:
+            cell.font = Font(name="Courier New", size=9, color="888888")
+            from openpyxl.cell.rich_text import CellRichText, TextBlock
+            from openpyxl.cell.text import InlineFont
+            op_font = InlineFont(rFont="Courier New", sz=9, color="888888")
+            body_font = InlineFont(rFont="Arial", sz=11, color="000000")
+            cell.value = CellRichText(
+                TextBlock(op_font, "\n".join(opcodes) + "\n"),
+                TextBlock(body_font, body),
+            )
         if end_col > instr_col:
             ws.merge_cells(start_row=row, start_column=instr_col, end_row=row, end_column=end_col)
             for c in range(instr_col + 1, end_col + 1):
                 ws.cell(row=row, column=c).fill = WHITE
                 ws.cell(row=row, column=c).border = THIN_BORDER
         lines = estimate_wrapped_lines(body, instr_col_width)
-        ws.row_dimensions[row].height = max(18, lines * 16 + 4)
+        op_lines = len(opcodes) if opcodes else 0
+        total_lines = lines + op_lines
+        ws.row_dimensions[row].height = max(18, total_lines * 16 + 4)
         row += 1
     return row
 
@@ -243,7 +258,7 @@ def build_recipe_card_sheet(wb, card, has_things):
     parent_class = card.get("parent_class")
     if parent_class:
         ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=2)
-        style_cell(ws, row, 1, "CURRENT THING", font=SECTION_FONT)
+        style_cell(ws, row, 1, "THIS THING", font=SECTION_FONT)
         row += 1
         ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=2)
         style_cell(ws, row, 1, "", font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER)
