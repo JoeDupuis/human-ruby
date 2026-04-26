@@ -5,10 +5,11 @@ require_relative "vm_generator"
 class SpreadsheetBridge
   PYTHON_SCRIPT = File.join(File.expand_path("..", __FILE__), "spreadsheet_generator.py")
 
-  def initialize(irep, inputs: [], output_path: nil)
+  def initialize(irep, inputs: [], output_path: nil, show_raw_ops: true)
     @irep = irep
     @inputs = inputs
     @output_path = output_path
+    @show_raw_ops = show_raw_ops
   end
 
   def generate
@@ -17,7 +18,8 @@ class SpreadsheetBridge
       output_path: @output_path,
       frames: data[:frames],
       object_heap_used: data[:object_heap_used],
-      inputs: @inputs
+      inputs: @inputs,
+      show_raw_ops: @show_raw_ops
     }
 
     output, status = try_python(JSON.generate(payload))

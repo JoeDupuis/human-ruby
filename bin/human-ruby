@@ -10,7 +10,7 @@ require "fileutils"
 class HumanRubyCLI
   def initialize(args)
     @args = args
-    @options = {}
+    @options = { show_raw_ops: true }
   end
 
   def run
@@ -33,6 +33,7 @@ class HumanRubyCLI
       opts.on("--inputs VALS", "Comma-separated input values") { |v| @options[:inputs] = v.split(",") }
       opts.on("--optimize", "Enable mruby compiler optimizations") { @options[:optimize] = true }
       opts.on("--open", "Open the output file after generating") { @options[:open] = true }
+      opts.on("--[no-]raw-ops", "Show the raw opcode signature in its own column (default: on)") { |v| @options[:show_raw_ops] = v }
     end
     parser.parse!(@args)
     @source = @args.shift
@@ -44,7 +45,7 @@ class HumanRubyCLI
     inputs = @options[:inputs] || []
     output_path = @options[:output] || default_output_path(".xlsx")
     ensure_dir(output_path)
-    SpreadsheetBridge.new(irep, inputs: inputs, output_path: output_path).generate
+    SpreadsheetBridge.new(irep, inputs: inputs, output_path: output_path, show_raw_ops: @options[:show_raw_ops]).generate
     puts output_path
     open_file(output_path) if @options[:open]
   end

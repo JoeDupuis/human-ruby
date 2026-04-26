@@ -97,4 +97,28 @@ class TestCLI < Minitest::Test
     refute status.success?
     assert_includes output, "Usage:"
   end
+
+  def test_compile_xlsx_shows_raw_op_column_by_default
+    source = write_source("puts 1 + 2")
+    out_path = File.join(@tmp_dir, "test_raw_on.xlsx")
+    Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path)
+    assert_valid_xlsx(out_path, contains: ["<t>Op</t>", "<t>LOADI_1 R2</t>", "<t>SEND R2 :+ n=1</t>"])
+  ensure
+    File.delete(source) if source && File.exist?(source)
+    FileUtils.rm_f(out_path)
+  end
+
+  def test_compile_xlsx_hides_raw_op_column_with_flag
+    source = write_source("puts 1 + 2")
+    out_path = File.join(@tmp_dir, "test_raw_off.xlsx")
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path, "--no-raw-ops")
+    assert status.success?, "CLI failed: #{output}"
+    raw = Open3.capture2("unzip", "-p", out_path).first
+    refute_includes raw, "<t>Op</t>"
+    refute_includes raw, "LOADI_1 R2"
+    assert_includes raw, "Set R2 to 1."
+  ensure
+    File.delete(source) if source && File.exist?(source)
+    FileUtils.rm_f(out_path)
+  end
 end

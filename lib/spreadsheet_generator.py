@@ -7,8 +7,6 @@ import re
 
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from openpyxl.cell.rich_text import CellRichText, TextBlock
-from openpyxl.cell.text import InlineFont
 
 
 YELLOW = PatternFill(start_color="FFD700", end_color="FFD700", fill_type="solid")
@@ -23,8 +21,7 @@ NORMAL_FONT = Font(name="Arial", size=11)
 SMALL_FONT = Font(name="Arial", size=10)
 ITALIC_FONT = Font(name="Arial", italic=True, size=10)
 ADDR_FONT = Font(name="Courier New", size=9, color="666666")
-MONO_GREY_INLINE = InlineFont(rFont="Courier New", sz=9, color="888888")
-BODY_INLINE = InlineFont(rFont="Arial", sz=11, color="000000")
+OP_FONT = Font(name="Courier New", size=10, color="555555")
 
 THIN_BORDER = Border(
     left=Side(style="thin"),
@@ -33,6 +30,7 @@ THIN_BORDER = Border(
     bottom=Side(style="thin"),
 )
 WRAP_TOP = Alignment(wrap_text=True, vertical="top")
+WRAP_TOP_LEFT = Alignment(wrap_text=True, vertical="top", horizontal="left")
 CENTER = Alignment(horizontal="center", vertical="center")
 
 
@@ -84,47 +82,62 @@ def write_section_header(ws, row, text, end_col):
 def write_table_header(ws, row, headers, col_start=1):
     for i, h in enumerate(headers):
         style_cell(
-            ws,
-            row,
-            col_start + i,
-            h,
-            font=HEADER_ROW_FONT,
-            fill=GREY,
-            border=THIN_BORDER,
-            alignment=CENTER,
+            ws, row, col_start + i, h,
+            font=HEADER_ROW_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
         )
     return row + 1
 
 
-def build_frame_sheet(wb, frame, taken_names):
+def merge_into_value(ws, row, value_start, end_col, value, *, font, fill=None):
+    if end_col > value_start:
+        ws.merge_cells(start_row=row, start_column=value_start, end_row=row, end_column=end_col)
+    style_cell(
+        ws, row, value_start, value,
+        font=font, fill=fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+    )
+    for c in range(value_start + 1, end_col + 1):
+        if fill:
+            ws.cell(row=row, column=c).fill = fill
+        ws.cell(row=row, column=c).border = THIN_BORDER
+
+
+def build_frame_sheet(wb, frame, taken_names, show_raw_ops):
     ws = wb.create_sheet(title=safe_sheet_name(frame["name"], taken_names))
 
-    ws.column_dimensions["A"].width = 12
-    ws.column_dimensions["B"].width = 32
-    ws.column_dimensions["C"].width = 90
+    if show_raw_ops:
+        ws.column_dimensions["A"].width = 8
+        ws.column_dimensions["B"].width = 18
+        ws.column_dimensions["C"].width = 28
+        ws.column_dimensions["D"].width = 78
+        total_cols = 4
+    else:
+        ws.column_dimensions["A"].width = 12
+        ws.column_dimensions["B"].width = 32
+        ws.column_dimensions["C"].width = 90
+        total_cols = 3
 
     row = 1
-    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=total_cols)
     style_cell(ws, row, 1, f"Frame: {frame['name']}", font=TITLE_FONT)
     row += 1
 
     meta = f"nregs={frame['nregs']}  nlocals={frame['nlocals']}"
-    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=total_cols)
     style_cell(ws, row, 1, meta, font=ITALIC_FONT)
     row += 2
 
-    row = write_registers(ws, row, frame)
-    row = write_pool(ws, row, frame)
-    row = write_symbols(ws, row, frame)
-    row = write_children(ws, row, frame)
-    row = write_steps(ws, row, frame)
-    row = write_return_value(ws, row)
+    row = write_registers(ws, row, frame, total_cols)
+    row = write_pool(ws, row, frame, total_cols)
+    row = write_symbols(ws, row, frame, total_cols)
+    row = write_children(ws, row, frame, total_cols)
+    row = write_steps(ws, row, frame, show_raw_ops)
+    row = write_return_value(ws, row, total_cols)
 
     return ws
 
 
-def write_registers(ws, row, frame):
-    row = write_section_header(ws, row, "REGISTERS", end_col=3)
+def write_registers(ws, row, frame, total_cols):
+    row = write_section_header(ws, row, "REGISTERS", end_col=total_cols)
     row = write_table_header(ws, row, ["Register", "Label", "Value"])
 
     local_vars = frame.get("local_vars") or {}
@@ -139,85 +152,63 @@ def write_registers(ws, row, frame):
             font=ITALIC_FONT if label else NORMAL_FONT,
             fill=GREY, border=THIN_BORDER, alignment=WRAP_TOP,
         )
-        style_cell(
-            ws, row, 3, "",
-            font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=WRAP_TOP,
-        )
+        merge_into_value(ws, row, value_start=3, end_col=total_cols, value="",
+                         font=NORMAL_FONT, fill=YELLOW)
         row += 1
     return row + 1
 
 
-def write_pool(ws, row, frame):
-    pool = frame.get("pool") or []
-    if not pool:
+def write_indexed_table(ws, row, total_cols, title, header, rows):
+    if not rows:
         return row
-    row = write_section_header(ws, row, "POOL", end_col=3)
-    row = write_table_header(ws, row, ["Index", "Value"])
-    for i, val in enumerate(pool):
+    row = write_section_header(ws, row, title, end_col=total_cols)
+    row = write_table_header(ws, row, header)
+    for index_label, value in rows:
         style_cell(
-            ws, row, 1, f"L[{i}]",
+            ws, row, 1, index_label,
             font=NORMAL_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
         )
-        ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=3)
-        style_cell(
-            ws, row, 2, "" if val is None else str(val),
-            font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP,
-        )
-        ws.cell(row=row, column=3).border = THIN_BORDER
+        merge_into_value(ws, row, value_start=2, end_col=total_cols, value=value, font=NORMAL_FONT)
         row += 1
     return row + 1
 
 
-def write_symbols(ws, row, frame):
+def write_pool(ws, row, frame, total_cols):
+    pool = frame.get("pool") or []
+    rows = [(f"L[{i}]", "" if v is None else str(v)) for i, v in enumerate(pool)]
+    return write_indexed_table(ws, row, total_cols, "POOL", ["Index", "Value"], rows)
+
+
+def write_symbols(ws, row, frame, total_cols):
     syms = frame.get("symbols") or []
-    if not syms:
-        return row
-    row = write_section_header(ws, row, "SYMBOLS", end_col=3)
-    row = write_table_header(ws, row, ["Index", "Value"])
+    rows = []
     for i, val in enumerate(syms):
         sym = str(val)
         if not sym.startswith(":"):
             sym = f":{sym}"
-        style_cell(
-            ws, row, 1, f"S[{i}]",
-            font=NORMAL_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
-        )
-        ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=3)
-        style_cell(
-            ws, row, 2, sym,
-            font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP,
-        )
-        ws.cell(row=row, column=3).border = THIN_BORDER
-        row += 1
-    return row + 1
+        rows.append((f"S[{i}]", sym))
+    return write_indexed_table(ws, row, total_cols, "SYMBOLS", ["Index", "Value"], rows)
 
 
-def write_children(ws, row, frame):
+def write_children(ws, row, frame, total_cols):
     children = frame.get("children") or []
-    if not children:
-        return row
-    row = write_section_header(ws, row, "CHILD IREPS", end_col=3)
-    row = write_table_header(ws, row, ["Index", "Frame name"])
-    for c in children:
-        style_cell(
-            ws, row, 1, f"I[{c['idx']}]",
-            font=NORMAL_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
-        )
-        ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=3)
-        style_cell(
-            ws, row, 2, c["label"],
-            font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP,
-        )
-        ws.cell(row=row, column=3).border = THIN_BORDER
-        row += 1
-    return row + 1
+    rows = [(f"I[{c['idx']}]", c["label"]) for c in children]
+    return write_indexed_table(ws, row, total_cols, "CHILD IREPS", ["Index", "Frame name"], rows)
 
 
-def write_steps(ws, row, frame):
-    row = write_section_header(ws, row, "STEPS", end_col=3)
-    write_table_header(ws, row, ["#", "Addr", "Description"])
+def write_steps(ws, row, frame, show_raw_ops):
+    end_col = 4 if show_raw_ops else 3
+    row = write_section_header(ws, row, "STEPS", end_col=end_col)
+    if show_raw_ops:
+        write_table_header(ws, row, ["#", "Addr", "Op", "Description"])
+        body_col = 4
+        body_col_chars = 78
+    else:
+        write_table_header(ws, row, ["#", "Addr", "Description"])
+        body_col = 3
+        body_col_chars = 90
     row += 1
-    body_col_chars = 90
+
     for s in frame["steps"]:
         style_cell(
             ws, row, 1, str(s["num"]),
@@ -227,29 +218,30 @@ def write_steps(ws, row, frame):
             ws, row, 2, f"{s['addr']:03d}",
             font=ADDR_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
         )
-        cell = style_cell(
-            ws, row, 3, "",
-            font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP,
-        )
-        cell.value = CellRichText(
-            TextBlock(MONO_GREY_INLINE, s["signature"] + "\n"),
-            TextBlock(BODY_INLINE, s["body"]),
+        if show_raw_ops:
+            style_cell(
+                ws, row, 3, s["signature"],
+                font=OP_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+            )
+        style_cell(
+            ws, row, body_col, s["body"],
+            font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
         )
         body_lines = estimate_wrapped_lines(s["body"], body_col_chars)
-        ws.row_dimensions[row].height = max(20, (body_lines + 1) * 16 + 4)
+        ws.row_dimensions[row].height = max(20, body_lines * 16 + 4)
         row += 1
     return row + 1
 
 
-def write_return_value(ws, row):
-    row = write_section_header(ws, row, "RETURN VALUE", end_col=3)
-    ws.merge_cells(start_row=row, start_column=1, end_row=row + 1, end_column=3)
+def write_return_value(ws, row, total_cols):
+    row = write_section_header(ws, row, "RETURN VALUE", end_col=total_cols)
+    ws.merge_cells(start_row=row, start_column=1, end_row=row + 1, end_column=total_cols)
     style_cell(
         ws, row, 1, "",
         font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=WRAP_TOP,
     )
     for r in range(row, row + 2):
-        for c in range(1, 4):
+        for c in range(1, total_cols + 1):
             ws.cell(row=r, column=c).fill = YELLOW
             ws.cell(row=r, column=c).border = THIN_BORDER
     return row + 3
@@ -322,6 +314,7 @@ def build_stdout_sheet(wb, taken_names, inputs):
 def main():
     data = json.load(sys.stdin)
     output_path = data["output_path"]
+    show_raw_ops = bool(data.get("show_raw_ops", True))
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
 
     wb = Workbook()
@@ -329,7 +322,7 @@ def main():
     taken_names = set()
 
     for frame in data["frames"]:
-        build_frame_sheet(wb, frame, taken_names)
+        build_frame_sheet(wb, frame, taken_names, show_raw_ops)
 
     if data.get("object_heap_used"):
         build_object_heap_sheet(wb, taken_names)
