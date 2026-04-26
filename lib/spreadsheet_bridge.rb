@@ -1,5 +1,6 @@
 require "json"
 require "open3"
+require_relative "vm_generator"
 
 class SpreadsheetBridge
   PYTHON_SCRIPT = File.join(File.expand_path("..", __FILE__), "spreadsheet_generator.py")
@@ -11,16 +12,16 @@ class SpreadsheetBridge
   end
 
   def generate
-    generator = SpreadsheetInstructionGenerator.new(@irep, inputs: @inputs)
-    data = generator.generate_data
-    data[:output_path] = @output_path
+    data = VmGenerator.new(@irep).generate_data
+    payload = {
+      output_path: @output_path,
+      frames: data[:frames],
+      object_heap_used: data[:object_heap_used],
+      inputs: @inputs
+    }
 
-    json_input = JSON.generate(data)
-
-    output, status = try_python(json_input)
-    unless status.success?
-      abort "Spreadsheet generation failed:\n#{output}"
-    end
+    output, status = try_python(JSON.generate(payload))
+    abort "Spreadsheet generation failed:\n#{output}" unless status.success?
     @output_path
   end
 

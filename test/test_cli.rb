@@ -46,7 +46,7 @@ class TestCLI < Minitest::Test
     source = write_source("puts 1 + 2")
     out_path = File.join(@tmp_dir, "test_valid.xlsx")
     Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path)
-    assert_valid_xlsx(out_path, contains: ["Task Sheet", "YOUR BOXES", "OUTPUT SHEET", "STEPS"])
+    assert_valid_xlsx(out_path, contains: ["Frame: main", "REGISTERS", "STEPS", "stdout"])
   ensure
     File.delete(source) if source && File.exist?(source)
     FileUtils.rm_f(out_path)
@@ -69,7 +69,7 @@ class TestCLI < Minitest::Test
     source = write_source('x = gets; puts x')
     out_path = File.join(@tmp_dir, "test_inputs.xlsx")
     Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path, "--inputs", "hello,world")
-    assert_valid_xlsx(out_path, contains: ["INPUT VALUES", "'hello'", "'world'"])
+    assert_valid_xlsx(out_path, contains: ["stdin", "'hello'", "'world'"])
   ensure
     File.delete(source) if source && File.exist?(source)
     FileUtils.rm_f(out_path)
@@ -80,7 +80,7 @@ class TestCLI < Minitest::Test
     out_path = File.join(@tmp_dir, "test_optimize.xlsx")
     output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path, "--optimize")
     assert status.success?, "CLI failed: #{output}"
-    assert_valid_xlsx(out_path, contains: ["Task Sheet", "Write the number"])
+    assert_valid_xlsx(out_path, contains: ["Frame: main", "STEPS"])
   ensure
     File.delete(source) if source && File.exist?(source)
     FileUtils.rm_f(out_path)
