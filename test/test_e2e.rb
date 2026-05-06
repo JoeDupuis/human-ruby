@@ -1,0 +1,42 @@
+require "minitest/autorun"
+require "fileutils"
+require "open3"
+
+class TestE2E < Minitest::Test
+  BIN = File.expand_path("../bin/human-ruby", __dir__)
+  DEMO = File.expand_path("../examples/talk_demo.rb", __dir__)
+
+  def setup
+    @tmp_dir = File.expand_path("../tmp", __dir__)
+    FileUtils.mkdir_p(@tmp_dir)
+    @out_path = File.join(@tmp_dir, "talk_demo_e2e.xlsx")
+  end
+
+  def teardown
+    FileUtils.rm_f(@out_path)
+  end
+
+  def test_talk_demo_compiles_and_emits_expected_v1_sheets
+    output, status = Open3.capture2e("ruby", BIN, "compile", DEMO, "-o", @out_path)
+    assert status.success?, "CLI failed compiling talk_demo.rb: #{output}"
+
+    assert File.exist?(@out_path), "xlsx not created at #{@out_path}"
+    assert_equal "PK\x03\x04".b, File.binread(@out_path, 4), "output is not a zip file"
+
+    workbook_xml, status = Open3.capture2("unzip", "-p", @out_path, "xl/workbook.xml")
+    assert status.success?, "failed to read workbook.xml from xlsx"
+
+    %w[main Counter#initialize Counter#bump repeat stdout].each do |tab|
+      assert_includes workbook_xml, %(name="#{tab}"), "workbook missing sheet tab #{tab.inspect}"
+    end
+    assert_includes workbook_xml, %(name="class Counter"), "workbook missing sheet tab \"class Counter\""
+    assert_includes workbook_xml, %(name="Object Heap"), "workbook missing sheet tab \"Object Heap\""
+
+    full_xml, status = Open3.capture2("unzip", "-p", @out_path)
+    assert status.success?, "failed to read xlsx contents"
+
+    %w[Frame:\ main REGISTERS STEPS :bump :repeat].each do |snippet|
+      assert_includes full_xml, snippet, "xlsx missing expected content #{snippet.inspect}"
+    end
+  end
+end
