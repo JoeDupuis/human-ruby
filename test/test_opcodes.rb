@@ -55,7 +55,7 @@ class TestOpcodes < Minitest::Test
   end
 
   def test_ssend
-    body = render("SSEND", ["R3", ":puts", "n=1"])
+    body = render("SSEND", ["R3", ":foo", "n=1"])
     assert_includes body, "`self` (R0)"
     assert_includes body, "1 positional arg in R4"
   end
@@ -126,6 +126,157 @@ class TestOpcodes < Minitest::Test
 
   def test_retnil
     assert_includes render("RETNIL", []), "Hand nil"
+  end
+
+  def test_send_puts_one_arg
+    body = render("SSEND", ["R3", ":puts", "n=1"])
+    assert_includes body, "Write the value in R4 to OUTPUT on its own line"
+    assert_includes body, "clear R3"
+  end
+
+  def test_send_puts_zero_args
+    body = render("SSEND0", ["R3", ":puts"])
+    assert_includes body, "Write a blank line to OUTPUT"
+    assert_includes body, "clear R3"
+  end
+
+  def test_send_puts_multi_args
+    body = render("SSEND", ["R3", ":puts", "n=3"])
+    assert_includes body, "R4..R6"
+    assert_includes body, "each on its own line"
+  end
+
+  def test_send_print
+    body = render("SSEND", ["R3", ":print", "n=1"])
+    assert_includes body, "no newline added"
+    assert_includes body, "value in R4"
+  end
+
+  def test_send_p_one_arg
+    body = render("SSEND", ["R3", ":p", "n=1"])
+    assert_includes body, "inspect-form"
+    assert_includes body, "copy that value into R3"
+  end
+
+  def test_send_p_zero_args
+    body = render("SSEND0", ["R3", ":p"])
+    assert_includes body, "Do nothing"
+    assert_includes body, "clear R3"
+    refute_includes body, "blank line"
+  end
+
+  def test_send_to_s
+    body = render("SEND0", ["R5", ":to_s"])
+    assert_includes body, "Turn the value in R5 into text"
+    assert_includes body, "Put the result in R5"
+  end
+
+  def test_send_to_i
+    body = render("SEND0", ["R5", ":to_i"])
+    assert_includes body, "Turn the value in R5 into a whole number"
+  end
+
+  def test_send_to_f
+    body = render("SEND0", ["R5", ":to_f"])
+    assert_includes body, "Turn the value in R5 into a decimal number"
+  end
+
+  def test_send_new_with_args
+    body = render("SEND", ["R5", ":new", "n=2"])
+    assert_includes body, "Make a new instance of the class held in the value in R5"
+    assert_includes body, "values in R6..R7 as the args"
+    assert_includes body, "`initialize` recipe"
+    assert_includes body, "put the new instance in R5"
+  end
+
+  def test_send_new_no_args
+    body = render("SEND0", ["R5", ":new"])
+    assert_includes body, "Make a new instance"
+    refute_includes body, "Pass the value"
+  end
+
+  def test_send_length
+    body = render("SEND0", ["R5", ":length"])
+    assert_includes body, "Count the items"
+    assert_includes body, "Put the count in R5"
+  end
+
+  def test_send_size_aliases_length
+    body = render("SEND0", ["R5", ":size"])
+    assert_includes body, "Count the items"
+  end
+
+  def test_send_aref
+    body = render("SEND", ["R5", ":[]", "n=1"])
+    assert_includes body, "Look up index/key R6 in the value in R5"
+    assert_includes body, "Put the value in R5"
+  end
+
+  def test_send_aset
+    body = render("SEND", ["R5", ":[]=", "n=2"])
+    assert_includes body, "set index/key R6 to the value in R7"
+    assert_includes body, "put R7 in R5"
+  end
+
+  def test_send_push
+    body = render("SEND", ["R5", ":<<", "n=1"])
+    assert_includes body, "Append the value in R6"
+    assert_includes body, "push for Array, concat for String"
+  end
+
+  def test_sendb_each
+    body = render("SENDB", ["R5", ":each", "n=0"])
+    assert_includes body, "For each item in the value in R5"
+    assert_includes body, "run the block with that item"
+  end
+
+  def test_sendb_map
+    body = render("SENDB", ["R5", ":map", "n=0"])
+    assert_includes body, "Collect every block result into a new array"
+  end
+
+  def test_sendb_collect_aliases_map
+    body = render("SENDB", ["R5", ":collect", "n=0"])
+    assert_includes body, "Collect every block result into a new array"
+  end
+
+  def test_sendb_select
+    body = render("SENDB", ["R5", ":select", "n=0"])
+    assert_includes body, "Keep only the items where the block result is truthy"
+  end
+
+  def test_sendb_reject
+    body = render("SENDB", ["R5", ":reject", "n=0"])
+    assert_includes body, "Drop the items where the block result is truthy"
+  end
+
+  def test_sendb_times
+    body = render("SENDB", ["R5", ":times", "n=0"])
+    assert_includes body, "from `0` up to (but not including) the value in R5"
+  end
+
+  def test_sendb_find
+    body = render("SENDB", ["R5", ":find", "n=0"])
+    assert_includes body, "Stop at the first item whose block result is truthy"
+  end
+
+  def test_send_generic_fallback_for_unknown_method
+    body = render("SEND", ["R5", ":bar", "n=1"])
+    assert_includes body, "Call :bar on the value in R5"
+    assert_includes body, "1 positional arg in R6"
+    assert_includes body, "Replace R5 with the return value"
+  end
+
+  def test_sendb_generic_fallback_for_unknown_method
+    body = render("SENDB", ["R5", ":bar", "n=0"])
+    assert_includes body, "Call :bar on the value in R5"
+    assert_includes body, "block from the register just past the args"
+  end
+
+  def test_send_iteration_method_without_block_falls_through_generic
+    body = render("SEND", ["R5", ":each", "n=0"])
+    assert_includes body, "Call :each on the value in R5"
+    assert_includes body, "no positional args"
   end
 end
 
