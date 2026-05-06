@@ -1,8 +1,10 @@
 require_relative "send_primitives"
+require_relative "send_ritual"
 
 module Opcodes
   class Send0 < Opcode
     include SendPrimitives
+    include SendRitual
 
     handles "SEND0"
     description "Call a method on the value in R[a] with no arguments. The return value replaces R[a]."
@@ -13,7 +15,17 @@ module Opcodes
       primitive = primitive_phrase(args[1], dest: args[0], receiver_phrase: receiver_phrase, arity: arity)
       return primitive if primitive
 
-      "Call #{args[1]} on #{receiver_phrase} with no arguments. Replace #{args[0]} with the return value."
+      method_sym = args[1]
+      if method_sym.to_s == ":new"
+        return class_new_ritual(dest: args[0], arity: arity)
+      end
+
+      send_ritual(
+        receiver_kind: :explicit,
+        dest: args[0],
+        method_sym: method_sym,
+        arg_phrase: { arity: arity, summary: "no positional args" }
+      )
     end
   end
 end

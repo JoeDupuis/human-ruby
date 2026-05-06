@@ -5,7 +5,14 @@ module Opcodes
 
     def render
       src = args[2].to_s.delete("()")
-      "Define a method named #{args[1]} on the class in #{args[0]}, using the Proc/Lambda in #{src} as the body. Put the symbol #{args[1]} in #{args[0]}."
+      method_sym = args[1]
+      <<~STEPS.strip
+        Attach method #{method_sym}:
+        1. Read the class's obj_id from #{args[0]}.
+        2. Read the method-Proc marker from #{src} — it carries the callee irep name set by the prior METHOD op.
+        3. On ObjectHeap, find that class's `methods` row (or append one if it doesn't exist) and add an entry: `#{method_sym} → <irep name from #{src}>`.
+        4. Put the symbol #{method_sym} in #{args[0]}.
+      STEPS
     end
   end
 end

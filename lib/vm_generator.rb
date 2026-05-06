@@ -92,16 +92,23 @@ class VmGenerator
       local_vars: irep[:local_vars],
       pool: irep[:pools],
       symbols: irep[:symbols] || [],
-      steps: build_steps(irep),
+      steps: build_steps(irep, irep_name: name),
       children: irep[:children].map.with_index { |_, idx| { idx: idx, label: child_name_for(irep, idx, name) } }
     }
   end
 
-  def build_steps(irep)
+  def build_steps(irep, irep_name:)
     irep[:instructions].map.with_index do |inst, i|
       handler_class = Opcodes.for(inst)
       if handler_class
-        handler = handler_class.new(inst)
+        context = {
+          irep_name: irep_name,
+          frame_nregs: irep[:nregs],
+          local_vars: irep[:local_vars],
+          step_index: i,
+          scan: nil
+        }
+        handler = handler_class.new(inst, context)
         body = handler.render
         signature = handler.signature
       else

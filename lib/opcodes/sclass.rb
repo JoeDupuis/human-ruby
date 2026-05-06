@@ -4,7 +4,13 @@ module Opcodes
     description "Replace R[a] with the singleton class of the value currently there. Used by `class << obj` and to add singleton methods."
 
     def render
-      "Replace #{args[0]} with the singleton class of whatever object is currently in #{args[0]}."
+      <<~STEPS.strip
+        Replace #{args[0]} with the singleton class of the object it currently holds:
+        1. Read the obj_id from #{args[0]}.
+        2. On ObjectHeap, look for a row with class = `Class` and key = `singleton_of` whose value matches that obj_id.
+        3. If found, reuse its obj_id; otherwise append rows: { class: Class, key: singleton_of, value: <obj_id from #{args[0]}> }, { class: Class, key: methods, value: (empty) } using next_obj_id from _Registry.
+        4. Write the singleton class's obj_id back into #{args[0]}.
+      STEPS
     end
   end
 end

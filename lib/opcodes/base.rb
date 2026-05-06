@@ -35,10 +35,36 @@ module Opcodes
       @description
     end
 
-    def initialize(inst)
+    def initialize(inst, context = nil)
       @inst = inst
       @op = inst[:op]
       @args = inst[:args] || []
+      @context = context || {}
+    end
+
+    def irep_name
+      @context[:irep_name]
+    end
+
+    def frame_nregs
+      @context[:frame_nregs]
+    end
+
+    def local_vars
+      @context[:local_vars] || {}
+    end
+
+    def step_index
+      @context[:step_index]
+    end
+
+    def step_number
+      idx = step_index
+      idx ? idx + 1 : nil
+    end
+
+    def scan
+      @context[:scan] || {}
     end
 
     def signature

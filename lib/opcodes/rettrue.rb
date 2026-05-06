@@ -1,10 +1,14 @@
+require_relative "return_ritual"
+
 module Opcodes
   class Rettrue < Opcode
+    include ReturnRitual
+
     handles "RETTRUE"
     description "Pop this call frame and return true to the caller."
 
     def render
-      "Stop executing this frame. Hand true back to the caller as the return value."
+      return_ritual(value_phrase: "true")
     end
   end
 end

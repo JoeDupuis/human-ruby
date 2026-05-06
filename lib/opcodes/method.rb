@@ -4,7 +4,7 @@ module Opcodes
     description "Create a method-Proc from the irep at index `b` (used as the body argument to DEF). No closure capture — the method body runs with its own frame."
 
     def render
-      "Wrap the body in #{args[1]} as a method-Proc (used as the body for an upcoming DEF). Put it in #{args[0]}."
+      "Look up #{args[1]} in this irep's CHILD IREPS table — that gives you the callee's irep name. Put a method-Proc marker carrying that irep name into #{args[0]} (an upcoming DEF will read it back)."
     end
   end
 end

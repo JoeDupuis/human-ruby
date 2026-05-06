@@ -1,10 +1,14 @@
+require_relative "return_ritual"
+
 module Opcodes
   class Retfalse < Opcode
+    include ReturnRitual
+
     handles "RETFALSE"
     description "Pop this call frame and return false to the caller."
 
     def render
-      "Stop executing this frame. Hand false back to the caller as the return value."
+      return_ritual(value_phrase: "false")
     end
   end
 end
