@@ -117,9 +117,10 @@ def define_sheet_name(wb, sheet_name, name, attr_text):
     ws.defined_names[name] = defn
 
 
-def build_irep_sheet(wb, frame, taken_names, show_raw_ops):
+def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=None):
     sheet_name = safe_sheet_name(f"irep_{frame['name']}", taken_names)
     ws = wb.create_sheet(title=sheet_name)
+    child_sheet_names = child_sheet_names or {}
 
     if show_raw_ops:
         ws.column_dimensions["A"].width = 8
@@ -141,12 +142,17 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops):
     meta = f"nregs={frame['nregs']}  nlocals={frame['nlocals']}"
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=total_cols)
     style_cell(ws, row, 1, meta, font=ITALIC_FONT)
+    row += 1
+
+    style_cell(ws, row, 1, '=HYPERLINK("#CallStack!A1", "↑ jump to CallStack")', font=ITALIC_FONT)
+    if total_cols >= 2:
+        style_cell(ws, row, 2, '=HYPERLINK("#Overview!A1", "↑ Overview")', font=ITALIC_FONT)
     row += 2
 
     row, register_rows = write_registers(ws, row, frame, total_cols)
     row = write_pool(ws, row, frame, total_cols)
     row = write_symbols(ws, row, frame, total_cols)
-    row = write_children(ws, row, frame, total_cols)
+    row = write_children(ws, row, frame, total_cols, child_sheet_names)
     steps_first_row, row = write_steps(ws, row, frame, show_raw_ops)
     row = write_return_value(ws, row, total_cols)
 
@@ -219,10 +225,27 @@ def write_symbols(ws, row, frame, total_cols):
     return write_indexed_table(ws, row, total_cols, "SYMBOLS", ["Index", "Value"], rows)
 
 
-def write_children(ws, row, frame, total_cols):
+def write_children(ws, row, frame, total_cols, child_sheet_names):
     children = frame.get("children") or []
-    rows = [(f"I[{c['idx']}]", c["label"]) for c in children]
-    return write_indexed_table(ws, row, total_cols, "CHILD IREPS", ["Index", "Frame name"], rows)
+    if not children:
+        return row
+    row = write_section_header(ws, row, "CHILD IREPS", end_col=total_cols)
+    row = write_table_header(ws, row, ["Index", "Frame name"])
+    for c in children:
+        idx_label = f"I[{c['idx']}]"
+        label = c["label"]
+        sheet_target = child_sheet_names.get(label)
+        style_cell(
+            ws, row, 1, idx_label,
+            font=NORMAL_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
+        )
+        if sheet_target:
+            value = f'=HYPERLINK("#\'{sheet_target}\'!A1", "→ {label}")'
+        else:
+            value = label
+        merge_into_value(ws, row, value_start=2, end_col=total_cols, value=value, font=NORMAL_FONT)
+        row += 1
+    return row + 1
 
 
 def write_steps(ws, row, frame, show_raw_ops):
@@ -655,6 +678,49 @@ def wire_callstack_formulas(wb, callstack_meta):
         ws.cell(row=r, column=6).value = formula
 
 
+def build_overview_sheet(wb, taken_names, scan, max_stack_depth):
+    ws = wb.create_sheet(title=safe_sheet_name("Overview", taken_names), index=0)
+    ws.column_dimensions["A"].width = 110
+
+    row = 1
+    style_cell(ws, row, 1, "Human-Ruby VM — workbook tour", font=TITLE_FONT)
+    row += 2
+
+    paragraphs = [
+        "You are the VM. Each step of a method's bytecode is a single instruction in plain English. "
+        "Read it, do exactly what it says on the relevant sheet, and move to the next step.",
+        "The shared register memory lives on the VMStack sheet (one big column of slots). The active "
+        "frames live on the CallStack sheet — the row with the largest frame_id is the one currently running.",
+        f"Each method has its own irep_<name> sheet (one per `def`). It is reused across every invocation; "
+        f"recursion works because new frames sit on top of older ones in CallStack. Pre-allocated stack depth: {max_stack_depth}.",
+        "Heap-y values (objects, ivars, classes, methods) live on ObjectHeap as one row per (obj_id, key) pair.",
+        "Hidden _Registry maps frame ids to ireps and carries the lookup table the formulas use. Don't edit it by hand.",
+        "The Reading order on each irep sheet: title → REGISTERS → POOL → SYMBOLS → CHILD IREPS → STEPS → RETURN VALUE. "
+        "When you SEND, you park your step number, jump to the callee's irep sheet, and run from its step 1. When you RETURN, "
+        "you write the return value into the caller's slot on VMStack and click the resume_link to come back.",
+    ]
+    for p in paragraphs:
+        style_cell(ws, row, 1, p, font=NORMAL_FONT, alignment=WRAP_TOP_LEFT)
+        ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(p, 100) * 16 + 4)
+        row += 1
+
+    row += 1
+    style_cell(ws, row, 1, "Detected program features", font=SECTION_FONT)
+    row += 1
+    flags = [
+        ("uses_object_heap", scan.get("uses_object_heap")),
+        ("uses_strings", scan.get("uses_strings")),
+        ("uses_arrays", scan.get("uses_arrays")),
+        ("uses_hashes", scan.get("uses_hashes")),
+        ("max_nregs", scan.get("max_nregs")),
+        ("total_ireps", scan.get("total_ireps")),
+    ]
+    for label, value in flags:
+        style_cell(ws, row, 1, f"  {label}: {value}", font=SMALL_FONT)
+        row += 1
+    return ws
+
+
 def main():
     data = json.load(sys.stdin)
     output_path = data["output_path"]
@@ -668,20 +734,32 @@ def main():
     wb.remove(wb.active)
     taken_names = set()
 
+    build_overview_sheet(wb, taken_names, scan, max_stack_depth)
+
     vmstack_meta = build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs)
+
+    irep_sheet_map = {}
+    preview_taken = set(taken_names)
+    for frame in data["frames"]:
+        proposed = safe_sheet_name(f"irep_{frame['name']}", preview_taken)
+        irep_sheet_map[frame["name"]] = proposed
 
     irep_meta_list = []
     for frame in data["frames"]:
-        meta = build_irep_sheet(wb, frame, taken_names, show_raw_ops)
+        meta = build_irep_sheet(wb, frame, taken_names, show_raw_ops, irep_sheet_map)
         irep_meta_list.append(meta)
 
     callstack_meta = build_callstack_sheet(wb, taken_names, max_stack_depth)
     registry_meta = build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list)
 
-    if data.get("object_heap_used"):
+    uses_heap = bool(scan.get("uses_object_heap")) or bool(data.get("object_heap_used"))
+    if uses_heap:
         build_object_heap_sheet(wb, taken_names)
 
-    build_symbol_pool_sheet(wb, taken_names, data["frames"])
+    has_symbols = any(frame.get("symbols") for frame in data["frames"])
+    if has_symbols:
+        build_symbol_pool_sheet(wb, taken_names, data["frames"])
+
     build_stdout_sheet(wb, taken_names, data.get("inputs") or [])
 
     define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta)
