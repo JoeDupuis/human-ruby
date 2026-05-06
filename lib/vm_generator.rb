@@ -1,22 +1,75 @@
+require "set"
 require_relative "opcodes/base"
 Dir[File.join(__dir__, "opcodes", "*.rb")].each { |f| require f unless f.end_with?("base.rb") }
 
 class VmGenerator
+  HEAP_OPS = %w[GETIV SETIV CLASS MODULE METHOD OCLASS SCLASS SDEF TDEF DEF].freeze
+  STRING_OPS = %w[STRING STRCAT].freeze
+  ARRAY_OPS = %w[ARRAY ARYCAT ARYPUSH ARYSPLAT ASET AREF APOST].freeze
+  HASH_OPS = %w[HASH HASHADD HASHCAT].freeze
+
   def initialize(irep_tree)
     @irep = irep_tree
     @frames = []
     @frame_id_by_irep = {}
     walk(@irep, name: "main")
+    @scan = scan_program
   end
 
   def generate_data
     {
       frames: @frames,
-      object_heap_used: @frames.any? { |f| f[:steps].any? { |s| %w[GETIV SETIV].include?(s[:op]) } }
+      scan: @scan,
+      object_heap_used: @scan[:uses_object_heap]
     }
   end
 
   private
+
+  def scan_program
+    ivars = Set.new
+    classes = []
+    max_nregs = 0
+    uses_heap = false
+    uses_strings = false
+    uses_arrays = false
+    uses_hashes = false
+
+    @frames.each do |frame|
+      max_nregs = frame[:nregs] if frame[:nregs] > max_nregs
+      frame[:steps].each do |s|
+        op = s[:op]
+        uses_heap ||= HEAP_OPS.include?(op)
+        uses_strings ||= STRING_OPS.include?(op)
+        uses_arrays ||= ARRAY_OPS.include?(op)
+        uses_hashes ||= HASH_OPS.include?(op)
+
+        case op
+        when "GETIV"
+          name = s[:signature].split(/\s+/)[2]
+          ivars << name.to_sym if name
+        when "SETIV"
+          name = s[:signature].split(/\s+/)[1]
+          ivars << name.to_sym if name
+        when "CLASS"
+          name = s[:signature].split(/\s+/)[2]
+          classes << name.to_s.sub(/^:/, "") if name
+        end
+      end
+    end
+
+    {
+      ivar_names: ivars,
+      class_names: classes,
+      max_nregs: max_nregs,
+      total_ireps: @frames.length,
+      uses_object_heap: uses_heap,
+      uses_strings: uses_strings,
+      uses_arrays: uses_arrays,
+      uses_hashes: uses_hashes
+    }
+  end
+
 
   def walk(irep, name:)
     frame_id = @frames.length

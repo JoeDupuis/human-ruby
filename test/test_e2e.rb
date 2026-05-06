@@ -16,7 +16,7 @@ class TestE2E < Minitest::Test
     FileUtils.rm_f(@out_path)
   end
 
-  def test_talk_demo_compiles_and_emits_expected_v1_sheets
+  def test_talk_demo_compiles_and_emits_expected_v2_sheets
     output, status = Open3.capture2e("ruby", BIN, "compile", DEMO, "-o", @out_path)
     assert status.success?, "CLI failed compiling talk_demo.rb: #{output}"
 
@@ -26,16 +26,30 @@ class TestE2E < Minitest::Test
     workbook_xml, status = Open3.capture2("unzip", "-p", @out_path, "xl/workbook.xml")
     assert status.success?, "failed to read workbook.xml from xlsx"
 
-    %w[main Counter#initialize Counter#bump repeat stdout].each do |tab|
+    expected_tabs = [
+      "VMStack",
+      "irep_main",
+      "irep_class Counter",
+      "irep_Counter#initialize",
+      "irep_Counter#bump",
+      "irep_repeat",
+      "CallStack",
+      "_Registry",
+      "ObjectHeap",
+      "SymbolPool",
+      "stdout"
+    ]
+    expected_tabs.each do |tab|
       assert_includes workbook_xml, %(name="#{tab}"), "workbook missing sheet tab #{tab.inspect}"
     end
-    assert_includes workbook_xml, %(name="class Counter"), "workbook missing sheet tab \"class Counter\""
-    assert_includes workbook_xml, %(name="Object Heap"), "workbook missing sheet tab \"Object Heap\""
+
+    assert_match(/state="hidden"[^>]*name="_Registry"|name="_Registry"[^>]*state="hidden"/, workbook_xml,
+                 "_Registry sheet should be hidden")
 
     full_xml, status = Open3.capture2("unzip", "-p", @out_path)
     assert status.success?, "failed to read xlsx contents"
 
-    %w[Frame:\ main REGISTERS STEPS :bump :repeat].each do |snippet|
+    %w[irep_main REGISTERS STEPS :bump :repeat].each do |snippet|
       assert_includes full_xml, snippet, "xlsx missing expected content #{snippet.inspect}"
     end
   end

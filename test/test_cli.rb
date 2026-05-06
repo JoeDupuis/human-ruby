@@ -46,7 +46,7 @@ class TestCLI < Minitest::Test
     source = write_source("puts 1 + 2")
     out_path = File.join(@tmp_dir, "test_valid.xlsx")
     Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path)
-    assert_valid_xlsx(out_path, contains: ["Frame: main", "REGISTERS", "STEPS", "stdout"])
+    assert_valid_xlsx(out_path, contains: ["irep_main", "REGISTERS", "STEPS", "stdout"])
   ensure
     File.delete(source) if source && File.exist?(source)
     FileUtils.rm_f(out_path)
@@ -80,7 +80,7 @@ class TestCLI < Minitest::Test
     out_path = File.join(@tmp_dir, "test_optimize.xlsx")
     output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path, "--optimize")
     assert status.success?, "CLI failed: #{output}"
-    assert_valid_xlsx(out_path, contains: ["Frame: main", "STEPS"])
+    assert_valid_xlsx(out_path, contains: ["irep_main", "STEPS"])
   ensure
     File.delete(source) if source && File.exist?(source)
     FileUtils.rm_f(out_path)
@@ -103,6 +103,17 @@ class TestCLI < Minitest::Test
     out_path = File.join(@tmp_dir, "test_raw_on.xlsx")
     Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path)
     assert_valid_xlsx(out_path, contains: ["<t>Op</t>", "<t>LOADI_1 R2</t>", "<t>SEND R2 :+ n=1</t>"])
+  ensure
+    File.delete(source) if source && File.exist?(source)
+    FileUtils.rm_f(out_path)
+  end
+
+  def test_compile_max_stack_depth_sizes_vmstack
+    source = write_source("puts 1")
+    out_path = File.join(@tmp_dir, "test_depth.xlsx")
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path, "--max-stack-depth", "4")
+    assert status.success?, "CLI failed: #{output}"
+    assert_valid_xlsx(out_path, contains: ["max_stack_depth=4"])
   ensure
     File.delete(source) if source && File.exist?(source)
     FileUtils.rm_f(out_path)

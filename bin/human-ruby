@@ -34,6 +34,7 @@ class HumanRubyCLI
       opts.on("--optimize", "Enable mruby compiler optimizations") { @options[:optimize] = true }
       opts.on("--open", "Open the output file after generating") { @options[:open] = true }
       opts.on("--[no-]raw-ops", "Show the raw opcode signature in its own column (default: on)") { |v| @options[:show_raw_ops] = v }
+      opts.on("--max-stack-depth N", Integer, "Pre-allocate VMStack/CallStack for N nested calls (default: 8)") { |n| @options[:max_stack_depth] = n }
     end
     parser.parse!(@args)
     @source = @args.shift
@@ -45,7 +46,13 @@ class HumanRubyCLI
     inputs = @options[:inputs] || []
     output_path = @options[:output] || default_output_path(".xlsx")
     ensure_dir(output_path)
-    SpreadsheetBridge.new(irep, inputs: inputs, output_path: output_path, show_raw_ops: @options[:show_raw_ops]).generate
+    SpreadsheetBridge.new(
+      irep,
+      inputs: inputs,
+      output_path: output_path,
+      show_raw_ops: @options[:show_raw_ops],
+      max_stack_depth: @options[:max_stack_depth] || 8
+    ).generate
     puts output_path
     open_file(output_path) if @options[:open]
   end
