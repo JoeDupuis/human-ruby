@@ -7,6 +7,8 @@ import re
 
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from openpyxl.workbook.defined_name import DefinedName
+from openpyxl.utils import get_column_letter
 
 
 YELLOW = PatternFill(start_color="FFD700", end_color="FFD700", fill_type="solid")
@@ -101,6 +103,20 @@ def merge_into_value(ws, row, value_start, end_col, value, *, font, fill=None):
         ws.cell(row=row, column=c).border = THIN_BORDER
 
 
+def quote_sheet(name):
+    return f"'{name}'" if re.search(r"[^A-Za-z0-9_]", name) else name
+
+
+def define_workbook_name(wb, name, attr_text):
+    wb.defined_names[name] = DefinedName(name, attr_text=attr_text)
+
+
+def define_sheet_name(wb, sheet_name, name, attr_text):
+    ws = wb[sheet_name]
+    defn = DefinedName(name, attr_text=attr_text)
+    ws.defined_names[name] = defn
+
+
 def build_irep_sheet(wb, frame, taken_names, show_raw_ops):
     sheet_name = safe_sheet_name(f"irep_{frame['name']}", taken_names)
     ws = wb.create_sheet(title=sheet_name)
@@ -127,14 +143,20 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops):
     style_cell(ws, row, 1, meta, font=ITALIC_FONT)
     row += 2
 
-    row = write_registers(ws, row, frame, total_cols)
+    row, register_rows = write_registers(ws, row, frame, total_cols)
     row = write_pool(ws, row, frame, total_cols)
     row = write_symbols(ws, row, frame, total_cols)
     row = write_children(ws, row, frame, total_cols)
-    row = write_steps(ws, row, frame, show_raw_ops)
+    steps_first_row, row = write_steps(ws, row, frame, show_raw_ops)
     row = write_return_value(ws, row, total_cols)
 
-    return ws
+    return {
+        "sheet_name": sheet_name,
+        "irep_name": frame["name"],
+        "nregs": frame["nregs"],
+        "register_rows": register_rows,
+        "steps_first_row": steps_first_row,
+    }
 
 
 def write_registers(ws, row, frame, total_cols):
@@ -142,11 +164,10 @@ def write_registers(ws, row, frame, total_cols):
     row = write_table_header(ws, row, ["Reg", "Address", "Initial", "Editable"])
 
     local_vars = frame.get("local_vars") or {}
+    register_rows = []
     for i in range(frame["nregs"]):
         label = "self" if i == 0 else local_vars.get(str(i), "")
-        reg_label = f"R{i}"
-        if label:
-            reg_label = f"R{i} ({label})"
+        reg_label = f"R{i}" if not label else f"R{i} ({label})"
         style_cell(
             ws, row, 1, reg_label,
             font=NORMAL_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
@@ -161,8 +182,9 @@ def write_registers(ws, row, frame, total_cols):
         )
         merge_into_value(ws, row, value_start=4, end_col=total_cols, value="",
                          font=NORMAL_FONT, fill=YELLOW)
+        register_rows.append(row)
         row += 1
-    return row + 1
+    return row + 1, register_rows
 
 
 def write_indexed_table(ws, row, total_cols, title, header, rows):
@@ -215,6 +237,7 @@ def write_steps(ws, row, frame, show_raw_ops):
         body_col = 3
         body_col_chars = 90
     row += 1
+    steps_first_row = row
 
     for s in frame["steps"]:
         style_cell(
@@ -237,7 +260,7 @@ def write_steps(ws, row, frame, show_raw_ops):
         body_lines = estimate_wrapped_lines(s["body"], body_col_chars)
         ws.row_dimensions[row].height = max(20, body_lines * 16 + 4)
         row += 1
-    return row + 1
+    return steps_first_row, row + 1
 
 
 def write_return_value(ws, row, total_cols):
@@ -268,8 +291,8 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=4)
     style_cell(
         ws, row, 1,
-        f"Register memory shared by every live frame (max_stack_depth={max_stack_depth}, max_nregs={max_nregs}). "
-        "Editable is the source of truth; sync from Returning at SEND/RETURN.",
+        f"Register memory shared by every live frame (max_stack_depth={max_stack_depth}, "
+        f"max_nregs={max_nregs}). Editable is the source of truth; sync from Returning at SEND/RETURN.",
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
     ws.row_dimensions[row].height = 32
@@ -277,11 +300,12 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
 
     write_table_header(ws, row, ["addr", "label", "Editable", "Returning"])
     row += 1
+    first_data_row = row
 
     total_slots = max(max_stack_depth, 1) * max(max_nregs, 1)
     for i in range(total_slots):
-        addr = f"0x{i * 8:04X}"
-        style_cell(ws, row, 1, addr, font=ADDR_FONT, fill=GREY,
+        addr_formula = f'="0x" & DEC2HEX({i * 8}, 4)'
+        style_cell(ws, row, 1, addr_formula, font=ADDR_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=CENTER)
         style_cell(ws, row, 2, "", font=ITALIC_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
@@ -290,7 +314,12 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
         style_cell(ws, row, 4, "", font=NORMAL_FONT,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         row += 1
-    return ws
+    last_data_row = row - 1
+    return {
+        "sheet_name": ws.title,
+        "first_data_row": first_data_row,
+        "last_data_row": last_data_row,
+    }
 
 
 def build_callstack_sheet(wb, taken_names, max_stack_depth):
@@ -306,8 +335,8 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=6)
     style_cell(
         ws, row, 1,
-        "Active frames, top row first. Push at SEND, pop at RETURN. "
-        f"Pre-allocated for max_stack_depth={max_stack_depth}.",
+        "Active frames. Active frame = row with the largest frame_id. Push at SEND, "
+        f"pop at RETURN. Pre-allocated for max_stack_depth={max_stack_depth}.",
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
     ws.row_dimensions[row].height = 28
@@ -318,8 +347,9 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
         ["frame_id", "irep", "base_offset", "parked_at_step", "return_into_reg", "resume_link"],
     )
     row += 1
+    first_data_row = row
 
-    seed = [(0, "main", "0x0000", "", "", "")]
+    seed = [(0, "main", 0, "", "")]
     for tup in seed:
         for i, val in enumerate(tup):
             fill = YELLOW if i in (0, 1, 2) else None
@@ -334,15 +364,22 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
             style_cell(ws, row, col, "", font=NORMAL_FONT,
                        border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         row += 1
+    last_data_row = row - 1
 
-    return ws
+    return {
+        "sheet_name": ws.title,
+        "first_data_row": first_data_row,
+        "last_data_row": last_data_row,
+    }
 
 
-def build_registry_sheet(wb, taken_names, max_stack_depth):
+def build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list):
     ws = wb.create_sheet(title=safe_sheet_name("_Registry", taken_names))
     ws.sheet_state = "hidden"
-    ws.column_dimensions["A"].width = 12
+    ws.column_dimensions["A"].width = 26
     ws.column_dimensions["B"].width = 28
+    ws.column_dimensions["C"].width = 8
+    ws.column_dimensions["D"].width = 16
 
     row = 1
     style_cell(ws, row, 1, "_Registry", font=TITLE_FONT)
@@ -358,7 +395,30 @@ def build_registry_sheet(wb, taken_names, max_stack_depth):
         style_cell(ws, row, 2, "", font=NORMAL_FONT,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         row += 1
-    return ws
+    row += 1
+
+    style_cell(ws, row, 1, "IREPs", font=SECTION_FONT)
+    row += 1
+    write_table_header(ws, row, ["irep_name", "sheet_name", "nregs", "steps_first_row"])
+    row += 1
+    irep_table_first = row
+    for meta in irep_meta_list:
+        style_cell(ws, row, 1, meta["irep_name"], font=NORMAL_FONT,
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, 2, meta["sheet_name"], font=NORMAL_FONT,
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, 3, meta["nregs"], font=NORMAL_FONT,
+                   border=THIN_BORDER, alignment=CENTER)
+        style_cell(ws, row, 4, meta["steps_first_row"], font=NORMAL_FONT,
+                   border=THIN_BORDER, alignment=CENTER)
+        row += 1
+    irep_table_last = row - 1
+
+    return {
+        "sheet_name": ws.title,
+        "irep_table_first": irep_table_first,
+        "irep_table_last": irep_table_last,
+    }
 
 
 def build_object_heap_sheet(wb, taken_names):
@@ -382,7 +442,7 @@ def build_object_heap_sheet(wb, taken_names):
     write_table_header(ws, row, ["obj_id", "class", "key", "value", "cell_ref"])
     row += 1
 
-    seed = [("obj_0", "Object", "(role)", "main", "")]
+    seed = [("obj_0", "Object", "(role)", "main")]
     for tup in seed:
         for i, val in enumerate(tup):
             fill = YELLOW if i == 3 else None
@@ -390,13 +450,22 @@ def build_object_heap_sheet(wb, taken_names):
                 ws, row, i + 1, val,
                 font=NORMAL_FONT, fill=fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
+        style_cell(
+            ws, row, 5, '=ADDRESS(ROW(), 4, 4, TRUE, "ObjectHeap")',
+            font=ADDR_FONT, border=THIN_BORDER, alignment=CENTER,
+        )
         row += 1
 
     for _ in range(20):
-        for col in range(1, 6):
+        for col in range(1, 5):
             fill = YELLOW if col == 4 else None
             style_cell(ws, row, col, "", font=NORMAL_FONT, fill=fill,
                        border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(
+            ws, row, 5,
+            '=IF(A{row}="", "", ADDRESS(ROW(), 4, 4, TRUE, "ObjectHeap"))'.replace("{row}", str(row)),
+            font=ADDR_FONT, border=THIN_BORDER, alignment=CENTER,
+        )
         row += 1
 
     return ws
@@ -471,6 +540,121 @@ def build_stdout_sheet(wb, taken_names, inputs):
     return ws
 
 
+def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta):
+    vm_sheet = quote_sheet(vmstack_meta["sheet_name"])
+    vm_first = vmstack_meta["first_data_row"]
+    vm_last = vmstack_meta["last_data_row"]
+    define_workbook_name(wb, "VMStack_addr",
+                         f"{vm_sheet}!$A${vm_first}:$A${vm_last}")
+    define_workbook_name(wb, "VMStack_label",
+                         f"{vm_sheet}!$B${vm_first}:$B${vm_last}")
+    define_workbook_name(wb, "VMStack_editable",
+                         f"{vm_sheet}!$C${vm_first}:$C${vm_last}")
+    define_workbook_name(wb, "VMStack_returning",
+                         f"{vm_sheet}!$D${vm_first}:$D${vm_last}")
+    define_workbook_name(wb, "VMStack_first_data_row",
+                         str(vm_first))
+
+    cs_sheet = quote_sheet(callstack_meta["sheet_name"])
+    cs_first = callstack_meta["first_data_row"]
+    cs_last = callstack_meta["last_data_row"]
+    define_workbook_name(wb, "CallStack_frame_id",
+                         f"{cs_sheet}!$A${cs_first}:$A${cs_last}")
+    define_workbook_name(wb, "CallStack_irep",
+                         f"{cs_sheet}!$B${cs_first}:$B${cs_last}")
+    define_workbook_name(wb, "CallStack_base",
+                         f"{cs_sheet}!$C${cs_first}:$C${cs_last}")
+    define_workbook_name(wb, "CallStack_parked_at",
+                         f"{cs_sheet}!$D${cs_first}:$D${cs_last}")
+    define_workbook_name(wb, "CallStack_return_into",
+                         f"{cs_sheet}!$E${cs_first}:$E${cs_last}")
+
+    reg_sheet = quote_sheet(registry_meta["sheet_name"])
+    reg_first = registry_meta["irep_table_first"]
+    reg_last = registry_meta["irep_table_last"]
+    if reg_last >= reg_first:
+        define_workbook_name(wb, "Registry_IREPs",
+                             f"{reg_sheet}!$A${reg_first}:$D${reg_last}")
+
+
+def define_irep_editable_names(wb, irep_meta_list):
+    for meta in irep_meta_list:
+        sheet = quote_sheet(meta["sheet_name"])
+        for k, row in enumerate(meta["register_rows"]):
+            name = f"Editable_R{k}"
+            attr = f"{sheet}!$D${row}"
+            define_sheet_name(wb, meta["sheet_name"], name, attr)
+
+
+def wire_irep_formulas(wb, irep_meta_list):
+    for meta in irep_meta_list:
+        ws = wb[meta["sheet_name"]]
+        irep_name = meta["irep_name"]
+        irep_lit = irep_name.replace('"', '""')
+        for k, row in enumerate(meta["register_rows"]):
+            address_formula = (
+                f'=IFERROR(LET(active_base,'
+                f' INDEX(CallStack_base, MATCH("{irep_lit}", CallStack_irep, 0)),'
+                f' active_base + {k}*8), "")'
+            )
+            initial_formula = (
+                f'=IFERROR(LET(active_base,'
+                f' INDEX(CallStack_base, MATCH("{irep_lit}", CallStack_irep, 0)),'
+                f' INDEX(VMStack_editable, (active_base + {k}*8) / 8 + 1)), "")'
+            )
+            ws.cell(row=row, column=2).value = address_formula
+            ws.cell(row=row, column=3).value = initial_formula
+
+
+def wire_vmstack_formulas(wb, vmstack_meta):
+    ws = wb[vmstack_meta["sheet_name"]]
+    first = vmstack_meta["first_data_row"]
+    last = vmstack_meta["last_data_row"]
+
+    for r in range(first, last + 1):
+        offset = r - first
+        label_formula = (
+            f'=IFERROR(LET('
+            f'addr, {offset}*8,'
+            f' active_irep, INDEX(CallStack_irep, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)),'
+            f' active_base, INDEX(CallStack_base, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)),'
+            f' active_nregs, VLOOKUP(active_irep, Registry_IREPs, 3, FALSE),'
+            f' IF(AND(addr >= active_base, addr < active_base + active_nregs*8),'
+            f' active_irep & ".R" & INT((addr - active_base) / 8), "")), "")'
+        )
+        returning_formula = (
+            f'=IFERROR(LET('
+            f'addr, {offset}*8,'
+            f' active_irep, INDEX(CallStack_irep, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)),'
+            f' active_base, INDEX(CallStack_base, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)),'
+            f' active_nregs, VLOOKUP(active_irep, Registry_IREPs, 3, FALSE),'
+            f' active_sheet, VLOOKUP(active_irep, Registry_IREPs, 2, FALSE),'
+            f' IF(AND(addr >= active_base, addr < active_base + active_nregs*8),'
+            f' INDIRECT("\'" & active_sheet & "\'!Editable_R" & INT((addr - active_base) / 8)),'
+            f' INDEX(VMStack_editable, {offset} + 1))), INDEX(VMStack_editable, {offset} + 1))'
+        )
+        ws.cell(row=r, column=2).value = label_formula
+        ws.cell(row=r, column=4).value = returning_formula
+
+
+def wire_callstack_formulas(wb, callstack_meta):
+    ws = wb[callstack_meta["sheet_name"]]
+    first = callstack_meta["first_data_row"]
+    last = callstack_meta["last_data_row"]
+
+    for r in range(first, last + 1):
+        formula = (
+            f'=IFERROR(LET('
+            f'irep_name, B{r},'
+            f' parked, D{r},'
+            f' sheet, VLOOKUP(irep_name, Registry_IREPs, 2, FALSE),'
+            f' steps_first, VLOOKUP(irep_name, Registry_IREPs, 4, FALSE),'
+            f' target, ADDRESS(steps_first + parked - 1, 1, 4, TRUE),'
+            f' HYPERLINK("#\'" & sheet & "\'!" & target, "→ step " & parked)), "")'
+        )
+        ws.cell(row=r, column=6).value = formula
+
+
 def main():
     data = json.load(sys.stdin)
     output_path = data["output_path"]
@@ -484,19 +668,27 @@ def main():
     wb.remove(wb.active)
     taken_names = set()
 
-    build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs)
+    vmstack_meta = build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs)
 
+    irep_meta_list = []
     for frame in data["frames"]:
-        build_irep_sheet(wb, frame, taken_names, show_raw_ops)
+        meta = build_irep_sheet(wb, frame, taken_names, show_raw_ops)
+        irep_meta_list.append(meta)
 
-    build_callstack_sheet(wb, taken_names, max_stack_depth)
-    build_registry_sheet(wb, taken_names, max_stack_depth)
+    callstack_meta = build_callstack_sheet(wb, taken_names, max_stack_depth)
+    registry_meta = build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list)
 
     if data.get("object_heap_used"):
         build_object_heap_sheet(wb, taken_names)
 
     build_symbol_pool_sheet(wb, taken_names, data["frames"])
     build_stdout_sheet(wb, taken_names, data.get("inputs") or [])
+
+    define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta)
+    define_irep_editable_names(wb, irep_meta_list)
+    wire_irep_formulas(wb, irep_meta_list)
+    wire_vmstack_formulas(wb, vmstack_meta)
+    wire_callstack_formulas(wb, callstack_meta)
 
     wb.save(output_path)
 

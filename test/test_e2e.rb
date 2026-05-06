@@ -53,4 +53,35 @@ class TestE2E < Minitest::Test
       assert_includes full_xml, snippet, "xlsx missing expected content #{snippet.inspect}"
     end
   end
+
+  def test_talk_demo_emits_v2_formulas_and_named_ranges
+    output, status = Open3.capture2e("ruby", BIN, "compile", DEMO, "-o", @out_path)
+    assert status.success?, "CLI failed compiling talk_demo.rb: #{output}"
+
+    workbook_xml, status = Open3.capture2("unzip", "-p", @out_path, "xl/workbook.xml")
+    assert status.success?
+
+    %w[
+      VMStack_addr VMStack_label VMStack_editable VMStack_returning
+      CallStack_frame_id CallStack_irep CallStack_base
+      Registry_IREPs Editable_R0
+    ].each do |name|
+      assert_match(/<definedName[^>]*name="#{Regexp.escape(name)}"/, workbook_xml,
+                   "workbook missing defined name #{name}")
+    end
+
+    full_xml, status = Open3.capture2("unzip", "-p", @out_path)
+    assert status.success?
+
+    [
+      "MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)",
+      "VLOOKUP(active_irep, Registry_IREPs",
+      "INDIRECT(",
+      "Editable_R",
+      "HYPERLINK(",
+      'ADDRESS(ROW(), 4, 4, TRUE, "ObjectHeap")'
+    ].each do |snippet|
+      assert_includes full_xml, snippet, "xlsx missing expected formula fragment #{snippet.inspect}"
+    end
+  end
 end
