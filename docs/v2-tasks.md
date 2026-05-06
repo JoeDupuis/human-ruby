@@ -56,8 +56,9 @@ Save as `examples/talk_demo.rb`. Add to `examples/` (currently empty).
 ### Task 0.2 — Snapshot the existing xlsx output
 
 Run the current generator against `examples/talk_demo.rb` and commit
-the output as `tmp/v1_baseline.xlsx`. This is the "before" snapshot
-to compare against during the v2 build.
+the output as `docs/v1_baseline.xlsx`. This is the "before" snapshot
+to compare against during the v2 build. (Path is `docs/` rather than
+`tmp/` because `tmp/` is gitignored.)
 
 ### Task 0.3 — Add an integration test harness
 
