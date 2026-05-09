@@ -13,7 +13,7 @@ module Opcodes
         3. Otherwise, read next_obj_id from _Registry. Append rows to ObjectHeap for the new class:
            { obj_id: obj_<n>, class: Class, key: name,       value: #{class_name} }
            { obj_id: obj_<n>, class: Class, key: superclass, value: <obj_id from #{superclass_reg}, or `Object` if nil> }
-           { obj_id: obj_<n>, class: Class, key: methods,    value: (empty — METHOD/TDEF ops will fill) }
+           (Method rows are added later, one per method, by METHOD/TDEF ops.)
         4. Increment next_obj_id.
         5. Write the class's obj_id into #{args[0]}.
       STEPS

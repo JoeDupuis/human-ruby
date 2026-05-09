@@ -58,6 +58,16 @@ module Opcodes
       @context[:step_index]
     end
 
+    def children
+      @context[:children] || []
+    end
+
+    def child_irep_name(arg)
+      idx = arg.to_s.sub(/^I\[(\d+)\]$/, '\1').to_i
+      child = children[idx]
+      child ? child[:label] : nil
+    end
+
     def step_number
       idx = step_index
       idx ? idx + 1 : nil

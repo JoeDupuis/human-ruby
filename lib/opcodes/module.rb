@@ -10,8 +10,8 @@ module Opcodes
         1. On ObjectHeap, scan for a row with class = `Module` and a `name` key whose value = `#{module_name}`.
         2. If found, that's the existing module object — reuse its obj_id. Skip to step 5.
         3. Otherwise, read next_obj_id from _Registry. Append rows to ObjectHeap:
-           { obj_id: obj_<n>, class: Module, key: name,    value: #{module_name} }
-           { obj_id: obj_<n>, class: Module, key: methods, value: (empty) }
+           { obj_id: obj_<n>, class: Module, key: name, value: #{module_name} }
+           (Method rows are added later, one per method, by METHOD/TDEF ops.)
         4. Increment next_obj_id.
         5. Write the module's obj_id into #{args[0]}.
       STEPS

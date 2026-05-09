@@ -294,23 +294,29 @@ implicit in row numbering or in the heap sheet's own structure.)
 
 ## ObjectHeap sheet — detailed spec
 
-### Layout: one row per (object_id, ivar_key) pair (mruby iv_tbl style)
+### Layout: one row per (object_id, key) pair — mruby iv_tbl + mt_tbl style
 
 ```
-| obj_id  | class  | key         | value      | cell_ref       |
-|---------|--------|-------------|------------|----------------|
-| obj_0   | Object | (role)      | main       | E2             |
-| obj_1   | Class  | name        | Object     | E3             |
-| obj_1   | Class  | superclass  | (none)     | E4             |
-| obj_2   | Class  | name        | Bob        | E5             |
-| obj_2   | Class  | superclass  | obj_1      | E6             |
-| obj_2   | Class  | methods     | initialize, megatest | E7   |
-| obj_3   | Bob    | @lol        | 123        | E8             |
-| obj_4   | Bob    | @lol        | 456        | E9             |
+| obj_id  | class  | key          | value | cell_ref | link        |
+|---------|--------|--------------|-------|----------|-------------|
+| obj_0   | Object | (role)       | main  | E2       |             |
+| obj_1   | Class  | name         | Object| E3       |             |
+| obj_1   | Class  | superclass   | (none)| E4       |             |
+| obj_2   | Class  | name         | Bob   | E5       |             |
+| obj_2   | Class  | superclass   | obj_1 | E6       |             |
+| obj_2   | Class  | :initialize  | initialize | E7  | → initialize |
+| obj_2   | Class  | :megatest    | megatest   | E8  | → megatest   |
+| obj_3   | Bob    | @lol         | 123   | E9       |             |
+| obj_4   | Bob    | @lol         | 456   | E10      |             |
 ```
 
-Each ivar (or class metadata field) is its own row. Lookup is
+Each ivar, class metadata field, **or method** is its own row. Lookup is
 "row where `obj_id` AND `key` both match."
+
+Method rows are detected by a leading `:` in the `key` column (a Ruby
+symbol). When `key` starts with `:`, the `link` column auto-renders a
+hyperlink `→ <value>` pointing at `irep_<value>` — so the human only
+types the symbol and the irep name, never the arrow.
 
 ### Why this layout
 
@@ -580,22 +586,21 @@ These manipulate ObjectHeap.
 2. Append rows to ObjectHeap for the new class:
    { obj_<n>, Class, name, Bob, ... }
    { obj_<n>, Class, superclass, <from R[a]>, ... }
-   { obj_<n>, Class, methods, (empty — to be filled by METHOD ops), ... }
+   (Method rows are added later, one per method, by METHOD/TDEF ops.)
 3. Increment next_obj_id.
 4. Write obj_<n> into R[a].
 ```
 
-`METHOD R[a], :foo, I[k]`:
+`TDEF R[a], :foo, I[k]` / `DEF R[a], :foo, R[a+1]`:
 ```
-1. Find R[a]'s row in ObjectHeap (the class).
-2. Find that class's `methods` row.
-3. Append `:foo (irep: <child irep name from I[k]>)` to that row's
-   value cell.
+1. Resolve the target class's obj_id (TDEF: R0; DEF: R[a]).
+2. Resolve the callee's irep name (from I[k] or the METHOD-Proc marker).
+3. Append a new row to ObjectHeap:
+     { obj_id: <target>, class: Class, key: :foo, value: <irep name> }
+   The `link` column auto-renders `→ <irep name>`, hyperlinked to that
+   irep's sheet. The human only types the symbol and the irep name.
+4. Put :foo in R[a].
 ```
-
-(Implementer's note: this ritual writes free-text into the methods
-cell. Acceptable for demo purposes; if cleanliness matters, methods
-could become its own ObjectHeap key style with sub-rows per method.)
 
 #### GETUPVAR / SETUPVAR
 

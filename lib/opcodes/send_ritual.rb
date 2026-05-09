@@ -51,13 +51,13 @@ module Opcodes
     def build_receiver_clause(kind, dest, method_sym)
       case kind
       when :self
-        "Look up #{method_sym} on `self`: read R0, find its obj_id in ObjectHeap, find that object's class row, look up the method named #{method_sym} on the class — that's the callee's irep name."
+        "Look up #{method_sym} on `self`: read R0 (its obj_id). On ObjectHeap, find the row where obj_id matches AND key = #{method_sym} — first try R0's obj_id directly (singleton methods + top-level defs live there), then fall back to its class's obj_id (chase via R0's `class` column → the row where class=Class AND key=name AND value matches). The matched row's `value` column holds the callee's irep name; click its `link` column to navigate."
       when :explicit
-        "Look up #{method_sym} on the receiver in #{dest}: read #{dest} (an obj_id), find its row in ObjectHeap, then find the method named #{method_sym} on its class. That's the callee's irep name."
+        "Look up #{method_sym} on the receiver in #{dest}: read #{dest} (an obj_id). On ObjectHeap, find the row where obj_id matches AND key = #{method_sym} — try the receiver's obj_id directly first (singleton methods), then fall back to its class's obj_id. The matched row's `value` column holds the callee's irep name; click its `link` column to navigate."
       when :super
-        "Resolve `super`: walk up the current class's superclass chain in ObjectHeap until you find the same method — that's the callee's irep name."
+        "Resolve `super`: starting from this frame's defining class, walk up the superclass chain in ObjectHeap (each class row's `superclass` value points to the parent's obj_id). At each class, look for a row where key = #{method_sym}. The first match's `value` column holds the callee's irep name; click its `link` column to navigate."
       else
-        "Look up #{method_sym} (caller-defined). The callee's irep name should be available either statically or via ObjectHeap."
+        "Look up #{method_sym} (caller-defined). The callee's irep name should be available either statically or via ObjectHeap (row where obj_id matches AND key = #{method_sym}; read `value`)."
       end
     end
 

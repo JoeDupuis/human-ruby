@@ -5,12 +5,15 @@ module Opcodes
 
     def render
       method_sym = args[1]
+      irep_label = child_irep_name(args[2]) || args[2]
+      reg_a = args[0].sub(/^R/, "")
       <<~STEPS.strip
         Attach instance method #{method_sym} to the target class:
-        1. The target class is `self` — the class object opened by the surrounding EXEC frame. Read its obj_id from R0.
-        2. Look up #{args[2]} in this irep's CHILD IREPS table — that gives the callee irep name.
-        3. On ObjectHeap, find the target class's `methods` row (append one if absent) and add: `#{method_sym} → <irep name from #{args[2]}>`.
-        4. Put the symbol #{method_sym} in #{args[0]}.
+        1. Switch to ObjectHeap and find the first empty row.
+        ="2. In column A (obj_id), type: " & Editable_R0
+        3. In column C (key), type: #{method_sym}
+        4. In column D (value), type: #{irep_label}
+        5. Switch back to this sheet. In #{args[0]} (Editable_R#{reg_a}), type: #{method_sym}
       STEPS
     end
   end

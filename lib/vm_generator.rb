@@ -101,11 +101,13 @@ class VmGenerator
     irep[:instructions].map.with_index do |inst, i|
       handler_class = Opcodes.for(inst)
       if handler_class
+        children = irep[:children].map.with_index { |_, idx| { idx: idx, label: child_name_for(irep, idx, irep_name) } }
         context = {
           irep_name: irep_name,
           frame_nregs: irep[:nregs],
           local_vars: irep[:local_vars],
           step_index: i,
+          children: children,
           scan: nil
         }
         handler = handler_class.new(inst, context)

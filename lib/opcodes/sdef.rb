@@ -7,10 +7,10 @@ module Opcodes
       method_sym = args[1]
       <<~STEPS.strip
         Attach singleton method #{method_sym} to the object in #{args[0]}:
-        1. Read the receiver's obj_id from #{args[0]}.
-        2. Look up #{args[2]} in this irep's CHILD IREPS table — that gives the callee irep name.
-        3. On ObjectHeap, find or append the receiver's `singleton_methods` row, and add: `#{method_sym} → <irep name from #{args[2]}>`.
-        4. Put the symbol #{method_sym} in #{args[0]}.
+        1. Read #{args[0]}'s value — that's the receiver's obj_id.
+        2. Look up #{args[2]} in this irep's CHILD IREPS table — the link label is the callee's irep name.
+        3. Switch to ObjectHeap and find the first empty row. Type the obj_id from step 1 into column A, the symbol `#{method_sym}` into column C (key), and the irep name from step 2 into column D (value). Columns B (class), E (cell_ref), and F (link) auto-fill. (Singleton methods sit on the receiver's row directly — SEND looks here first.)
+        4. Type the symbol `#{method_sym}` into #{args[0]}.
       STEPS
     end
   end

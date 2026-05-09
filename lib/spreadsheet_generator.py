@@ -153,7 +153,7 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
     row = write_pool(ws, row, frame, total_cols)
     row = write_symbols(ws, row, frame, total_cols)
     row = write_children(ws, row, frame, total_cols, child_sheet_names)
-    steps_first_row, row = write_steps(ws, row, frame, show_raw_ops)
+    steps_first_row, step_header_rows, row = write_steps(ws, row, frame, show_raw_ops)
     row = write_return_value(ws, row, total_cols)
 
     return {
@@ -162,6 +162,7 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         "nregs": frame["nregs"],
         "register_rows": register_rows,
         "steps_first_row": steps_first_row,
+        "step_header_rows": step_header_rows,
     }
 
 
@@ -184,7 +185,7 @@ def write_registers(ws, row, frame, total_cols):
         )
         style_cell(
             ws, row, 3, "",
-            font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+            font=NORMAL_FONT, fill=GREY, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
         )
         merge_into_value(ws, row, value_start=4, end_col=total_cols, value="",
                          font=NORMAL_FONT, fill=YELLOW)
@@ -261,14 +262,37 @@ def write_steps(ws, row, frame, show_raw_ops):
         body_col_chars = 90
     row += 1
     steps_first_row = row
+    step_header_rows = []
 
-    for s in frame["steps"]:
+    entry_step = {
+        "num": 0,
+        "addr": 0,
+        "signature": "(frame entry)",
+        "body": (
+            "Frame entry — page in this frame's registers.\n"
+            "1. Copy the Initial column (gray, formula-driven) into the Editable column (yellow) for every register row."
+        ),
+    }
+    all_steps = [entry_step] + list(frame["steps"])
+    for s in all_steps:
+        lines = [ln.rstrip() for ln in s["body"].splitlines() if ln.strip()]
+        if not lines:
+            lines = [""]
+        header_line = lines[0]
+        sub_lines = lines[1:]
+
+        step_header_rows.append({"num": s["num"], "row": row})
+
+        is_entry = s["num"] == 0
+        step_label = str(s["num"])
+        addr_label = "" if is_entry else f"{s['addr']:03d}"
+
         style_cell(
-            ws, row, 1, str(s["num"]),
+            ws, row, 1, step_label,
             font=SMALL_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
         )
         style_cell(
-            ws, row, 2, f"{s['addr']:03d}",
+            ws, row, 2, addr_label,
             font=ADDR_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
         )
         if show_raw_ops:
@@ -277,13 +301,28 @@ def write_steps(ws, row, frame, show_raw_ops):
                 font=OP_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
         style_cell(
-            ws, row, body_col, s["body"],
+            ws, row, body_col, header_line,
             font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
         )
-        body_lines = estimate_wrapped_lines(s["body"], body_col_chars)
-        ws.row_dimensions[row].height = max(20, body_lines * 16 + 4)
+        ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(header_line, body_col_chars) * 16 + 4)
         row += 1
-    return steps_first_row, row + 1
+
+        for sub in sub_lines:
+            style_cell(ws, row, 1, "↳", font=SMALL_FONT, fill=GREY,
+                       border=THIN_BORDER, alignment=CENTER)
+            style_cell(ws, row, 2, "", font=ADDR_FONT, fill=GREY,
+                       border=THIN_BORDER, alignment=CENTER)
+            if show_raw_ops:
+                style_cell(ws, row, 3, "", font=OP_FONT,
+                           border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+            style_cell(
+                ws, row, body_col, sub,
+                font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+            )
+            ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(sub, body_col_chars) * 16 + 4)
+            row += 1
+
+    return steps_first_row, step_header_rows, row + 1
 
 
 def write_return_value(ws, row, total_cols):
@@ -437,34 +476,61 @@ def build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list):
                    border=THIN_BORDER, alignment=CENTER)
         row += 1
     irep_table_last = row - 1
+    row += 1
+
+    style_cell(ws, row, 1, "Step rows", font=SECTION_FONT)
+    row += 1
+    write_table_header(ws, row, ["key (irep|step)", "row"])
+    row += 1
+    step_rows_first = row
+    for meta in irep_meta_list:
+        for entry in meta.get("step_header_rows", []):
+            key = f'{meta["irep_name"]}|{entry["num"]}'
+            style_cell(ws, row, 1, key, font=NORMAL_FONT,
+                       border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+            style_cell(ws, row, 2, entry["row"], font=NORMAL_FONT,
+                       border=THIN_BORDER, alignment=CENTER)
+            row += 1
+    step_rows_last = row - 1
 
     return {
         "sheet_name": ws.title,
         "irep_table_first": irep_table_first,
         "irep_table_last": irep_table_last,
+        "step_rows_first": step_rows_first,
+        "step_rows_last": step_rows_last,
     }
 
 
 def build_object_heap_sheet(wb, taken_names):
     ws = wb.create_sheet(title=safe_sheet_name("ObjectHeap", taken_names))
-    widths = {"A": 14, "B": 18, "C": 18, "D": 32, "E": 18}
+    widths = {"A": 14, "B": 18, "C": 18, "D": 32, "E": 18, "F": 16}
     for col, w in widths.items():
         ws.column_dimensions[col].width = w
 
     row = 1
-    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=5)
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=6)
     style_cell(ws, row, 1, "ObjectHeap", font=TITLE_FONT)
     row += 1
-    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=5)
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=6)
     style_cell(
         ws, row, 1,
-        "One row per (object_id, key) pair. Look up rows by matching obj_id and key.",
+        "One row per (object_id, key) pair. Look up rows by matching obj_id and key. "
+        "Method rows use a symbol key (`:name`) and store the callee's irep name in `value` — "
+        "the `link` column auto-renders a hyperlink to that irep sheet.",
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
     row += 2
 
-    write_table_header(ws, row, ["obj_id", "class", "key", "value", "cell_ref"])
+    write_table_header(ws, row, ["obj_id", "class", "key", "value", "cell_ref", "link"])
     row += 1
+
+    def link_formula(r):
+        return (
+            f'=IF(AND(A{r}<>"", LEFT(C{r},1)=":"),'
+            f' HYPERLINK("#\'irep_" & D{r} & "\'!A1", "→ " & D{r}),'
+            f' "")'
+        )
 
     seed = [("obj_0", "Object", "(role)", "main")]
     for tup in seed:
@@ -478,17 +544,34 @@ def build_object_heap_sheet(wb, taken_names):
             ws, row, 5, '=ADDRESS(ROW(), 4, 4, TRUE, "ObjectHeap")',
             font=ADDR_FONT, border=THIN_BORDER, alignment=CENTER,
         )
+        style_cell(
+            ws, row, 6, link_formula(row),
+            font=NORMAL_FONT, border=THIN_BORDER, alignment=CENTER,
+        )
         row += 1
 
+    first_data_row = row - 1
     for _ in range(20):
-        for col in range(1, 5):
-            fill = YELLOW if col == 4 else None
-            style_cell(ws, row, col, "", font=NORMAL_FONT, fill=fill,
-                       border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        class_formula = (
+            f'=IFERROR(IF(A{row}="", "",'
+            f' VLOOKUP(A{row}, $A${first_data_row}:B{row - 1}, 2, FALSE)), "")'
+        )
+        style_cell(ws, row, 1, "", font=NORMAL_FONT, fill=YELLOW,
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, 2, class_formula, font=NORMAL_FONT,
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, 3, "", font=NORMAL_FONT, fill=YELLOW,
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, 4, "", font=NORMAL_FONT, fill=YELLOW,
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         style_cell(
             ws, row, 5,
             '=IF(A{row}="", "", ADDRESS(ROW(), 4, 4, TRUE, "ObjectHeap"))'.replace("{row}", str(row)),
             font=ADDR_FONT, border=THIN_BORDER, alignment=CENTER,
+        )
+        style_cell(
+            ws, row, 6, link_formula(row),
+            font=NORMAL_FONT, border=THIN_BORDER, alignment=CENTER,
         )
         row += 1
 
@@ -600,6 +683,12 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
         define_workbook_name(wb, "Registry_IREPs",
                              f"{reg_sheet}!$A${reg_first}:$D${reg_last}")
 
+    sr_first = registry_meta.get("step_rows_first")
+    sr_last = registry_meta.get("step_rows_last")
+    if sr_first and sr_last and sr_last >= sr_first:
+        define_workbook_name(wb, "Registry_StepRows",
+                             f"{reg_sheet}!$A${sr_first}:$B${sr_last}")
+
 
 def define_irep_editable_names(wb, irep_meta_list):
     for meta in irep_meta_list:
@@ -663,10 +752,14 @@ def wire_callstack_formulas(wb, callstack_meta):
 
     for r in range(first, last + 1):
         formula = (
-            f'=IFERROR(HYPERLINK('
-            f'"#\'" & VLOOKUP(B{r}, Registry_IREPs, 2, FALSE) & "\'!"'
-            f' & ADDRESS(VLOOKUP(B{r}, Registry_IREPs, 4, FALSE) + D{r} - 1, 1, 4, TRUE),'
-            f' "→ step " & D{r}), "")'
+            f'=IF(B{r}="", "",'
+            f' IFERROR(IF(D{r}="",'
+            f' HYPERLINK("#\'" & VLOOKUP(B{r}, Registry_IREPs, 2, FALSE) & "\'!"'
+            f' & ADDRESS(VLOOKUP(B{r} & "|0", Registry_StepRows, 2, FALSE), 1, 4, TRUE),'
+            f' "→ frame entry (" & B{r} & ")"),'
+            f' HYPERLINK("#\'" & VLOOKUP(B{r}, Registry_IREPs, 2, FALSE) & "\'!"'
+            f' & ADDRESS(VLOOKUP(B{r} & "|" & D{r}, Registry_StepRows, 2, FALSE), 1, 4, TRUE),'
+            f' "→ step " & D{r})), ""))'
         )
         ws.cell(row=r, column=6).value = formula
 
