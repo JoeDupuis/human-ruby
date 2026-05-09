@@ -4,13 +4,11 @@ module Opcodes
       next_step = step_number ? step_number + 1 : "(this step + 1)"
       a = a_index_for(dest)
       irep_lookup = build_irep_lookup(receiver_kind, dest, method_sym)
-      args_line = arg_phrase[:summary] && arg_phrase[:summary] != "no positional args" \
-        ? "Args: #{arg_phrase[:summary]}.\n" : ""
-      block_line = with_block ? "Block: the block to use is in #{reg_at(dest, block_reg_offset(arg_phrase[:arity]))}.\n" : ""
       caller_irep = irep_name.to_s.gsub('"', '""')
       caller_match = %(MATCH("#{caller_irep}", CallStack_irep, 0))
       caller_frame_id = "INDEX(CallStack_frame_id, #{caller_match})"
       caller_base = "INDEX(CallStack_base, #{caller_match})"
+      resume_step_line = build_resume_step(receiver_kind, dest, method_sym)
 
       <<~STEPS.strip
         Call-and-park ritual (#{method_sym} on #{kind_label(receiver_kind, dest)}):
@@ -23,7 +21,7 @@ module Opcodes
         7. base_offset:\t=#{caller_base} + #{a}*8
         8. parked_at_step: leave empty (this becomes the active frame)
         9. return_into_reg:\t#{dest}
-        #{args_line}#{block_line}10. Click the new row's resume_link to jump to the callee. Begin at step 0 (frame entry).
+        #{resume_step_line}
       STEPS
     end
 
@@ -62,20 +60,40 @@ module Opcodes
       reg_at(dest, 0).sub(/^R/, "")
     end
 
-    def build_irep_lookup(kind, dest, method_sym)
+    def irep_lookup_inner(kind, dest, method_sym)
       reg_a = a_index_for(dest)
       key_lit = method_sym.to_s.gsub('"', '""')
       receiver = case kind
                  when :self then "Editable_R0"
                  when :explicit then "Editable_R#{reg_a}"
-                 else nil
                  end
-      if receiver
-        '=IFERROR(INDEX(ObjectHeap_value, ' \
-          "MATCH(#{receiver} & \"|#{key_lit}\", ObjectHeap_lookup_key, 0))," \
-          " \"(no row matching #{receiver}+#{method_sym} on ObjectHeap yet)\")"
+      return nil unless receiver
+      [
+        receiver,
+        "INDEX(ObjectHeap_value, MATCH(#{receiver} & \"|#{key_lit}\", ObjectHeap_lookup_key, 0))"
+      ]
+    end
+
+    def build_irep_lookup(kind, dest, method_sym)
+      pair = irep_lookup_inner(kind, dest, method_sym)
+      if pair
+        receiver, inner = pair
+        "=IFERROR(#{inner}, \"(no row matching #{receiver}+#{method_sym} on ObjectHeap yet)\")"
       else
         "(look up #{method_sym} on ObjectHeap)"
+      end
+    end
+
+    def build_resume_step(kind, dest, method_sym)
+      pair = irep_lookup_inner(kind, dest, method_sym)
+      if pair
+        _receiver, inner = pair
+        sheet_lookup = "VLOOKUP(#{inner}, Registry_IREPs, 2, FALSE)"
+        desc = %{=IFERROR("10. Go to the " & #{sheet_lookup} & " sheet and follow its instructions from step 0. Click the link to jump to the sheet:", "10. Add a row on ObjectHeap matching #{method_sym} on the receiver, then re-check this step.")}
+        link = %{=IFERROR(HYPERLINK("#'" & #{sheet_lookup} & "'!A1", "→ " & #{sheet_lookup}), "(callee not on ObjectHeap yet)")}
+        "#{desc}\t#{link}"
+      else
+        "10. On CallStack, click the new row's resume_link (column G) to jump to the callee. Begin at step 0 (frame entry)."
       end
     end
 

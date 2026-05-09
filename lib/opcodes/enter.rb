@@ -1,25 +1,23 @@
 module Opcodes
   class Enter < Opcode
     handles "ENTER"
-    description "Frame entry: validate the incoming argument count against the method signature and slot args into the local-variable registers. The 8-tuple n:m:o:r:m2:k:d:b encodes: required-before, post-required, optional, has-rest, post-required-after-rest, keyword count, has-keyword-rest, has-block."
+    description "Frame entry: validate the incoming argument count against the method signature and slot args into the local-variable registers. The 8-tuple req:opt:rest:post:key:kdict:block:noblock matches mruby's aspec — required positionals, optional positionals, has-rest flag, post-rest required positionals, keyword count, has-kwrest flag, has-block flag, no-block marker."
 
     def render
       sig = parse_signature(args[0])
-      params = build_param_list(sig)
-      total = params[:total_required]
 
       if all_zero?(sig)
         return entry_check_formula(expected: 0, ok_text: "argc OK (0). No parameters. Advance.", strict: true)
       end
 
-      slot_text = slot_summary(params)
-      ok_lines = ["argc OK (#{total}). Slots: #{slot_text} (already populated by SEND).", "Advance."]
-      if sig[:o] > 0
-        ok_lines << "Optional defaults follow as JMPNIL ops; just walk them."
-      end
-      ok_text = ok_lines.join(" ")
-      strict = sig[:r].zero? && sig[:d].zero?
-      entry_check_formula(expected: total, ok_text: ok_text, strict: strict)
+      expected = sig[:req] + sig[:post]
+      strict = sig[:opt].zero? && sig[:rest].zero?
+      slot_text = slot_summary(sig)
+      ok_lines = ["argc OK (#{expected} required). Slots: #{slot_text}."]
+      ok_lines << "Optional defaults follow as JMP/MOVE ops; just walk them." if sig[:opt] > 0
+      ok_lines << "Keyword args get pulled out by KEY_P/KARG ops below." if sig[:key] > 0 || sig[:kdict] > 0
+      ok_lines << "Advance."
+      entry_check_formula(expected: expected, ok_text: ok_lines.join(" "), strict: strict)
     end
 
     private
@@ -51,8 +49,14 @@ module Opcodes
       parts = text.to_s.split(":").map(&:to_i)
       parts << 0 while parts.length < 8
       {
-        n: parts[0], m: parts[1], o: parts[2], r: parts[3],
-        m2: parts[4], k: parts[5], d: parts[6], b: parts[7]
+        req:     parts[0],
+        opt:     parts[1],
+        rest:    parts[2],
+        post:    parts[3],
+        key:     parts[4],
+        kdict:   parts[5],
+        block:   parts[6],
+        noblock: parts[7]
       }
     end
 
@@ -60,83 +64,16 @@ module Opcodes
       sig.values.all?(&:zero?)
     end
 
-    def build_param_list(sig)
-      slots = []
-      reg = 1
-      params = { required: [], optional: [], rest: nil, post: [], kwargs: [], kwrest: nil, block: nil }
-
-      sig[:n].times do
-        params[:required] << { reg: reg, label: label_for(reg) }
-        reg += 1
-      end
-      sig[:m].times do
-        params[:required] << { reg: reg, label: label_for(reg) }
-        reg += 1
-      end
-      sig[:o].times do
-        params[:optional] << { reg: reg, label: label_for(reg) }
-        reg += 1
-      end
-      if sig[:r] > 0
-        params[:rest] = { reg: reg, label: label_for(reg) }
-        reg += 1
-      end
-      sig[:m2].times do
-        params[:post] << { reg: reg, label: label_for(reg) }
-        reg += 1
-      end
-      sig[:k].times do
-        params[:kwargs] << { reg: reg, label: label_for(reg) }
-        reg += 1
-      end
-      if sig[:d] > 0
-        params[:kwrest] = { reg: reg, label: label_for(reg) }
-        reg += 1
-      end
-      if sig[:b] > 0
-        params[:block] = { reg: reg, label: label_for(reg) }
-        reg += 1
-      end
-
-      params[:total_required] = sig[:n] + sig[:m] + sig[:m2] + sig[:k]
-      params
-    end
-
-    def label_for(reg)
-      name = local_vars[reg.to_s] || local_vars[reg]
-      name && !name.to_s.empty? ? "R#{reg} (#{name})" : "R#{reg}"
-    end
-
-    def describe_expected(sig, params)
+    def slot_summary(sig)
       bits = []
-      req = params[:required].map { |p| p[:label] }
-      bits << "#{req.length} required (#{req.join(', ')})" unless req.empty?
-      opt = params[:optional].map { |p| p[:label] }
-      bits << "#{opt.length} optional (#{opt.join(', ')})" unless opt.empty?
-      bits << "rest splat #{params[:rest][:label]}" if params[:rest]
-      post = params[:post].map { |p| p[:label] }
-      bits << "#{post.length} post-rest required (#{post.join(', ')})" unless post.empty?
-      kw = params[:kwargs].map { |p| p[:label] }
-      bits << "#{kw.length} keyword (#{kw.join(', ')})" unless kw.empty?
-      bits << "kwrest #{params[:kwrest][:label]}" if params[:kwrest]
-      bits << "block #{params[:block][:label]}" if params[:block]
-      bits.join("; ")
-    end
-
-    def rest_label(params)
-      params[:rest] ? params[:rest][:label] : "n/a"
-    end
-
-    def slot_summary(params)
-      slots = []
-      slots.concat(params[:required])
-      slots.concat(params[:optional])
-      slots << params[:rest] if params[:rest]
-      slots.concat(params[:post])
-      slots.concat(params[:kwargs])
-      slots << params[:kwrest] if params[:kwrest]
-      slots << params[:block] if params[:block]
-      slots.map { |p| p[:label] }.join(", ")
+      bits << "#{sig[:req]} required" if sig[:req] > 0
+      bits << "#{sig[:opt]} optional" if sig[:opt] > 0
+      bits << "rest splat" if sig[:rest] > 0
+      bits << "#{sig[:post]} post-rest required" if sig[:post] > 0
+      bits << "#{sig[:key]} keyword" if sig[:key] > 0
+      bits << "kwrest hash" if sig[:kdict] > 0
+      bits << "block" if sig[:block] > 0
+      bits.empty? ? "(none)" : bits.join(", ")
     end
   end
 end

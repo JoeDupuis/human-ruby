@@ -119,6 +119,19 @@ class TestCLI < Minitest::Test
     FileUtils.rm_f(out_path)
   end
 
+  def test_compile_overwrites_existing_when_stdin_not_a_tty
+    source = write_source("puts 1")
+    out_path = File.join(@tmp_dir, "test_existing.xlsx")
+    File.write(out_path, "stale-content")
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path)
+    assert status.success?, "CLI failed: #{output}"
+    assert_valid_xlsx(out_path)
+    refute_includes File.binread(out_path), "stale-content"
+  ensure
+    File.delete(source) if source && File.exist?(source)
+    FileUtils.rm_f(out_path)
+  end
+
   def test_compile_xlsx_hides_raw_op_column_with_flag
     source = write_source("puts 1 + 2")
     out_path = File.join(@tmp_dir, "test_raw_off.xlsx")

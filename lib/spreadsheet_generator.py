@@ -159,7 +159,7 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
     row, pool_rows = write_pool(ws, row, frame, total_cols)
     row, _ = write_symbols(ws, row, frame, total_cols)
     row = write_children(ws, row, frame, total_cols, child_sheet_names)
-    steps_first_row, step_header_rows, row = write_steps(ws, row, frame, show_raw_ops)
+    steps_first_row, step_header_rows, row = write_steps(ws, row, frame, show_raw_ops, register_rows)
 
     return {
         "sheet_name": sheet_name,
@@ -281,7 +281,41 @@ def extract_argc_from_signature(signature):
     return None
 
 
-def write_steps(ws, row, frame, show_raw_ops):
+REGISTER_EDITABLE_COL = 4
+
+
+def resolve_reg_cell_placeholders(text, register_rows):
+    def repl(match):
+        idx = int(match.group(1))
+        if idx >= len(register_rows):
+            return match.group(0)
+        return f"{get_column_letter(REGISTER_EDITABLE_COL)}{register_rows[idx]}"
+    return re.sub(r"\{\{REG_CELL:(\d+)\}\}", repl, text)
+
+
+_STEP_LINK_RE = re.compile(r"^\s*\{\{STEP_LINK:(\d+)\}\}\s*$")
+
+
+def resolve_step_link_placeholders(ws, value_col, first_row, last_row, step_header_rows):
+    rows_by_num = {entry["num"]: entry["row"] for entry in step_header_rows}
+    sheet_name = ws.title.replace("'", "''")
+    for r in range(first_row, last_row):
+        cell = ws.cell(row=r, column=value_col)
+        v = cell.value
+        if not isinstance(v, str):
+            continue
+        m = _STEP_LINK_RE.match(v)
+        if not m:
+            continue
+        target_num = int(m.group(1))
+        target_row = rows_by_num.get(target_num)
+        if target_row is None:
+            cell.value = f"(no step {target_num})"
+            continue
+        cell.value = f'=HYPERLINK("#\'{sheet_name}\'!A{target_row}", "→ step {target_num}")'
+
+
+def write_steps(ws, row, frame, show_raw_ops, register_rows):
     end_col = 5 if show_raw_ops else 4
     row = write_section_header(ws, row, "STEPS", end_col=end_col)
     if show_raw_ops:
@@ -309,7 +343,8 @@ def write_steps(ws, row, frame, show_raw_ops):
     }
     all_steps = [entry_step] + list(frame["steps"])
     for s in all_steps:
-        lines = [ln.rstrip() for ln in s["body"].splitlines() if ln.strip()]
+        body = resolve_reg_cell_placeholders(s["body"], register_rows)
+        lines = [ln.rstrip() for ln in body.splitlines() if ln.strip()]
         if not lines:
             lines = [""]
         header_line = lines[0]
@@ -374,6 +409,8 @@ def write_steps(ws, row, frame, show_raw_ops):
             )
             ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(sub_desc, body_col_chars) * 16 + 4)
             row += 1
+
+    resolve_step_link_placeholders(ws, value_col, steps_first_row, row, step_header_rows)
 
     return steps_first_row, step_header_rows, row + 1
 

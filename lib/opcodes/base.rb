@@ -90,6 +90,12 @@ module Opcodes
       raise NotImplementedError, "#{self.class} must implement #render"
     end
 
+    def step_for_address(addr)
+      map = @context[:addr_to_step_num] || {}
+      key = addr.is_a?(Integer) ? addr : addr.to_s.to_i
+      map[key]
+    end
+
     def reg_at(reg, offset)
       m = reg.to_s.match(/^R(\d+)$/)
       raise "expected register, got #{reg.inspect}" unless m

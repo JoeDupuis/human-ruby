@@ -100,6 +100,7 @@ class VmGenerator
 
   def build_steps(irep, irep_name:)
     children = irep[:children].map.with_index { |_, idx| { idx: idx, label: child_name_for(irep, idx, irep_name) } }
+    addr_to_step_num = build_addr_to_step_num(irep[:instructions])
     steps = []
     display_num = 1
     irep[:instructions].each_with_index do |inst, i|
@@ -112,6 +113,7 @@ class VmGenerator
           step_index: i,
           display_num: display_num,
           children: children,
+          addr_to_step_num: addr_to_step_num,
           scan: nil
         }
         handler = handler_class.new(inst, context)
@@ -150,6 +152,17 @@ class VmGenerator
 
   def inst_signature(inst)
     [inst[:op], *(inst[:args] || [])].join(" ")
+  end
+
+  def build_addr_to_step_num(instructions)
+    map = {}
+    num = 1
+    instructions.each do |inst|
+      map[inst[:addr]] = num
+      num += 1
+      num += 1 if SEND_OPS.include?(inst[:op])
+    end
+    map
   end
 
   def child_name_for(parent_irep, idx, parent_name)

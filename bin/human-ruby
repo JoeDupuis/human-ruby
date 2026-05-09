@@ -47,16 +47,38 @@ class HumanRubyCLI
     inputs = @options[:inputs] || []
     output_path = @options[:output] || default_output_path(".xlsx")
     ensure_dir(output_path)
+
+    keep_values = !!@options[:keep_values]
+    if File.exist?(output_path) && !keep_values && $stdin.tty?
+      choice = prompt_existing_output(output_path)
+      return if choice == :cancel
+      keep_values = (choice == :keep)
+    end
+
     SpreadsheetBridge.new(
       irep,
       inputs: inputs,
       output_path: output_path,
       show_raw_ops: @options[:show_raw_ops],
       max_stack_depth: @options[:max_stack_depth] || 8,
-      keep_values: !!@options[:keep_values]
+      keep_values: keep_values
     ).generate
     puts output_path
     open_file(output_path) if @options[:open]
+  end
+
+  def prompt_existing_output(path)
+    loop do
+      $stderr.print "#{path} exists. Preserve user-edited values? [Y/n/c (cancel)] "
+      $stderr.flush
+      answer = $stdin.gets
+      return :cancel if answer.nil?
+      case answer.strip.downcase
+      when "", "y", "yes" then return :keep
+      when "n", "no" then return :overwrite
+      when "c", "cancel" then return :cancel
+      end
+    end
   end
 
   def default_output_path(ext)

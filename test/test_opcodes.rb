@@ -10,6 +10,11 @@ class TestOpcodes < Minitest::Test
     klass.new(op: op, args: args).render
   end
 
+  def render_with_context(op, args, context)
+    klass = Opcodes::REGISTRY.fetch(op)
+    klass.new({ op: op, args: args }, context).render
+  end
+
   def test_loadi_8
     assert_equal "Set R3 to:\t123", render("LOADI8", ["R3", "123"])
   end
@@ -34,16 +39,14 @@ class TestOpcodes < Minitest::Test
     body = render("SEND", ["R5", ":foo", "n=2"])
     assert_includes body, "Call-and-park ritual"
     assert_includes body, ":foo"
-    assert_includes body, "2 positional args in R6..R7"
     assert_includes body, "return_into_reg:"
     assert_includes body, "R5"
-    refute_includes body, "keyword"
   end
 
   def test_send_with_kwargs
     body = render("SEND", ["R5", ":foo", "n=1|nk=2"])
-    assert_includes body, "1 positional arg in R6"
-    assert_includes body, "2 keyword pairs"
+    assert_includes body, "Call-and-park ritual"
+    assert_includes body, ":foo"
   end
 
   def test_send_zero_args
@@ -52,15 +55,24 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "Call-and-park ritual"
   end
 
+  def test_send_resume_step_uses_dynamic_sheet_link
+    body = render("SEND", ["R5", ":bar", "n=0"])
+    assert_includes body, "Go to the"
+    assert_includes body, "sheet and follow its instructions from step 0"
+    assert_includes body, "HYPERLINK"
+    assert_includes body, "Registry_IREPs"
+    refute_includes body, "Click the new row's resume_link to jump"
+  end
+
   def test_send_splat
     body = render("SEND", ["R5", ":foo", "n=*"])
-    assert_includes body, "splatted array of args"
+    assert_includes body, "Call-and-park ritual"
+    assert_includes body, ":foo"
   end
 
   def test_ssend
     body = render("SSEND", ["R3", ":foo", "n=1"])
     assert_includes body, ":foo on `self`"
-    assert_includes body, "1 positional arg in R4"
     assert_includes body, "Call-and-park ritual"
     assert_includes body, "ObjectHeap_lookup_key"
   end
@@ -107,10 +119,24 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "address 028"
   end
 
+  def test_jmp_renders_step_link_when_addr_known
+    body = render_with_context("JMP", ["010"], { addr_to_step_num: { 10 => 4 } })
+    assert_includes body, "Skip to step 4"
+    assert_includes body, "{{STEP_LINK:4}}"
+    refute_includes body, "address 010"
+  end
+
   def test_jmpif
     body = render("JMPIF", ["R5", "035"])
     assert_includes body, "value in R5 is truthy"
     assert_includes body, "address 035"
+  end
+
+  def test_jmpif_renders_step_link_when_addr_known
+    body = render_with_context("JMPIF", ["R5", "035"], { addr_to_step_num: { 35 => 12 } })
+    assert_includes body, "value in R5 is truthy"
+    assert_includes body, "skip to step 12"
+    assert_includes body, "{{STEP_LINK:12}}"
   end
 
   def test_strcat_strips_parens
@@ -280,7 +306,6 @@ class TestOpcodes < Minitest::Test
   def test_send_generic_fallback_for_unknown_method
     body = render("SEND", ["R5", ":bar", "n=1"])
     assert_includes body, ":bar on the receiver in R5"
-    assert_includes body, "1 positional arg in R6"
     assert_includes body, "return_into_reg:"
     assert_includes body, "R5"
     assert_includes body, "Call-and-park ritual"
@@ -289,7 +314,6 @@ class TestOpcodes < Minitest::Test
   def test_sendb_generic_fallback_for_unknown_method
     body = render("SENDB", ["R5", ":bar", "n=0"])
     assert_includes body, ":bar on the receiver in R5"
-    assert_includes body, "the block to use is in"
     assert_includes body, "Call-and-park ritual"
   end
 
@@ -297,6 +321,43 @@ class TestOpcodes < Minitest::Test
     body = render("SEND", ["R5", ":each", "n=0"])
     assert_includes body, ":each on the receiver in R5"
     assert_includes body, "Call-and-park ritual"
+  end
+
+  def test_enter_argc_check_excludes_optional_and_keyword_params
+    # def bob(x, y = 1, lol: 123) compiles to ENTER 1:1:0:0:1:0:0:0
+    body = render("ENTER", ["1:1:0:0:1:0:0:0"])
+    assert_includes body, "argc OK (1 required)"
+    assert_includes body, "expected 1)"
+    assert_includes body, "1 required"
+    assert_includes body, "1 optional"
+    assert_includes body, "1 keyword"
+    refute_includes body, "expected 3)"
+    refute_includes body, "expected 2)"
+  end
+
+  def test_enter_strict_when_no_opt_no_rest
+    body = render("ENTER", ["2:0:0:0:0:0:0:0"])
+    assert_includes body, "expected 2)"
+    assert_includes body, "= 2"
+    refute_includes body, ">= 2"
+  end
+
+  def test_enter_lenient_when_opt_present
+    body = render("ENTER", ["1:2:0:0:0:0:0:0"])
+    assert_includes body, ">= 1"
+  end
+
+  def test_enter_post_rest_required_counts_toward_required
+    body = render("ENTER", ["1:0:1:1:0:0:0:0"])
+    assert_includes body, "argc OK (2 required)"
+    assert_includes body, "rest splat"
+    assert_includes body, "1 post-rest required"
+  end
+
+  def test_tdef_uses_register_cell_placeholder
+    body = render("TDEF", ["R1", ":greet", "I[0]"])
+    assert_includes body, "In Register R1 ({{REG_CELL:1}}), type:\t:greet"
+    refute_includes body, "Editable_R1"
   end
 end
 
