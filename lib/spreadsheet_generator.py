@@ -494,6 +494,20 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
     ws.row_dimensions[row].height = 32
+    row += 1
+
+    active_irep = "INDEX(CallStack_irep, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0))"
+    active_sheet = f"VLOOKUP({active_irep}, Registry_IREPs, 2, FALSE)"
+    notes_range = f"VLOOKUP({active_irep}, Registry_IREPs, 5, FALSE)"
+    last_note_row = (
+        f'LOOKUP(2, 1/(INDIRECT({notes_range})<>""), '
+        f'ROW(INDIRECT({notes_range})))'
+    )
+    latest_link = (
+        f'=IFERROR(HYPERLINK("#\'" & {active_sheet} & "\'!A" & {last_note_row}, '
+        f'"→ latest note in active frame"), "(no notes in active frame yet)")'
+    )
+    style_cell(ws, row, 1, latest_link, font=ITALIC_FONT)
     row += 2
 
     write_table_header(ws, row, ["addr", "label", "Editable", "Returning"])
@@ -607,7 +621,7 @@ def build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list):
 
     style_cell(ws, row, 1, "IREPs", font=SECTION_FONT)
     row += 1
-    write_table_header(ws, row, ["irep_name", "sheet_name", "nregs", "steps_first_row"])
+    write_table_header(ws, row, ["irep_name", "sheet_name", "nregs", "steps_first_row", "notes_range"])
     row += 1
     irep_table_first = row
     for meta in irep_meta_list:
@@ -619,6 +633,13 @@ def build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list):
                    border=THIN_BORDER, alignment=CENTER)
         style_cell(ws, row, 4, meta["steps_first_row"], font=NORMAL_FONT,
                    border=THIN_BORDER, alignment=CENTER)
+        notes_range_str = ""
+        if meta.get("notes_col") and meta.get("steps_first_row") and meta.get("steps_last_row"):
+            notes_letter = get_column_letter(meta["notes_col"])
+            sheet_quoted = meta["sheet_name"].replace("'", "''")
+            notes_range_str = f"'{sheet_quoted}'!${notes_letter}${meta['steps_first_row']}:${notes_letter}${meta['steps_last_row']}"
+        style_cell(ws, row, 5, notes_range_str, font=ADDR_FONT,
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         row += 1
     irep_table_last = row - 1
     row += 1
@@ -845,7 +866,7 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
     reg_last = registry_meta["irep_table_last"]
     if reg_last >= reg_first:
         define_workbook_name(wb, "Registry_IREPs",
-                             f"{reg_sheet}!$A${reg_first}:$D${reg_last}")
+                             f"{reg_sheet}!$A${reg_first}:$E${reg_last}")
 
     sr_first = registry_meta.get("step_rows_first")
     sr_last = registry_meta.get("step_rows_last")
