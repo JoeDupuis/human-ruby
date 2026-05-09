@@ -126,13 +126,15 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         ws.column_dimensions["A"].width = 8
         ws.column_dimensions["B"].width = 18
         ws.column_dimensions["C"].width = 28
-        ws.column_dimensions["D"].width = 78
-        total_cols = 4
+        ws.column_dimensions["D"].width = 70
+        ws.column_dimensions["E"].width = 18
+        total_cols = 5
     else:
         ws.column_dimensions["A"].width = 12
         ws.column_dimensions["B"].width = 32
-        ws.column_dimensions["C"].width = 90
-        total_cols = 3
+        ws.column_dimensions["C"].width = 80
+        ws.column_dimensions["D"].width = 18
+        total_cols = 4
 
     row = 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=total_cols)
@@ -187,8 +189,10 @@ def write_registers(ws, row, frame, total_cols):
             ws, row, 3, "",
             font=NORMAL_FONT, fill=GREY, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
         )
-        merge_into_value(ws, row, value_start=4, end_col=total_cols, value="",
-                         font=NORMAL_FONT, fill=YELLOW)
+        style_cell(
+            ws, row, 4, "",
+            font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+        )
         register_rows.append(row)
         row += 1
     return row + 1, register_rows
@@ -249,17 +253,26 @@ def write_children(ws, row, frame, total_cols, child_sheet_names):
     return row + 1
 
 
+def split_substep(line):
+    if "\t" in line:
+        desc, _, val = line.partition("\t")
+        return desc.rstrip(), val.lstrip()
+    return line, ""
+
+
 def write_steps(ws, row, frame, show_raw_ops):
-    end_col = 4 if show_raw_ops else 3
+    end_col = 5 if show_raw_ops else 4
     row = write_section_header(ws, row, "STEPS", end_col=end_col)
     if show_raw_ops:
-        write_table_header(ws, row, ["#", "Addr", "Op", "Description"])
+        write_table_header(ws, row, ["#", "Addr", "Op", "Description", "Value"])
         body_col = 4
-        body_col_chars = 78
+        value_col = 5
+        body_col_chars = 70
     else:
-        write_table_header(ws, row, ["#", "Addr", "Description"])
+        write_table_header(ws, row, ["#", "Addr", "Description", "Value"])
         body_col = 3
-        body_col_chars = 90
+        value_col = 4
+        body_col_chars = 80
     row += 1
     steps_first_row = row
     step_header_rows = []
@@ -300,14 +313,21 @@ def write_steps(ws, row, frame, show_raw_ops):
                 ws, row, 3, s["signature"],
                 font=OP_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
+        header_desc, header_value = split_substep(header_line)
         style_cell(
-            ws, row, body_col, header_line,
+            ws, row, body_col, header_desc,
             font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
         )
-        ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(header_line, body_col_chars) * 16 + 4)
+        style_cell(
+            ws, row, value_col, header_value,
+            font=NORMAL_FONT, fill=YELLOW if header_value else None,
+            border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+        )
+        ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(header_desc, body_col_chars) * 16 + 4)
         row += 1
 
         for sub in sub_lines:
+            sub_desc, sub_value = split_substep(sub)
             style_cell(ws, row, 1, "↳", font=SMALL_FONT, fill=GREY,
                        border=THIN_BORDER, alignment=CENTER)
             style_cell(ws, row, 2, "", font=ADDR_FONT, fill=GREY,
@@ -316,10 +336,15 @@ def write_steps(ws, row, frame, show_raw_ops):
                 style_cell(ws, row, 3, "", font=OP_FONT,
                            border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
             style_cell(
-                ws, row, body_col, sub,
+                ws, row, body_col, sub_desc,
                 font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
-            ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(sub, body_col_chars) * 16 + 4)
+            style_cell(
+                ws, row, value_col, sub_value,
+                font=NORMAL_FONT, fill=YELLOW if sub_value else None,
+                border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+            )
+            ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(sub_desc, body_col_chars) * 16 + 4)
             row += 1
 
     return steps_first_row, step_header_rows, row + 1

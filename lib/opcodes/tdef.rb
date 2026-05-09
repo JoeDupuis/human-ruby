@@ -10,10 +10,10 @@ module Opcodes
       <<~STEPS.strip
         Attach instance method #{method_sym} to the target class:
         1. Switch to ObjectHeap and find the first empty row.
-        ="2. In column A (obj_id), type: " & Editable_R0
-        3. In column C (key), type: #{method_sym}
-        4. In column D (value), type: #{irep_label}
-        5. Switch back to this sheet. In #{args[0]} (Editable_R#{reg_a}), type: #{method_sym}
+        2. In column A (obj_id), type:\t=Editable_R0
+        3. In column C (key), type:\t#{method_sym}
+        4. In column D (value), type:\t#{irep_label}
+        5. Switch back to this sheet. In #{args[0]} (Editable_R#{reg_a}), type:\t#{method_sym}
       STEPS
     end
   end
