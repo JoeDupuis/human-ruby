@@ -4,7 +4,7 @@ module Opcodes
     description "Set the target register to false."
 
     def render
-      "Set #{args[0]} to false."
+      "Set #{args[0]} to:\tfalse"
     end
   end
 end

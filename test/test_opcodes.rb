@@ -11,23 +11,23 @@ class TestOpcodes < Minitest::Test
   end
 
   def test_loadi_8
-    assert_equal "Set R3 to 123.", render("LOADI8", ["R3", "123"])
+    assert_equal "Set R3 to:\t123", render("LOADI8", ["R3", "123"])
   end
 
   def test_loadi__1
-    assert_equal "Set R5 to -1.", render("LOADI__1", ["R5"])
+    assert_equal "Set R5 to:\t-1", render("LOADI__1", ["R5"])
   end
 
   def test_loadineg
-    assert_equal "Set R5 to -42.", render("LOADINEG", ["R5", "42"])
+    assert_equal "Set R5 to:\t-42", render("LOADINEG", ["R5", "42"])
   end
 
   def test_move
-    assert_equal "Copy the value from R4 into R3.", render("MOVE", ["R3", "R4"])
+    assert_equal "Copy the value from R4 into R3:\t=Editable_R4", render("MOVE", ["R3", "R4"])
   end
 
   def test_loadself
-    assert_equal "Copy the value from R0 (`self`) into R2.", render("LOADSELF", ["R2"])
+    assert_equal "Copy the value from R0 (`self`) into R2:\t=Editable_R0", render("LOADSELF", ["R2"])
   end
 
   def test_send_no_kwargs

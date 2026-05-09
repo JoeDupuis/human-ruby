@@ -128,12 +128,16 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         ws.column_dimensions["C"].width = 28
         ws.column_dimensions["D"].width = 70
         ws.column_dimensions["E"].width = 18
+        ws.column_dimensions["F"].width = 6
+        ws.column_dimensions["F"].hidden = True
         total_cols = 5
     else:
         ws.column_dimensions["A"].width = 12
         ws.column_dimensions["B"].width = 32
         ws.column_dimensions["C"].width = 80
         ws.column_dimensions["D"].width = 18
+        ws.column_dimensions["E"].width = 6
+        ws.column_dimensions["E"].hidden = True
         total_cols = 4
 
     row = 1
@@ -260,6 +264,21 @@ def split_substep(line):
     return line, ""
 
 
+_ARGC_NEQ = re.compile(r'\bn=(\d+)')
+_ARGC_ZERO_OP = re.compile(r'^(S?SEND[B]?0)\b')
+
+
+def extract_argc_from_signature(signature):
+    if not signature:
+        return None
+    m = _ARGC_NEQ.search(signature)
+    if m:
+        return int(m.group(1))
+    if _ARGC_ZERO_OP.match(signature):
+        return 0
+    return None
+
+
 def write_steps(ws, row, frame, show_raw_ops):
     end_col = 5 if show_raw_ops else 4
     row = write_section_header(ws, row, "STEPS", end_col=end_col)
@@ -323,6 +342,9 @@ def write_steps(ws, row, frame, show_raw_ops):
             font=NORMAL_FONT, fill=YELLOW if header_value else None,
             border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
         )
+        argc = extract_argc_from_signature(s.get("signature"))
+        if argc is not None:
+            ws.cell(row=row, column=value_col + 1, value=argc)
         ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(header_desc, body_col_chars) * 16 + 4)
         row += 1
 

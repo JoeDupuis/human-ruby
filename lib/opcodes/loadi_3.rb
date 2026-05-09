@@ -4,7 +4,7 @@ module Opcodes
     description "Set the target register to the integer 3."
 
     def render
-      "Set #{args[0]} to 3."
+      "Set #{args[0]} to:\t3"
     end
   end
 end

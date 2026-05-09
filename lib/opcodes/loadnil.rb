@@ -4,7 +4,7 @@ module Opcodes
     description "Set the target register to nil."
 
     def render
-      "Set #{args[0]} to nil."
+      "Set #{args[0]} to:\tnil"
     end
   end
 end

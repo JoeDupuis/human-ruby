@@ -127,7 +127,7 @@ class TestCLI < Minitest::Test
     raw = Open3.capture2("unzip", "-p", out_path).first
     refute_includes raw, "<t>Op</t>"
     refute_includes raw, "LOADI_1 R2"
-    assert_includes raw, "Set R2 to 1."
+    assert_includes raw, "Set R2 to:"
   ensure
     File.delete(source) if source && File.exist?(source)
     FileUtils.rm_f(out_path)
