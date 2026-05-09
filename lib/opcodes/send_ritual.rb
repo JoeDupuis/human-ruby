@@ -120,12 +120,10 @@ module Opcodes
       obj_id_formula = %{="kwargs_" & (#{new_frame_id_expr})}
       lines = []
       step = start_step
-      lines << "#{step}. On ObjectHeap, pack the #{nk} keyword pair#{nk == 1 ? "" : "s"} (one row per pair):"
-      step += 1
       nk.times do |i|
         key_reg = first_pair_reg + 2 * i
         val_reg = first_pair_reg + 2 * i + 1
-        row_label = i.zero? ? "First empty row" : "Next empty row"
+        row_label = i.zero? ? "On ObjectHeap, in the first empty row" : "Next empty row"
         lines << "#{step}. #{row_label}, column A (obj_id), type:\t#{obj_id_formula}"
         step += 1
         lines << "#{step}. Same row, column C (key), type:\t=Editable_R#{key_reg}"

@@ -128,16 +128,18 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         ws.column_dimensions["C"].width = 28
         ws.column_dimensions["D"].width = 70
         ws.column_dimensions["E"].width = 18
-        ws.column_dimensions["F"].width = 6
-        ws.column_dimensions["F"].hidden = True
+        ws.column_dimensions["F"].width = 10
+        ws.column_dimensions["G"].width = 6
+        ws.column_dimensions["G"].hidden = True
         total_cols = 5
     else:
         ws.column_dimensions["A"].width = 12
         ws.column_dimensions["B"].width = 32
         ws.column_dimensions["C"].width = 80
         ws.column_dimensions["D"].width = 18
-        ws.column_dimensions["E"].width = 6
-        ws.column_dimensions["E"].hidden = True
+        ws.column_dimensions["E"].width = 10
+        ws.column_dimensions["F"].width = 6
+        ws.column_dimensions["F"].hidden = True
         total_cols = 4
 
     row = 1
@@ -153,13 +155,24 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
     style_cell(ws, row, 1, '=HYPERLINK("#CallStack!A1", "↑ jump to CallStack")', font=ITALIC_FONT)
     if total_cols >= 2:
         style_cell(ws, row, 2, '=HYPERLINK("#Overview!A1", "↑ Overview")', font=ITALIC_FONT)
+    nav_row = row
     row += 2
 
     row, register_rows = write_registers(ws, row, frame, total_cols)
     row, pool_rows = write_pool(ws, row, frame, total_cols)
     row, _ = write_symbols(ws, row, frame, total_cols)
     row = write_children(ws, row, frame, total_cols, child_sheet_names)
-    steps_first_row, step_header_rows, row = write_steps(ws, row, frame, show_raw_ops, register_rows)
+    steps_first_row, step_header_rows, row, steps_last_row, notes_col = write_steps(ws, row, frame, show_raw_ops, register_rows)
+
+    if steps_first_row and steps_last_row and notes_col:
+        notes_letter = get_column_letter(notes_col)
+        sheet_quoted = ws.title.replace("'", "''")
+        notes_range = f"'{sheet_quoted}'!${notes_letter}${steps_first_row}:${notes_letter}${steps_last_row}"
+        last_note_row = f'LOOKUP(2, 1/({notes_range}<>""), ROW({notes_range}))'
+        latest_link = (
+            f'=IFERROR(HYPERLINK("#\'{sheet_quoted}\'!A" & {last_note_row}, "→ latest note"), "(no notes yet)")'
+        )
+        style_cell(ws, nav_row, 3, latest_link, font=ITALIC_FONT)
 
     return {
         "sheet_name": sheet_name,
@@ -167,6 +180,8 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         "nregs": frame["nregs"],
         "register_rows": register_rows,
         "steps_first_row": steps_first_row,
+        "steps_last_row": steps_last_row,
+        "notes_col": notes_col,
         "step_header_rows": step_header_rows,
         "pool_rows": pool_rows,
     }
@@ -352,18 +367,22 @@ def resolve_step_link_placeholders(ws, value_col, first_row, last_row, step_head
 
 
 def write_steps(ws, row, frame, show_raw_ops, register_rows):
-    end_col = 5 if show_raw_ops else 4
-    row = write_section_header(ws, row, "STEPS", end_col=end_col)
     if show_raw_ops:
-        write_table_header(ws, row, ["#", "Addr", "Op", "Description", "Value"])
         body_col = 4
         value_col = 5
+        notes_col = 6
+        argc_col = 7
         body_col_chars = 70
+        header = ["#", "Addr", "Op", "Description", "Value", "Notes"]
     else:
-        write_table_header(ws, row, ["#", "Addr", "Description", "Value"])
         body_col = 3
         value_col = 4
+        notes_col = 5
+        argc_col = 6
         body_col_chars = 80
+        header = ["#", "Addr", "Description", "Value", "Notes"]
+    row = write_section_header(ws, row, "STEPS", end_col=notes_col)
+    write_table_header(ws, row, header)
     row += 1
     steps_first_row = row
     step_header_rows = []
@@ -419,9 +438,11 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
             font=NORMAL_FONT, fill=YELLOW if header_value else None,
             border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
         )
+        style_cell(ws, row, notes_col, "",
+                   font=NORMAL_FONT, border=THIN_BORDER, alignment=CENTER)
         argc = extract_argc_from_signature(s.get("signature"))
         if argc is not None:
-            ws.cell(row=row, column=value_col + 1, value=argc)
+            ws.cell(row=row, column=argc_col, value=argc)
         ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(header_desc, body_col_chars) * 16 + 4)
         row += 1
 
@@ -443,12 +464,15 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
                 font=NORMAL_FONT, fill=YELLOW if sub_value else None,
                 border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
+            style_cell(ws, row, notes_col, "",
+                       font=NORMAL_FONT, border=THIN_BORDER, alignment=CENTER)
             ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(sub_desc, body_col_chars) * 16 + 4)
             row += 1
 
     resolve_step_link_placeholders(ws, value_col, steps_first_row, row, step_header_rows)
 
-    return steps_first_row, step_header_rows, row + 1
+    steps_last_row = row - 1
+    return steps_first_row, step_header_rows, row + 1, steps_last_row, notes_col
 
 
 def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
@@ -1037,12 +1061,17 @@ def restore_user_values(wb, source_path, irep_meta_list):
         ("stdout",     [(4, 200, [1])]),
     ]
     for meta in irep_meta_list:
+        ranges = []
         register_rows = meta.get("register_rows") or []
-        if not register_rows:
-            continue
-        first = register_rows[0]
-        last = register_rows[-1]
-        targets.append((meta["sheet_name"], [(first, last, [4])]))
+        if register_rows:
+            ranges.append((register_rows[0], register_rows[-1], [4]))
+        steps_first = meta.get("steps_first_row")
+        steps_last = meta.get("steps_last_row")
+        notes_col = meta.get("notes_col")
+        if steps_first and steps_last and notes_col:
+            ranges.append((steps_first, steps_last, [notes_col]))
+        if ranges:
+            targets.append((meta["sheet_name"], ranges))
 
     dst_titles = {ws.title for ws in wb.worksheets}
     for sheet_name, ranges in targets:

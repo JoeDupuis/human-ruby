@@ -67,9 +67,9 @@ class TestOpcodes < Minitest::Test
   def test_send_packs_kwargs_to_object_heap_when_nk_positive
     # SSEND R1 :bob n=1|nk=2 → caller R2=positional, R3..R6=2 alternating pairs.
     body = render("SSEND", ["R1", ":bob", "n=1|nk=2"])
-    assert_includes body, "pack the 2 keyword pairs"
-    assert_includes body, "First empty row"
+    assert_includes body, "On ObjectHeap, in the first empty row"
     assert_includes body, "Next empty row"
+    refute_includes body, "pack the 2 keyword pairs"
     # obj_id uses caller_frame_id + 1 (new CallStack row hasn't been appended yet at pack time)
     assert_includes body, '"kwargs_" & (INDEX(CallStack_frame_id'
     assert_includes body, "+ 1)"
@@ -83,7 +83,7 @@ class TestOpcodes < Minitest::Test
     refute_includes body, "clear R3..R6"
 
     # Pack + clear must happen BEFORE the VMStack sync (otherwise sync captures stale R3..R6).
-    pack_idx = body.index("pack the 2 keyword pairs")
+    pack_idx = body.index("On ObjectHeap, in the first empty row")
     clear_idx = body.index("Clear R6.")
     sync_idx = body.index("Switch to VMStack")
     refute_nil pack_idx
@@ -415,9 +415,9 @@ class TestOpcodes < Minitest::Test
   def test_karg_emits_lookup_and_delete_steps
     body = render_with_context("KARG", ["R5", ":lol"], { local_vars: { 3 => "**" } })
     assert_includes body, "INDEX(ObjectHeap_value, MATCH(Editable_R3"
-    assert_includes body, "obj_id R3"
-    assert_includes body, "key :lol"
-    assert_includes body, "Clear columns A, C, D"
+    assert_includes body, "clear columns A, C, D of row "
+    assert_includes body, "ROW(INDEX(ObjectHeap_lookup_key"
+    assert_includes body, 'HYPERLINK("#ObjectHeap!A"'
   end
 
   def test_keyend_uses_countif_against_object_heap
@@ -432,10 +432,11 @@ class TestOpcodes < Minitest::Test
     refute_includes render("KEYEND", []), "COUNTIF"
   end
 
-  def test_tdef_uses_register_cell_placeholder
+  def test_tdef_final_step_sets_register_to_method_sym
     body = render("TDEF", ["R1", ":greet", "I[0]"])
-    assert_includes body, "In Register R1 ({{REG_CELL:1}}), type:\t:greet"
+    assert_includes body, "5. Set R1 to:\t:greet"
     refute_includes body, "Editable_R1"
+    refute_includes body, "Switch back to this sheet"
   end
 end
 

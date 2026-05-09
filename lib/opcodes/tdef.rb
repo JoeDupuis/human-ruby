@@ -13,7 +13,7 @@ module Opcodes
         2. In column A (obj_id), type:\t=Editable_R0
         3. In column C (key), type:\t#{method_sym}
         4. In column D (value), type:\t#{irep_label}
-        5. Switch back to this sheet. In Register #{args[0]} ({{REG_CELL:#{reg_a}}}), type:\t#{method_sym}
+        5. Set #{args[0]} to:\t#{method_sym}
       STEPS
     end
   end
