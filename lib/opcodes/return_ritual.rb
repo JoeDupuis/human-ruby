@@ -20,7 +20,10 @@ module Opcodes
         end
 
       callstack_count = "COUNTA(CallStack_irep)"
-      caller_id = "IFERROR(LARGE(CallStack_frame_id, 2), MAX(CallStack_frame_id))"
+      # Step 4 is read AFTER step 3 deletes the ▶ row, so the active frame on
+      # CallStack at that moment IS the caller. Use MAX(frame_id) as the caller
+      # id, falling back to LARGE(...,2) if step 4 is peeked at before step 3.
+      caller_id = "IFERROR(MAX(CallStack_frame_id), 0)"
       caller_match = "MATCH(#{caller_id}, CallStack_frame_id, 0)"
       caller_irep = "INDEX(CallStack_irep, #{caller_match})"
       caller_parked = "INDEX(CallStack_parked_at, #{caller_match})"
@@ -28,12 +31,12 @@ module Opcodes
       step_row_at = %(VLOOKUP(#{caller_irep} & "|" & #{caller_parked}, Registry_StepRows, 2, FALSE))
       entry_row_at = %(VLOOKUP(#{caller_irep} & "|0", Registry_StepRows, 2, FALSE))
       link_formula =
-        "=IF(#{callstack_count} <= 1, \"\"," \
+        "=IF(#{callstack_count} = 0, \"\"," \
         " IFERROR(IF(#{caller_parked}=\"\"," \
         " HYPERLINK(\"#'\" & #{sheet_lookup} & \"'!\" & ADDRESS(#{entry_row_at}, 1, 4, TRUE), \"→ jump to frame entry\")," \
         " HYPERLINK(\"#'\" & #{sheet_lookup} & \"'!\" & ADDRESS(#{step_row_at}, 1, 4, TRUE), \"→ jump to step\")), \"\"))"
       desc_formula =
-        "=IF(#{callstack_count} <= 1, " \
+        "=IF(#{callstack_count} = 0, " \
         "\"4. No caller — the program ends here. Stop executing.\"," \
         " IFERROR(IF(#{caller_parked}=\"\"," \
         " \"4. Resume at frame entry of sheet irep_\" & #{caller_irep} & \". Click here to jump:\"," \

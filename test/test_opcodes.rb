@@ -218,6 +218,19 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "▶"
   end
 
+  def test_return_step4_treats_count_zero_as_no_caller
+    # Step 4 evaluates AFTER step 3 deletes the ▶ row. Post-delete:
+    # - count == 0 → main returned, program ends.
+    # - count >= 1 → caller is now active; resume there. (count == 1 used to
+    #   wrongly trigger "no caller" when bob returns to main.)
+    body = render("RETURN", ["R3"])
+    assert_includes body, "COUNTA(CallStack_irep) = 0"
+    refute_includes body, "COUNTA(CallStack_irep) <= 1"
+    # caller_id should resolve to MAX(frame_id) so post-step-3 the active
+    # row IS the caller.
+    assert_includes body, "MAX(CallStack_frame_id)"
+  end
+
   def test_retnil
     body = render("RETNIL", [])
     assert_includes body, "Return ritual"
