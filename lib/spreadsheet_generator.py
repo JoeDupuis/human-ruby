@@ -503,9 +503,12 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
         f'LOOKUP(2, 1/(INDIRECT({notes_range})<>""), '
         f'ROW(INDIRECT({notes_range})))'
     )
+    entry_row = f'VLOOKUP({active_irep} & "|0", Registry_StepRows, 2, FALSE)'
     latest_link = (
-        f'=IFERROR(HYPERLINK("#\'" & {active_sheet} & "\'!A" & {last_note_row}, '
-        f'"→ latest note in active frame"), "(no notes in active frame yet)")'
+        f'=IFERROR('
+        f'HYPERLINK("#\'" & {active_sheet} & "\'!A" & {last_note_row}, "→ latest note in active frame"), '
+        f'IFERROR(HYPERLINK("#\'" & {active_sheet} & "\'!A" & {entry_row}, "→ start of active frame (no notes yet)"), '
+        f'"(no active frame)"))'
     )
     style_cell(ws, row, 1, latest_link, font=ITALIC_FONT)
     row += 2
