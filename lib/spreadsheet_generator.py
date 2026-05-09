@@ -160,7 +160,6 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
     row, _ = write_symbols(ws, row, frame, total_cols)
     row = write_children(ws, row, frame, total_cols, child_sheet_names)
     steps_first_row, step_header_rows, row = write_steps(ws, row, frame, show_raw_ops)
-    row = write_return_value(ws, row, total_cols)
 
     return {
         "sheet_name": sheet_name,
@@ -377,20 +376,6 @@ def write_steps(ws, row, frame, show_raw_ops):
             row += 1
 
     return steps_first_row, step_header_rows, row + 1
-
-
-def write_return_value(ws, row, total_cols):
-    row = write_section_header(ws, row, "RETURN VALUE", end_col=total_cols)
-    ws.merge_cells(start_row=row, start_column=1, end_row=row + 1, end_column=total_cols)
-    style_cell(
-        ws, row, 1, "",
-        font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=WRAP_TOP,
-    )
-    for r in range(row, row + 2):
-        for c in range(1, total_cols + 1):
-            ws.cell(row=r, column=c).fill = YELLOW
-            ws.cell(row=r, column=c).border = THIN_BORDER
-    return row + 3
 
 
 def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
@@ -882,9 +867,9 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth):
         f"recursion works because new frames sit on top of older ones in CallStack. Pre-allocated stack depth: {max_stack_depth}.",
         "Heap-y values (objects, ivars, classes, methods) live on ObjectHeap as one row per (obj_id, key) pair.",
         "Hidden _Registry maps frame ids to ireps and carries the lookup table the formulas use. Don't edit it by hand.",
-        "The Reading order on each irep sheet: title → REGISTERS → POOL → SYMBOLS → CHILD IREPS → STEPS → RETURN VALUE. "
-        "When you SEND, you park your step number, jump to the callee's irep sheet, and run from its step 1. When you RETURN, "
-        "you write the return value into the caller's slot on VMStack and click the resume_link to come back.",
+        "The Reading order on each irep sheet: title → REGISTERS → POOL → SYMBOLS → CHILD IREPS → STEPS. "
+        "When you SEND, you park your step number, jump to the callee's irep sheet, and start at step 0 (frame entry). When you RETURN, "
+        "you copy the return value into R0, sync VMStack, pop the active frame from CallStack, and click the link to come back.",
     ]
     for p in paragraphs:
         style_cell(ws, row, 1, p, font=NORMAL_FONT, alignment=WRAP_TOP_LEFT)
