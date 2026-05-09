@@ -62,7 +62,7 @@ class TestOpcodes < Minitest::Test
     assert_includes body, ":foo on `self`"
     assert_includes body, "1 positional arg in R4"
     assert_includes body, "Call-and-park ritual"
-    assert_includes body, "obj_id matches R0"
+    assert_includes body, "ObjectHeap_lookup_key"
   end
 
   def test_setiv

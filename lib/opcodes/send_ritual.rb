@@ -3,26 +3,27 @@ module Opcodes
     def send_ritual(receiver_kind:, dest:, method_sym:, arg_phrase:, with_block: false)
       next_step = step_number ? step_number + 1 : "(this step + 1)"
       a = a_index_for(dest)
-      lookup_desc, lookup_value = build_receiver_lookup(receiver_kind, dest, method_sym, kind_label: receiver_kind)
+      irep_lookup = build_irep_lookup(receiver_kind, dest, method_sym)
       args_line = arg_phrase[:summary] && arg_phrase[:summary] != "no positional args" \
         ? "Args: #{arg_phrase[:summary]}.\n" : ""
       block_line = with_block ? "Block: the block to use is in #{reg_at(dest, block_reg_offset(arg_phrase[:arity]))}.\n" : ""
+      caller_irep = irep_name.to_s.gsub('"', '""')
+      caller_match = %(MATCH("#{caller_irep}", CallStack_irep, 0))
+      caller_frame_id = "INDEX(CallStack_frame_id, #{caller_match})"
+      caller_base = "INDEX(CallStack_base, #{caller_match})"
 
       <<~STEPS.strip
         Call-and-park ritual (#{method_sym} on #{kind_label(receiver_kind, dest)}):
-        1. On CallStack, in the active frame's row, set parked_at_step:\t#{next_step}
+        1. On CallStack, in the row marked ▶ (column A), set parked_at_step:\t#{next_step}
         2. In the same row, set return_into_reg:\t#{dest}
         3. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack. This commits your pending edits.
-        4. #{lookup_desc}\t#{lookup_value}
-        5. ...and key matches:\t#{method_sym}
-        6. Click that row's link column to navigate to the callee's irep sheet. Note the irep name (the link's label).
-        7. Switch back to CallStack. Append a new row at the bottom with these values:
-        8. frame_id:\t=MAX(CallStack_frame_id)+1
-        9. irep: the name you noted in step 6
-        10. base_offset:\t=INDEX(CallStack_base, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)) + #{a}*8
-        11. parked_at_step: leave empty (this becomes the active frame)
-        12. return_into_reg:\t#{dest}
-        #{args_line}#{block_line}13. Click the new row's resume_link to jump to the callee. Begin at step 0 (frame entry).
+        4. Switch back to CallStack. Append a new row at the bottom with these values:
+        5. frame_id:\t=#{caller_frame_id} + 1
+        6. irep:\t#{irep_lookup}
+        7. base_offset:\t=#{caller_base} + #{a}*8
+        8. parked_at_step: leave empty (this becomes the active frame)
+        9. return_into_reg:\t#{dest}
+        #{args_line}#{block_line}10. Click the new row's resume_link to jump to the callee. Begin at step 0 (frame entry).
       STEPS
     end
 
@@ -61,17 +62,20 @@ module Opcodes
       reg_at(dest, 0).sub(/^R/, "")
     end
 
-    def build_receiver_lookup(kind, dest, method_sym, kind_label: nil)
+    def build_irep_lookup(kind, dest, method_sym)
       reg_a = a_index_for(dest)
-      case kind
-      when :self
-        ["On ObjectHeap, find the row where obj_id matches R0:", "=Editable_R0"]
-      when :explicit
-        ["On ObjectHeap, find the row where obj_id matches #{dest}:", "=Editable_R#{reg_a}"]
-      when :super
-        ["On ObjectHeap, walk this frame's class's superclass chain. At each class, look for a row where key = #{method_sym}.", nil]
+      key_lit = method_sym.to_s.gsub('"', '""')
+      receiver = case kind
+                 when :self then "Editable_R0"
+                 when :explicit then "Editable_R#{reg_a}"
+                 else nil
+                 end
+      if receiver
+        '=IFERROR(INDEX(ObjectHeap_value, ' \
+          "MATCH(#{receiver} & \"|#{key_lit}\", ObjectHeap_lookup_key, 0))," \
+          " \"(no row matching #{receiver}+#{method_sym} on ObjectHeap yet)\")"
       else
-        ["On ObjectHeap, find the row where obj_id matches the receiver:", nil]
+        "(look up #{method_sym} on ObjectHeap)"
       end
     end
 

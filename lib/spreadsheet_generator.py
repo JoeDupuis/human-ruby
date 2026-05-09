@@ -412,19 +412,19 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
 
 def build_callstack_sheet(wb, taken_names, max_stack_depth):
     ws = wb.create_sheet(title=safe_sheet_name("CallStack", taken_names))
-    widths = {"A": 12, "B": 28, "C": 16, "D": 18, "E": 18, "F": 28}
+    widths = {"A": 10, "B": 12, "C": 28, "D": 16, "E": 18, "F": 18, "G": 28}
     for col, w in widths.items():
         ws.column_dimensions[col].width = w
 
     row = 1
-    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=6)
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=7)
     style_cell(ws, row, 1, "CallStack", font=TITLE_FONT)
     row += 1
-    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=6)
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=7)
     style_cell(
         ws, row, 1,
-        "Active frames. Active frame = row with the largest frame_id. Push at SEND, "
-        f"pop at RETURN. Pre-allocated for max_stack_depth={max_stack_depth}.",
+        "Active frames. The row marked ▶ in column A is the active frame (the one with the largest frame_id). "
+        f"Push at SEND, pop at RETURN. Pre-allocated for max_stack_depth={max_stack_depth}.",
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
     ws.row_dimensions[row].height = 28
@@ -432,23 +432,32 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
 
     write_table_header(
         ws, row,
-        ["frame_id", "irep", "base_offset", "parked_at_step", "return_into_reg", "resume_link"],
+        ["active", "frame_id", "irep", "base_offset", "parked_at_step", "return_into_reg", "resume_link"],
     )
     row += 1
     first_data_row = row
 
+    def active_formula(r):
+        return (
+            f'=IF(AND(B{r}<>"", B{r}=MAX(CallStack_frame_id)), "▶", "")'
+        )
+
     seed = [(0, "main", 0, "", "")]
     for tup in seed:
+        style_cell(ws, row, 1, active_formula(row), font=NORMAL_FONT, fill=GREY,
+                   border=THIN_BORDER, alignment=CENTER)
         for i, val in enumerate(tup):
             fill = YELLOW if i in (0, 1, 2) else None
             style_cell(
-                ws, row, i + 1, val,
+                ws, row, i + 2, val,
                 font=NORMAL_FONT, fill=fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
         row += 1
 
     for _ in range(max(max_stack_depth - 1, 0)):
-        for col in range(1, 7):
+        style_cell(ws, row, 1, active_formula(row), font=NORMAL_FONT, fill=GREY,
+                   border=THIN_BORDER, alignment=CENTER)
+        for col in range(2, 8):
             style_cell(ws, row, col, "", font=NORMAL_FONT,
                        border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         row += 1
@@ -529,9 +538,10 @@ def build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list):
 
 def build_object_heap_sheet(wb, taken_names):
     ws = wb.create_sheet(title=safe_sheet_name("ObjectHeap", taken_names))
-    widths = {"A": 14, "B": 18, "C": 18, "D": 32, "E": 18, "F": 16}
+    widths = {"A": 14, "B": 18, "C": 18, "D": 32, "E": 18, "F": 16, "G": 22}
     for col, w in widths.items():
         ws.column_dimensions[col].width = w
+    ws.column_dimensions["G"].hidden = True
 
     row = 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=6)
@@ -548,6 +558,8 @@ def build_object_heap_sheet(wb, taken_names):
     row += 2
 
     write_table_header(ws, row, ["obj_id", "class", "key", "value", "cell_ref", "link"])
+    style_cell(ws, row, 7, "lookup_key", font=NORMAL_FONT,
+               border=THIN_BORDER, alignment=CENTER)
     row += 1
 
     def link_formula(r):
@@ -556,6 +568,9 @@ def build_object_heap_sheet(wb, taken_names):
             f' HYPERLINK("#\'irep_" & D{r} & "\'!A1", "→ " & D{r}),'
             f' "")'
         )
+
+    def lookup_key_formula(r):
+        return f'=IF(A{r}="", "", A{r} & "|" & C{r})'
 
     seed = [("obj_0", "Object", "(role)", "main")]
     for tup in seed:
@@ -572,6 +587,10 @@ def build_object_heap_sheet(wb, taken_names):
         style_cell(
             ws, row, 6, link_formula(row),
             font=NORMAL_FONT, border=THIN_BORDER, alignment=CENTER,
+        )
+        style_cell(
+            ws, row, 7, lookup_key_formula(row),
+            font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
         )
         row += 1
 
@@ -598,9 +617,18 @@ def build_object_heap_sheet(wb, taken_names):
             ws, row, 6, link_formula(row),
             font=NORMAL_FONT, border=THIN_BORDER, alignment=CENTER,
         )
+        style_cell(
+            ws, row, 7, lookup_key_formula(row),
+            font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+        )
         row += 1
+    last_data_row = row - 1
 
-    return ws
+    return {
+        "sheet_name": ws.title,
+        "first_data_row": first_data_row,
+        "last_data_row": last_data_row,
+    }
 
 
 def build_symbol_pool_sheet(wb, taken_names, frames):
@@ -672,7 +700,7 @@ def build_stdout_sheet(wb, taken_names, inputs):
     return ws
 
 
-def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta):
+def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta=None):
     vm_sheet = quote_sheet(vmstack_meta["sheet_name"])
     vm_first = vmstack_meta["first_data_row"]
     vm_last = vmstack_meta["last_data_row"]
@@ -691,15 +719,15 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
     cs_first = callstack_meta["first_data_row"]
     cs_last = callstack_meta["last_data_row"]
     define_workbook_name(wb, "CallStack_frame_id",
-                         f"{cs_sheet}!$A${cs_first}:$A${cs_last}")
-    define_workbook_name(wb, "CallStack_irep",
                          f"{cs_sheet}!$B${cs_first}:$B${cs_last}")
-    define_workbook_name(wb, "CallStack_base",
+    define_workbook_name(wb, "CallStack_irep",
                          f"{cs_sheet}!$C${cs_first}:$C${cs_last}")
-    define_workbook_name(wb, "CallStack_parked_at",
+    define_workbook_name(wb, "CallStack_base",
                          f"{cs_sheet}!$D${cs_first}:$D${cs_last}")
-    define_workbook_name(wb, "CallStack_return_into",
+    define_workbook_name(wb, "CallStack_parked_at",
                          f"{cs_sheet}!$E${cs_first}:$E${cs_last}")
+    define_workbook_name(wb, "CallStack_return_into",
+                         f"{cs_sheet}!$F${cs_first}:$F${cs_last}")
 
     reg_sheet = quote_sheet(registry_meta["sheet_name"])
     reg_first = registry_meta["irep_table_first"]
@@ -713,6 +741,21 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
     if sr_first and sr_last and sr_last >= sr_first:
         define_workbook_name(wb, "Registry_StepRows",
                              f"{reg_sheet}!$A${sr_first}:$B${sr_last}")
+
+    if object_heap_meta:
+        oh_sheet = quote_sheet(object_heap_meta["sheet_name"])
+        oh_first = object_heap_meta["first_data_row"]
+        oh_last = object_heap_meta["last_data_row"]
+        define_workbook_name(wb, "ObjectHeap_obj_id",
+                             f"{oh_sheet}!$A${oh_first}:$A${oh_last}")
+        define_workbook_name(wb, "ObjectHeap_class",
+                             f"{oh_sheet}!$B${oh_first}:$B${oh_last}")
+        define_workbook_name(wb, "ObjectHeap_key",
+                             f"{oh_sheet}!$C${oh_first}:$C${oh_last}")
+        define_workbook_name(wb, "ObjectHeap_value",
+                             f"{oh_sheet}!$D${oh_first}:$D${oh_last}")
+        define_workbook_name(wb, "ObjectHeap_lookup_key",
+                             f"{oh_sheet}!$G${oh_first}:$G${oh_last}")
 
 
 def define_irep_editable_names(wb, irep_meta_list):
@@ -777,16 +820,16 @@ def wire_callstack_formulas(wb, callstack_meta):
 
     for r in range(first, last + 1):
         formula = (
-            f'=IF(B{r}="", "",'
-            f' IFERROR(IF(D{r}="",'
-            f' HYPERLINK("#\'" & VLOOKUP(B{r}, Registry_IREPs, 2, FALSE) & "\'!"'
-            f' & ADDRESS(VLOOKUP(B{r} & "|0", Registry_StepRows, 2, FALSE), 1, 4, TRUE),'
-            f' "→ frame entry (" & B{r} & ")"),'
-            f' HYPERLINK("#\'" & VLOOKUP(B{r}, Registry_IREPs, 2, FALSE) & "\'!"'
-            f' & ADDRESS(VLOOKUP(B{r} & "|" & D{r}, Registry_StepRows, 2, FALSE), 1, 4, TRUE),'
-            f' "→ step " & D{r})), ""))'
+            f'=IF(C{r}="", "",'
+            f' IFERROR(IF(E{r}="",'
+            f' HYPERLINK("#\'" & VLOOKUP(C{r}, Registry_IREPs, 2, FALSE) & "\'!"'
+            f' & ADDRESS(VLOOKUP(C{r} & "|0", Registry_StepRows, 2, FALSE), 1, 4, TRUE),'
+            f' "→ frame entry (" & C{r} & ")"),'
+            f' HYPERLINK("#\'" & VLOOKUP(C{r}, Registry_IREPs, 2, FALSE) & "\'!"'
+            f' & ADDRESS(VLOOKUP(C{r} & "|" & E{r}, Registry_StepRows, 2, FALSE), 1, 4, TRUE),'
+            f' "→ step " & E{r})), ""))'
         )
-        ws.cell(row=r, column=6).value = formula
+        ws.cell(row=r, column=7).value = formula
 
 
 def build_overview_sheet(wb, taken_names, scan, max_stack_depth):
@@ -864,8 +907,9 @@ def main():
     registry_meta = build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list)
 
     uses_heap = bool(scan.get("uses_object_heap")) or bool(data.get("object_heap_used"))
+    object_heap_meta = None
     if uses_heap:
-        build_object_heap_sheet(wb, taken_names)
+        object_heap_meta = build_object_heap_sheet(wb, taken_names)
 
     has_symbols = any(frame.get("symbols") for frame in data["frames"])
     if has_symbols:
@@ -873,7 +917,7 @@ def main():
 
     build_stdout_sheet(wb, taken_names, data.get("inputs") or [])
 
-    define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta)
+    define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta)
     define_irep_editable_names(wb, irep_meta_list)
     wire_irep_formulas(wb, irep_meta_list)
     wire_vmstack_formulas(wb, vmstack_meta)
