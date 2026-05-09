@@ -115,8 +115,9 @@ class TestOpcodes < Minitest::Test
 
   def test_strcat_strips_parens
     body = render("STRCAT", ["R3", "(R4)"])
-    assert_includes body, "value in R4"
-    assert_includes body, "string in R3"
+    assert_includes body, "R3"
+    assert_includes body, "R4"
+    assert_includes body, "Editable_R3 & Editable_R4"
     refute_includes body, "(R4)"
   end
 
@@ -142,38 +143,42 @@ class TestOpcodes < Minitest::Test
 
   def test_send_puts_one_arg
     body = render("SSEND", ["R3", ":puts", "n=1"])
-    assert_includes body, "Write the value in R4 to OUTPUT on its own line"
-    assert_includes body, "clear R3"
+    assert_includes body, "stdout"
+    assert_includes body, "Editable_R4"
+    assert_includes body, "Clear R3"
   end
 
   def test_send_puts_zero_args
     body = render("SSEND0", ["R3", ":puts"])
-    assert_includes body, "Write a blank line to OUTPUT"
-    assert_includes body, "clear R3"
+    assert_includes body, "blank row to the `stdout` sheet"
+    assert_includes body, "Clear R3"
   end
 
   def test_send_puts_multi_args
     body = render("SSEND", ["R3", ":puts", "n=3"])
-    assert_includes body, "R4..R6"
-    assert_includes body, "each on its own line"
+    assert_includes body, "stdout"
+    assert_includes body, "TEXTJOIN"
+    assert_includes body, "Editable_R4"
+    assert_includes body, "Editable_R6"
   end
 
   def test_send_print
     body = render("SSEND", ["R3", ":print", "n=1"])
-    assert_includes body, "no newline added"
-    assert_includes body, "value in R4"
+    assert_includes body, "stdout"
+    assert_includes body, "no new row"
+    assert_includes body, "Editable_R4"
   end
 
   def test_send_p_one_arg
     body = render("SSEND", ["R3", ":p", "n=1"])
     assert_includes body, "inspect-form"
-    assert_includes body, "copy that value into R3"
+    assert_includes body, "Editable_R4"
   end
 
   def test_send_p_zero_args
     body = render("SSEND0", ["R3", ":p"])
     assert_includes body, "Do nothing"
-    assert_includes body, "clear R3"
+    assert_includes body, "Clear R3"
     refute_includes body, "blank line"
   end
 

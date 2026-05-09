@@ -5,7 +5,9 @@ module Opcodes
 
     def render
       src = args[1].to_s.delete("()")
-      "Append the value in #{src} to the string in #{args[0]} (modifying #{args[0]} in place)."
+      src_idx = src.sub(/^R/, "")
+      dest_idx = args[0].sub(/^R/, "")
+      "Copy into #{args[0]}:\t=Editable_R#{dest_idx} & Editable_R#{src_idx}"
     end
   end
 end

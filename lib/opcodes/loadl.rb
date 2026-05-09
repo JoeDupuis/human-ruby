@@ -4,7 +4,8 @@ module Opcodes
     description "Copy a literal from the Pool into the target register. The Pool stores literals (large ints, floats, strings) too big to inline in the bytecode."
 
     def render
-      "Read #{args[1]} from the Pool above and copy it into #{args[0]}."
+      pool_idx = args[1].to_s.sub(/^L\[(\d+)\]$/, '\1')
+      "Copy #{args[1]} into #{args[0]}:\t=Pool_L#{pool_idx}"
     end
   end
 end

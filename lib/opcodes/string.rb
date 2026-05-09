@@ -4,7 +4,8 @@ module Opcodes
     description "Duplicate a string literal from the Pool into the target register. The copy is mutable; later STRCATs may modify it."
 
     def render
-      "Read the string at #{args[1]} from the Pool, make a fresh copy of it, and put that copy in #{args[0]}."
+      pool_idx = args[1].to_s.sub(/^L\[(\d+)\]$/, '\1')
+      "Copy a fresh copy of #{args[1]} into #{args[0]}:\t=Pool_L#{pool_idx}"
     end
   end
 end

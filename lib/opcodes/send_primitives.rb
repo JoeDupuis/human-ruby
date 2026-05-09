@@ -12,7 +12,18 @@ module Opcodes
       "size" => :render_length,
       "[]" => :render_aref,
       "[]=" => :render_aset,
-      "<<" => :render_push
+      "<<" => :render_push,
+      "+" => :render_add,
+      "-" => :render_sub,
+      "*" => :render_mul,
+      "/" => :render_div,
+      "%" => :render_mod,
+      "==" => :render_eq,
+      "!=" => :render_neq,
+      "<" => :render_lt,
+      "<=" => :render_le,
+      ">" => :render_gt,
+      ">=" => :render_ge
     }.freeze
 
     ITERATION_PRIMITIVES = {
@@ -41,13 +52,15 @@ module Opcodes
       n, _ = arity
       case n
       when :splat
-        "Write each value from the splatted array (in #{reg_at(dest, 1)}) to OUTPUT, each on its own line. Then clear #{dest}."
+        "Append each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet, each on its own row.\nClear #{dest}."
       when 0
-        "Write a blank line to OUTPUT. Then clear #{dest}."
+        "Append a blank row to the `stdout` sheet.\nClear #{dest}."
       when 1
-        "Write the value in #{reg_at(dest, 1)} to OUTPUT on its own line. Then clear #{dest}."
+        idx = reg_at(dest, 1).sub(/^R/, "")
+        "Append a row to the `stdout` sheet with this value:\t=Editable_R#{idx}\nClear #{dest}."
       else
-        "Write the values in #{reg_at(dest, 1)}..#{reg_at(dest, n)} to OUTPUT, each on its own line. Then clear #{dest}."
+        regs = (1..n).map { |i| "Editable_R#{reg_at(dest, i).sub(/^R/, '')}" }.join(", ")
+        "Append #{n} rows to the `stdout` sheet (one per value below):\t=TEXTJOIN(CHAR(10), FALSE, #{regs})\nClear #{dest}."
       end
     end
 
@@ -55,13 +68,15 @@ module Opcodes
       n, _ = arity
       case n
       when :splat
-        "Write each value from the splatted array (in #{reg_at(dest, 1)}) to OUTPUT back-to-back (no newlines added). Then clear #{dest}."
+        "Append each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet's last row (no new rows).\nClear #{dest}."
       when 0
-        "Do nothing. Then clear #{dest}."
+        "Do nothing.\nClear #{dest}."
       when 1
-        "Write the value in #{reg_at(dest, 1)} to OUTPUT (no newline added). Then clear #{dest}."
+        idx = reg_at(dest, 1).sub(/^R/, "")
+        "Append this value to the `stdout` sheet's last row (no new row):\t=Editable_R#{idx}\nClear #{dest}."
       else
-        "Write the values in #{reg_at(dest, 1)}..#{reg_at(dest, n)} to OUTPUT back-to-back (no newlines added). Then clear #{dest}."
+        regs = (1..n).map { |i| "Editable_R#{reg_at(dest, i).sub(/^R/, '')}" }.join(", ")
+        "Append the values below (concatenated) to the `stdout` sheet's last row:\t=CONCAT(#{regs})\nClear #{dest}."
       end
     end
 
@@ -69,13 +84,14 @@ module Opcodes
       n, _ = arity
       case n
       when :splat
-        "Write the inspect-form of each value from the splatted array (in #{reg_at(dest, 1)}) to OUTPUT, each on its own line. Put the splatted array in #{dest}."
+        "Append the inspect-form of each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet, each on its own row.\nPut the splatted array in #{dest}."
       when 0
-        "Do nothing. Then clear #{dest}."
+        "Do nothing.\nClear #{dest}."
       when 1
-        "Write the inspect-form of the value in #{reg_at(dest, 1)} to OUTPUT on its own line. Then copy that value into #{dest}."
+        idx = reg_at(dest, 1).sub(/^R/, "")
+        "Append a row to the `stdout` sheet with the inspect-form of this value:\t=Editable_R#{idx}\nCopy the same value into #{dest}."
       else
-        "Write the inspect-form of each value in #{reg_at(dest, 1)}..#{reg_at(dest, n)} to OUTPUT, each on its own line. Then put those values as an array in #{dest}."
+        "Append #{n} rows to the `stdout` sheet (one per value in #{reg_at(dest, 1)}..#{reg_at(dest, n)} as inspect-form).\nPut those values as an array in #{dest}."
       end
     end
 
@@ -149,6 +165,46 @@ module Opcodes
 
     def render_times(dest:, receiver_phrase:, **)
       "For each whole number from `0` up to (but not including) #{receiver_phrase}, run the block with that number. When done, put the original number back in #{dest}."
+    end
+
+    def render_add(dest:, **kwargs); render_arith(dest: dest, sym: "+", excel_op: "+"); end
+    def render_sub(dest:, **kwargs); render_arith(dest: dest, sym: "-", excel_op: "-"); end
+    def render_mul(dest:, **kwargs); render_arith(dest: dest, sym: "*", excel_op: "*"); end
+    def render_div(dest:, **kwargs); render_arith(dest: dest, sym: "/", excel_op: "/"); end
+    def render_mod(dest:, **kwargs); render_arith(dest: dest, sym: "%", excel_op: "MOD", function: true); end
+    def render_eq(dest:, **kwargs); render_compare(dest: dest, sym: "==", excel_op: "="); end
+    def render_neq(dest:, **kwargs); render_compare(dest: dest, sym: "!=", excel_op: "<>"); end
+    def render_lt(dest:, **kwargs); render_compare(dest: dest, sym: "<", excel_op: "<"); end
+    def render_le(dest:, **kwargs); render_compare(dest: dest, sym: "<=", excel_op: "<="); end
+    def render_gt(dest:, **kwargs); render_compare(dest: dest, sym: ">", excel_op: ">"); end
+    def render_ge(dest:, **kwargs); render_compare(dest: dest, sym: ">=", excel_op: ">="); end
+
+    def render_arith(dest:, sym:, excel_op:, function: false)
+      arg_reg = reg_at(dest, 1)
+      di = dest.sub(/^R/, "")
+      ai = arg_reg.sub(/^R/, "")
+      method_lit = ":#{sym}"
+      override = override_lookup(di, method_lit)
+      primitive = function ? "#{excel_op}(Editable_R#{di}, Editable_R#{ai})" \
+                           : "Editable_R#{di} #{excel_op} Editable_R#{ai}"
+      formula = "=IFERROR(#{override}, #{primitive})"
+      "Copy into #{dest}:\t#{formula}"
+    end
+
+    def render_compare(dest:, sym:, excel_op:)
+      arg_reg = reg_at(dest, 1)
+      di = dest.sub(/^R/, "")
+      ai = arg_reg.sub(/^R/, "")
+      method_lit = ":#{sym}"
+      override = override_lookup(di, method_lit)
+      primitive = "IF(Editable_R#{di} #{excel_op} Editable_R#{ai}, \"true\", \"false\")"
+      formula = "=IFERROR(#{override}, #{primitive})"
+      "Copy into #{dest}:\t#{formula}"
+    end
+
+    def override_lookup(dest_idx, method_lit)
+      key_lit = method_lit.gsub('"', '""')
+      "INDEX(ObjectHeap_value, MATCH(Editable_R#{dest_idx} & \"|#{key_lit}\", ObjectHeap_lookup_key, 0))"
     end
 
     def render_find(dest:, receiver_phrase:, **)

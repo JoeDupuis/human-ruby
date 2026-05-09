@@ -156,8 +156,8 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
     row += 2
 
     row, register_rows = write_registers(ws, row, frame, total_cols)
-    row = write_pool(ws, row, frame, total_cols)
-    row = write_symbols(ws, row, frame, total_cols)
+    row, pool_rows = write_pool(ws, row, frame, total_cols)
+    row, _ = write_symbols(ws, row, frame, total_cols)
     row = write_children(ws, row, frame, total_cols, child_sheet_names)
     steps_first_row, step_header_rows, row = write_steps(ws, row, frame, show_raw_ops)
     row = write_return_value(ws, row, total_cols)
@@ -169,6 +169,7 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         "register_rows": register_rows,
         "steps_first_row": steps_first_row,
         "step_header_rows": step_header_rows,
+        "pool_rows": pool_rows,
     }
 
 
@@ -204,17 +205,19 @@ def write_registers(ws, row, frame, total_cols):
 
 def write_indexed_table(ws, row, total_cols, title, header, rows):
     if not rows:
-        return row
+        return row, []
     row = write_section_header(ws, row, title, end_col=total_cols)
     row = write_table_header(ws, row, header)
+    value_rows = []
     for index_label, value in rows:
         style_cell(
             ws, row, 1, index_label,
             font=NORMAL_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
         )
         merge_into_value(ws, row, value_start=2, end_col=total_cols, value=value, font=NORMAL_FONT)
+        value_rows.append(row)
         row += 1
-    return row + 1
+    return row + 1, value_rows
 
 
 def write_pool(ws, row, frame, total_cols):
@@ -786,6 +789,10 @@ def define_irep_editable_names(wb, irep_meta_list):
         for k, row in enumerate(meta["register_rows"]):
             name = f"Editable_R{k}"
             attr = f"{sheet}!$D${row}"
+            define_sheet_name(wb, meta["sheet_name"], name, attr)
+        for k, row in enumerate(meta.get("pool_rows", [])):
+            name = f"Pool_L{k}"
+            attr = f"{sheet}!$B${row}"
             define_sheet_name(wb, meta["sheet_name"], name, attr)
 
 
