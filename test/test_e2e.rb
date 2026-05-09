@@ -75,7 +75,7 @@ class TestE2E < Minitest::Test
 
     [
       "MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)",
-      "VLOOKUP(active_irep, Registry_IREPs",
+      "VLOOKUP(INDEX(CallStack_irep,",
       "INDIRECT(",
       "Editable_R",
       "HYPERLINK(",

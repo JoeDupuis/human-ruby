@@ -332,7 +332,8 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
                    border=THIN_BORDER, alignment=CENTER)
         style_cell(ws, row, 2, "", font=ITALIC_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-        style_cell(ws, row, 3, "", font=NORMAL_FONT, fill=YELLOW,
+        editable_seed = "obj_0" if i == 0 else ""
+        style_cell(ws, row, 3, editable_seed, font=NORMAL_FONT, fill=YELLOW,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         style_cell(ws, row, 4, "", font=NORMAL_FONT,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
@@ -615,15 +616,10 @@ def wire_irep_formulas(wb, irep_meta_list):
         irep_name = meta["irep_name"]
         irep_lit = irep_name.replace('"', '""')
         for k, row in enumerate(meta["register_rows"]):
-            address_formula = (
-                f'=IFERROR(LET(active_base,'
-                f' INDEX(CallStack_base, MATCH("{irep_lit}", CallStack_irep, 0)),'
-                f' active_base + {k}*8), "")'
-            )
+            base_expr = f'INDEX(CallStack_base, MATCH("{irep_lit}", CallStack_irep, 0))'
+            address_formula = f'=IFERROR({base_expr} + {k}*8, "")'
             initial_formula = (
-                f'=IFERROR(LET(active_base,'
-                f' INDEX(CallStack_base, MATCH("{irep_lit}", CallStack_irep, 0)),'
-                f' INDEX(VMStack_editable, (active_base + {k}*8) / 8 + 1)), "")'
+                f'=IFERROR(INDEX(VMStack_editable, ({base_expr} + {k}*8) / 8 + 1), "")'
             )
             ws.cell(row=row, column=2).value = address_formula
             ws.cell(row=row, column=3).value = initial_formula
@@ -634,27 +630,27 @@ def wire_vmstack_formulas(wb, vmstack_meta):
     first = vmstack_meta["first_data_row"]
     last = vmstack_meta["last_data_row"]
 
+    active_match = "MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)"
+    active_irep = f"INDEX(CallStack_irep, {active_match})"
+    active_base = f"INDEX(CallStack_base, {active_match})"
+    active_nregs = f"VLOOKUP({active_irep}, Registry_IREPs, 3, FALSE)"
+    active_sheet = f"VLOOKUP({active_irep}, Registry_IREPs, 2, FALSE)"
+
     for r in range(first, last + 1):
         offset = r - first
+        addr = f"{offset}*8"
+        in_range = (
+            f"AND({addr} >= {active_base}, {addr} < {active_base} + {active_nregs}*8)"
+        )
+        reg_index = f"INT(({addr} - {active_base}) / 8)"
         label_formula = (
-            f'=IFERROR(LET('
-            f'addr, {offset}*8,'
-            f' active_irep, INDEX(CallStack_irep, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)),'
-            f' active_base, INDEX(CallStack_base, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)),'
-            f' active_nregs, VLOOKUP(active_irep, Registry_IREPs, 3, FALSE),'
-            f' IF(AND(addr >= active_base, addr < active_base + active_nregs*8),'
-            f' active_irep & ".R" & INT((addr - active_base) / 8), "")), "")'
+            f'=IFERROR(IF({in_range}, {active_irep} & ".R" & {reg_index}, ""), "")'
         )
         returning_formula = (
-            f'=IFERROR(LET('
-            f'addr, {offset}*8,'
-            f' active_irep, INDEX(CallStack_irep, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)),'
-            f' active_base, INDEX(CallStack_base, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)),'
-            f' active_nregs, VLOOKUP(active_irep, Registry_IREPs, 3, FALSE),'
-            f' active_sheet, VLOOKUP(active_irep, Registry_IREPs, 2, FALSE),'
-            f' IF(AND(addr >= active_base, addr < active_base + active_nregs*8),'
-            f' INDIRECT("\'" & active_sheet & "\'!Editable_R" & INT((addr - active_base) / 8)),'
-            f' INDEX(VMStack_editable, {offset} + 1))), INDEX(VMStack_editable, {offset} + 1))'
+            f'=IFERROR(IF({in_range},'
+            f' INDIRECT("\'" & {active_sheet} & "\'!Editable_R" & {reg_index}),'
+            f' INDEX(VMStack_editable, {offset} + 1)),'
+            f' INDEX(VMStack_editable, {offset} + 1))'
         )
         ws.cell(row=r, column=2).value = label_formula
         ws.cell(row=r, column=4).value = returning_formula
@@ -667,13 +663,10 @@ def wire_callstack_formulas(wb, callstack_meta):
 
     for r in range(first, last + 1):
         formula = (
-            f'=IFERROR(LET('
-            f'irep_name, B{r},'
-            f' parked, D{r},'
-            f' sheet, VLOOKUP(irep_name, Registry_IREPs, 2, FALSE),'
-            f' steps_first, VLOOKUP(irep_name, Registry_IREPs, 4, FALSE),'
-            f' target, ADDRESS(steps_first + parked - 1, 1, 4, TRUE),'
-            f' HYPERLINK("#\'" & sheet & "\'!" & target, "→ step " & parked)), "")'
+            f'=IFERROR(HYPERLINK('
+            f'"#\'" & VLOOKUP(B{r}, Registry_IREPs, 2, FALSE) & "\'!"'
+            f' & ADDRESS(VLOOKUP(B{r}, Registry_IREPs, 4, FALSE) + D{r} - 1, 1, 4, TRUE),'
+            f' "→ step " & D{r}), "")'
         )
         ws.cell(row=r, column=6).value = formula
 
