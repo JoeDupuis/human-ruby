@@ -96,6 +96,11 @@ module Opcodes
       map[key]
     end
 
+    def kwargs_register
+      pair = local_vars.find { |_, name| name.to_s == "**" }
+      pair && pair.first.to_i
+    end
+
     def reg_at(reg, offset)
       m = reg.to_s.match(/^R(\d+)$/)
       raise "expected register, got #{reg.inspect}" unless m

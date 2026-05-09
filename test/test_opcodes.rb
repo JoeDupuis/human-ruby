@@ -64,6 +64,41 @@ class TestOpcodes < Minitest::Test
     refute_includes body, "Click the new row's resume_link to jump"
   end
 
+  def test_send_packs_kwargs_to_object_heap_when_nk_positive
+    # SSEND R1 :bob n=1|nk=2 → caller R2=positional, R3..R6=2 alternating pairs.
+    body = render("SSEND", ["R1", ":bob", "n=1|nk=2"])
+    assert_includes body, "pack the 2 keyword pairs"
+    assert_includes body, "First empty row"
+    assert_includes body, "Next empty row"
+    # obj_id uses caller_frame_id + 1 (new CallStack row hasn't been appended yet at pack time)
+    assert_includes body, '"kwargs_" & (INDEX(CallStack_frame_id'
+    assert_includes body, "+ 1)"
+    assert_includes body, "=Editable_R3"
+    assert_includes body, "=Editable_R6"
+    assert_includes body, "Clear R3."
+    assert_includes body, "Clear R4."
+    assert_includes body, "Clear R5."
+    assert_includes body, "Clear R6."
+    refute_includes body, "kwarg-pair scratch"
+    refute_includes body, "clear R3..R6"
+
+    # Pack + clear must happen BEFORE the VMStack sync (otherwise sync captures stale R3..R6).
+    pack_idx = body.index("pack the 2 keyword pairs")
+    clear_idx = body.index("Clear R6.")
+    sync_idx = body.index("Switch to VMStack")
+    refute_nil pack_idx
+    refute_nil clear_idx
+    refute_nil sync_idx
+    assert pack_idx < sync_idx, "kwarg pack must come before VMStack sync"
+    assert clear_idx < sync_idx, "register clears must come before VMStack sync"
+  end
+
+  def test_send_omits_kwarg_pack_when_nk_zero
+    body = render("SSEND", ["R1", ":bob", "n=2"])
+    refute_includes body, "Pack the"
+    refute_includes body, "kwargs_"
+  end
+
   def test_send_splat
     body = render("SEND", ["R5", ":foo", "n=*"])
     assert_includes body, "Call-and-park ritual"
@@ -132,11 +167,12 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "address 035"
   end
 
-  def test_jmpif_renders_step_link_when_addr_known
-    body = render_with_context("JMPIF", ["R5", "035"], { addr_to_step_num: { 35 => 12 } })
-    assert_includes body, "value in R5 is truthy"
-    assert_includes body, "skip to step 12"
-    assert_includes body, "{{STEP_LINK:12}}"
+  def test_jmpif_renders_conditional_step_link_when_addr_known
+    body = render_with_context("JMPIF", ["R5", "035"], { addr_to_step_num: { 35 => 12 }, display_num: 7 })
+    assert_includes body, '"Continue to step 8"'
+    assert_includes body, '"Skip to step 12"'
+    assert_includes body, "ISBLANK(Editable_R5)"
+    assert_includes body, "{{STEP_LINK_IF:truthy:R5:12:8}}"
   end
 
   def test_strcat_strips_parens
@@ -326,11 +362,8 @@ class TestOpcodes < Minitest::Test
   def test_enter_argc_check_excludes_optional_and_keyword_params
     # def bob(x, y = 1, lol: 123) compiles to ENTER 1:1:0:0:1:0:0:0
     body = render("ENTER", ["1:1:0:0:1:0:0:0"])
-    assert_includes body, "argc OK (1 required)"
+    assert_includes body, "Argument check ok!"
     assert_includes body, "expected 1)"
-    assert_includes body, "1 required"
-    assert_includes body, "1 optional"
-    assert_includes body, "1 keyword"
     refute_includes body, "expected 3)"
     refute_includes body, "expected 2)"
   end
@@ -349,9 +382,54 @@ class TestOpcodes < Minitest::Test
 
   def test_enter_post_rest_required_counts_toward_required
     body = render("ENTER", ["1:0:1:1:0:0:0:0"])
-    assert_includes body, "argc OK (2 required)"
-    assert_includes body, "rest splat"
-    assert_includes body, "1 post-rest required"
+    assert_includes body, "expected 2)"
+    assert_includes body, "Argument check ok!"
+  end
+
+  def test_enter_no_params_passes
+    body = render("ENTER", ["0:0:0:0:0:0:0:0"])
+    assert_includes body, "Argument check ok!"
+    assert_includes body, "expected 0)"
+  end
+
+  def test_enter_initializes_kwargs_register_when_keys_present
+    # def bob(x, y = 1, lol: 123) — req=1, opt=1, key=1 → kw_reg = req+opt+rest+post+1 = 3
+    body = render("ENTER", ["1:1:0:0:1:0:0:0"])
+    assert_includes body, "Set R3 to:"
+    assert_includes body, '="kwargs_" & MAX(CallStack_frame_id)'
+  end
+
+  def test_enter_no_kwargs_init_when_no_keys
+    body = render("ENTER", ["2:0:0:0:0:0:0:0"])
+    refute_includes body, "kwargs_"
+  end
+
+  def test_key_p_uses_object_heap_lookup_when_kw_register_known
+    body = render_with_context("KEY_P", ["R5", ":lol"], { local_vars: { 3 => "**" } })
+    assert_includes body, "Set R5 to:"
+    assert_includes body, "ISNUMBER(MATCH(Editable_R3"
+    assert_includes body, ":lol"
+    assert_includes body, "ObjectHeap_lookup_key"
+  end
+
+  def test_karg_emits_lookup_and_delete_steps
+    body = render_with_context("KARG", ["R5", ":lol"], { local_vars: { 3 => "**" } })
+    assert_includes body, "INDEX(ObjectHeap_value, MATCH(Editable_R3"
+    assert_includes body, "obj_id R3"
+    assert_includes body, "key :lol"
+    assert_includes body, "Clear columns A, C, D"
+  end
+
+  def test_keyend_uses_countif_against_object_heap
+    body = render_with_context("KEYEND", [], { local_vars: { 3 => "**" } })
+    assert_includes body, "COUNTIF(ObjectHeap_obj_id, Editable_R3)"
+    assert_includes body, "ArgumentError"
+  end
+
+  def test_kwargs_opcodes_fall_back_when_no_kwargs_register
+    refute_includes render("KEY_P", ["R5", ":lol"]), "ObjectHeap_lookup_key"
+    refute_includes render("KARG", ["R5", ":lol"]), "INDEX(ObjectHeap_value"
+    refute_includes render("KEYEND", []), "COUNTIF"
   end
 
   def test_tdef_uses_register_cell_placeholder

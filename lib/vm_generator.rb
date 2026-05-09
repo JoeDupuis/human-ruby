@@ -3,7 +3,7 @@ require_relative "opcodes/base"
 Dir[File.join(__dir__, "opcodes", "*.rb")].each { |f| require f unless f.end_with?("base.rb") }
 
 class VmGenerator
-  HEAP_OPS = %w[GETIV SETIV CLASS MODULE METHOD OCLASS SCLASS SDEF TDEF DEF].freeze
+  HEAP_OPS = %w[GETIV SETIV CLASS MODULE METHOD OCLASS SCLASS SDEF TDEF DEF KARG KEY_P KEYEND].freeze
   STRING_OPS = %w[STRING STRCAT].freeze
   ARRAY_OPS = %w[ARRAY ARYCAT ARYPUSH ARYSPLAT ASET AREF APOST].freeze
   HASH_OPS = %w[HASH HASHADD HASHCAT].freeze

@@ -5,8 +5,14 @@ module Opcodes
 
     def render
       target = step_for_address(args[1])
-      if target
-        "If the value in #{args[0]} is exactly nil (false does not count), skip to step #{target}. Otherwise continue with the next step.\t{{STEP_LINK:#{target}}}"
+      current = step_number
+      if target && current
+        next_step = current + 1
+        reg = args[0]
+        n = reg.sub(/^R/, "")
+        nil_test = %{OR(ISBLANK(Editable_R#{n}), Editable_R#{n}="nil")}
+        desc = %{=IF(#{nil_test}, "Skip to step #{target}", "Continue to step #{next_step}")}
+        "#{desc}\t{{STEP_LINK_IF:nil:#{reg}:#{target}:#{next_step}}}"
       else
         "If the value in #{args[0]} is exactly nil (false does not count), continue executing at the instruction at address #{args[1]}. Otherwise continue with the next instruction."
       end

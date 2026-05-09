@@ -5,19 +5,22 @@ module Opcodes
 
     def render
       sig = parse_signature(args[0])
+      ok_text = "Argument check ok! Continue with the next step."
 
       if all_zero?(sig)
-        return entry_check_formula(expected: 0, ok_text: "argc OK (0). No parameters. Advance.", strict: true)
+        return entry_check_formula(expected: 0, ok_text: ok_text, strict: true)
       end
 
       expected = sig[:req] + sig[:post]
       strict = sig[:opt].zero? && sig[:rest].zero?
-      slot_text = slot_summary(sig)
-      ok_lines = ["argc OK (#{expected} required). Slots: #{slot_text}."]
-      ok_lines << "Optional defaults follow as JMP/MOVE ops; just walk them." if sig[:opt] > 0
-      ok_lines << "Keyword args get pulled out by KEY_P/KARG ops below." if sig[:key] > 0 || sig[:kdict] > 0
-      ok_lines << "Advance."
-      entry_check_formula(expected: expected, ok_text: ok_lines.join(" "), strict: strict)
+      header = entry_check_formula(expected: expected, ok_text: ok_text, strict: strict)
+
+      sub_lines = []
+      if sig[:key] > 0 || sig[:kdict] > 0
+        kw_reg = sig[:req] + sig[:opt] + sig[:rest] + sig[:post] + 1
+        sub_lines << "Set R#{kw_reg} to:\t=\"kwargs_\" & MAX(CallStack_frame_id)"
+      end
+      sub_lines.empty? ? header : ([header] + sub_lines).join("\n")
     end
 
     private
@@ -62,18 +65,6 @@ module Opcodes
 
     def all_zero?(sig)
       sig.values.all?(&:zero?)
-    end
-
-    def slot_summary(sig)
-      bits = []
-      bits << "#{sig[:req]} required" if sig[:req] > 0
-      bits << "#{sig[:opt]} optional" if sig[:opt] > 0
-      bits << "rest splat" if sig[:rest] > 0
-      bits << "#{sig[:post]} post-rest required" if sig[:post] > 0
-      bits << "#{sig[:key]} keyword" if sig[:key] > 0
-      bits << "kwrest hash" if sig[:kdict] > 0
-      bits << "block" if sig[:block] > 0
-      bits.empty? ? "(none)" : bits.join(", ")
     end
   end
 end

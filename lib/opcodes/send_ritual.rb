@@ -8,21 +8,36 @@ module Opcodes
       caller_match = %(MATCH("#{caller_irep}", CallStack_irep, 0))
       caller_frame_id = "INDEX(CallStack_frame_id, #{caller_match})"
       caller_base = "INDEX(CallStack_base, #{caller_match})"
-      resume_step_line = build_resume_step(receiver_kind, dest, method_sym)
 
-      <<~STEPS.strip
-        Call-and-park ritual (#{method_sym} on #{kind_label(receiver_kind, dest)}):
-        1. On CallStack, in the row marked ▶ (column A), set parked_at_step:\t#{next_step}
-        2. In the same row, set return_into_reg:\t#{dest}
-        3. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack. This commits your pending edits.
-        4. Switch back to CallStack. Append a new row at the bottom with these values:
-        5. frame_id:\t=#{caller_frame_id} + 1
-        6. irep:\t#{irep_lookup}
-        7. base_offset:\t=#{caller_base} + #{a}*8
-        8. parked_at_step: leave empty (this becomes the active frame)
-        9. return_into_reg:\t#{dest}
-        #{resume_step_line}
-      STEPS
+      arity_n, arity_nk = arg_phrase[:arity]
+
+      lines = ["Call-and-park ritual (#{method_sym} on #{kind_label(receiver_kind, dest)}):"]
+      step = 1
+      lines << "#{step}. On CallStack, in the row marked ▶ (column A), set parked_at_step:\t#{next_step}"
+      step += 1
+      lines << "#{step}. In the same row, set return_into_reg:\t#{dest}"
+      step += 1
+
+      pack_lines, step = build_kwarg_pack_lines(step, dest, arity_n, arity_nk, "#{caller_frame_id} + 1")
+      lines.concat(pack_lines)
+
+      lines << "#{step}. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack. This commits your pending edits."
+      step += 1
+      lines << "#{step}. Switch back to CallStack. Append a new row at the bottom with these values:"
+      step += 1
+      lines << "#{step}. frame_id:\t=#{caller_frame_id} + 1"
+      step += 1
+      lines << "#{step}. irep:\t#{irep_lookup}"
+      step += 1
+      lines << "#{step}. base_offset:\t=#{caller_base} + #{a}*8"
+      step += 1
+      lines << "#{step}. parked_at_step: leave empty (this becomes the active frame)"
+      step += 1
+      lines << "#{step}. return_into_reg:\t#{dest}"
+      step += 1
+
+      lines << build_resume_step(receiver_kind, dest, method_sym, step_num: step)
+      lines.join("\n")
     end
 
     def kind_label(kind, dest)
@@ -84,17 +99,45 @@ module Opcodes
       end
     end
 
-    def build_resume_step(kind, dest, method_sym)
+    def build_resume_step(kind, dest, method_sym, step_num: 10)
       pair = irep_lookup_inner(kind, dest, method_sym)
       if pair
         _receiver, inner = pair
         sheet_lookup = "VLOOKUP(#{inner}, Registry_IREPs, 2, FALSE)"
-        desc = %{=IFERROR("10. Go to the " & #{sheet_lookup} & " sheet and follow its instructions from step 0. Click the link to jump to the sheet:", "10. Add a row on ObjectHeap matching #{method_sym} on the receiver, then re-check this step.")}
+        desc = %{=IFERROR("#{step_num}. Go to the " & #{sheet_lookup} & " sheet and follow its instructions from step 0. Click the link to jump to the sheet:", "#{step_num}. Add a row on ObjectHeap matching #{method_sym} on the receiver, then re-check this step.")}
         link = %{=IFERROR(HYPERLINK("#'" & #{sheet_lookup} & "'!A1", "→ " & #{sheet_lookup}), "(callee not on ObjectHeap yet)")}
         "#{desc}\t#{link}"
       else
-        "10. On CallStack, click the new row's resume_link (column G) to jump to the callee. Begin at step 0 (frame entry)."
+        "#{step_num}. On CallStack, click the new row's resume_link (column G) to jump to the callee. Begin at step 0 (frame entry)."
       end
+    end
+
+    def build_kwarg_pack_lines(start_step, dest, n, nk, new_frame_id_expr)
+      return [[], start_step] unless nk.is_a?(Integer) && nk > 0 && n.is_a?(Integer)
+      a = a_index_for(dest).to_i
+      first_pair_reg = a + n + 1
+      last_pair_reg = a + n + 2 * nk
+      obj_id_formula = %{="kwargs_" & (#{new_frame_id_expr})}
+      lines = []
+      step = start_step
+      lines << "#{step}. On ObjectHeap, pack the #{nk} keyword pair#{nk == 1 ? "" : "s"} (one row per pair):"
+      step += 1
+      nk.times do |i|
+        key_reg = first_pair_reg + 2 * i
+        val_reg = first_pair_reg + 2 * i + 1
+        row_label = i.zero? ? "First empty row" : "Next empty row"
+        lines << "#{step}. #{row_label}, column A (obj_id), type:\t#{obj_id_formula}"
+        step += 1
+        lines << "#{step}. Same row, column C (key), type:\t=Editable_R#{key_reg}"
+        step += 1
+        lines << "#{step}. Same row, column D (value), type:\t=Editable_R#{val_reg}"
+        step += 1
+      end
+      (first_pair_reg..last_pair_reg).each do |reg|
+        lines << "#{step}. Clear R#{reg}."
+        step += 1
+      end
+      [lines, step]
     end
 
     def block_reg_offset(arity)

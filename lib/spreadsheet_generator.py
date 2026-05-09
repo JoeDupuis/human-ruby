@@ -294,6 +294,20 @@ def resolve_reg_cell_placeholders(text, register_rows):
 
 
 _STEP_LINK_RE = re.compile(r"^\s*\{\{STEP_LINK:(\d+)\}\}\s*$")
+_STEP_LINK_IF_RE = re.compile(r"^\s*\{\{STEP_LINK_IF:(\w+):R(\d+):(\d+):(\d+)\}\}\s*$")
+
+
+def _falsy_test(reg_n):
+    return (
+        f'OR(ISBLANK(Editable_R{reg_n}), '
+        f'Editable_R{reg_n}=FALSE, '
+        f'Editable_R{reg_n}="false", '
+        f'Editable_R{reg_n}="nil")'
+    )
+
+
+def _nil_test(reg_n):
+    return f'OR(ISBLANK(Editable_R{reg_n}), Editable_R{reg_n}="nil")'
 
 
 def resolve_step_link_placeholders(ws, value_col, first_row, last_row, step_header_rows):
@@ -304,15 +318,37 @@ def resolve_step_link_placeholders(ws, value_col, first_row, last_row, step_head
         v = cell.value
         if not isinstance(v, str):
             continue
+
         m = _STEP_LINK_RE.match(v)
-        if not m:
+        if m:
+            target_num = int(m.group(1))
+            target_row = rows_by_num.get(target_num)
+            if target_row is None:
+                cell.value = f"(no step {target_num})"
+            else:
+                cell.value = f'=HYPERLINK("#\'{sheet_name}\'!A{target_row}", "→ step {target_num}")'
             continue
-        target_num = int(m.group(1))
-        target_row = rows_by_num.get(target_num)
-        if target_row is None:
-            cell.value = f"(no step {target_num})"
+
+        m2 = _STEP_LINK_IF_RE.match(v)
+        if m2:
+            kind = m2.group(1)
+            reg_n = m2.group(2)
+            target_num = int(m2.group(3))
+            next_num = int(m2.group(4))
+            target_row = rows_by_num.get(target_num)
+            next_row = rows_by_num.get(next_num)
+            if target_row is None or next_row is None:
+                cell.value = f"(no step {target_num})" if target_row is None else f"(no step {next_num})"
+                continue
+            jump = f'HYPERLINK("#\'{sheet_name}\'!A{target_row}", "→ step {target_num}")'
+            cont = f'HYPERLINK("#\'{sheet_name}\'!A{next_row}", "→ step {next_num} (continue)")'
+            if kind == "truthy":
+                cell.value = f'=IF({_falsy_test(reg_n)}, {cont}, {jump})'
+            elif kind == "falsy":
+                cell.value = f'=IF({_falsy_test(reg_n)}, {jump}, {cont})'
+            elif kind == "nil":
+                cell.value = f'=IF({_nil_test(reg_n)}, {jump}, {cont})'
             continue
-        cell.value = f'=HYPERLINK("#\'{sheet_name}\'!A{target_row}", "→ step {target_num}")'
 
 
 def write_steps(ws, row, frame, show_raw_ops, register_rows):
