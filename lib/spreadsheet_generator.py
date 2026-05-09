@@ -34,6 +34,7 @@ THIN_BORDER = Border(
 WRAP_TOP = Alignment(wrap_text=True, vertical="top")
 WRAP_TOP_LEFT = Alignment(wrap_text=True, vertical="top", horizontal="left")
 CENTER = Alignment(horizontal="center", vertical="center")
+WRAP_CENTER = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
 
 def style_cell(ws, row, col, value, *, font=None, fill=None, alignment=None, border=None):
@@ -123,7 +124,7 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
     child_sheet_names = child_sheet_names or {}
 
     if show_raw_ops:
-        ws.column_dimensions["A"].width = 8
+        ws.column_dimensions["A"].width = 16
         ws.column_dimensions["B"].width = 18
         ws.column_dimensions["C"].width = 28
         ws.column_dimensions["D"].width = 70
@@ -133,7 +134,7 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         ws.column_dimensions["G"].hidden = True
         total_cols = 5
     else:
-        ws.column_dimensions["A"].width = 12
+        ws.column_dimensions["A"].width = 18
         ws.column_dimensions["B"].width = 32
         ws.column_dimensions["C"].width = 80
         ws.column_dimensions["D"].width = 18
@@ -198,7 +199,7 @@ def write_registers(ws, row, frame, total_cols):
         reg_label = f"R{i}" if not label else f"R{i} ({label})"
         style_cell(
             ws, row, 1, reg_label,
-            font=NORMAL_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
+            font=NORMAL_FONT, fill=GREY, border=THIN_BORDER, alignment=WRAP_CENTER,
         )
         style_cell(
             ws, row, 2, "",
