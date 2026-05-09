@@ -143,10 +143,31 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "Put it in R3"
   end
 
-  def test_hash
+  def test_hash_falls_back_to_descriptive_when_no_context
     body = render("HASH", ["R5", "2"])
     assert_includes body, "2 pair"
     assert_includes body, "R5 through R8"
+  end
+
+  def test_hash_packs_pairs_to_object_heap_when_step_known
+    body = render_with_context("HASH", ["R5", "2"], { display_num: 7 })
+    assert_includes body, "On ObjectHeap, in the first empty row"
+    assert_includes body, "Next empty row"
+    assert_includes body, '"hash_" & MAX(CallStack_frame_id) & "_" & 7'
+    assert_includes body, "=Editable_R5"
+    assert_includes body, "=Editable_R8"
+    assert_includes body, "Clear R6."
+    assert_includes body, "Clear R7."
+    assert_includes body, "Clear R8."
+    assert_includes body, "Set R5 to:"
+    refute_includes body, "Clear R5."
+  end
+
+  def test_hash_zero_pairs_just_assigns_obj_id
+    body = render_with_context("HASH", ["R5", "0"], { display_num: 3 })
+    assert_includes body, "Set R5 to:"
+    assert_includes body, '"hash_" & MAX(CallStack_frame_id) & "_" & 3'
+    refute_includes body, "On ObjectHeap"
   end
 
   def test_jmp
