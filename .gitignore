@@ -3,4 +3,6 @@ tmp/
 mruby
 worktrees/
 testprogram.*
+testprogram2.*
+todo.md
 ~$*
