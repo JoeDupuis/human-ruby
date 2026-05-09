@@ -923,7 +923,52 @@ def main():
     wire_vmstack_formulas(wb, vmstack_meta)
     wire_callstack_formulas(wb, callstack_meta)
 
+    if data.get("keep_values"):
+        restore_user_values(wb, output_path, irep_meta_list)
+
     wb.save(output_path)
+
+
+def restore_user_values(wb, source_path, irep_meta_list):
+    if not os.path.exists(source_path):
+        return
+    try:
+        from openpyxl import load_workbook
+        src = load_workbook(source_path, data_only=False)
+    except Exception as exc:
+        sys.stderr.write(f"keep_values: could not read {source_path}: {exc}\n")
+        return
+
+    targets = [
+        ("VMStack",    [(5, 200, [3])]),
+        ("ObjectHeap", [(5, 100, [1, 3, 4])]),
+        ("CallStack",  [(5, 100, [2, 3, 4, 5, 6])]),
+    ]
+    for meta in irep_meta_list:
+        register_rows = meta.get("register_rows") or []
+        if not register_rows:
+            continue
+        first = register_rows[0]
+        last = register_rows[-1]
+        targets.append((meta["sheet_name"], [(first, last, [4])]))
+
+    dst_titles = {ws.title for ws in wb.worksheets}
+    for sheet_name, ranges in targets:
+        if sheet_name not in src.sheetnames or sheet_name not in dst_titles:
+            continue
+        src_ws = src[sheet_name]
+        dst_ws = wb[sheet_name]
+        for min_row, max_row, cols in ranges:
+            for r in range(min_row, max_row + 1):
+                if r > src_ws.max_row:
+                    break
+                for c in cols:
+                    val = src_ws.cell(row=r, column=c).value
+                    if val is None:
+                        continue
+                    if isinstance(val, str) and val.startswith("="):
+                        continue
+                    dst_ws.cell(row=r, column=c, value=val)
 
 
 if __name__ == "__main__":
