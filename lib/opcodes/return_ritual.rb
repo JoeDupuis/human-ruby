@@ -19,6 +19,7 @@ module Opcodes
           "1. Copy the return value into R0."
         end
 
+      callstack_count = "COUNTA(CallStack_irep)"
       caller_id = "IFERROR(LARGE(CallStack_frame_id, 2), MAX(CallStack_frame_id))"
       caller_match = "MATCH(#{caller_id}, CallStack_frame_id, 0)"
       caller_irep = "INDEX(CallStack_irep, #{caller_match})"
@@ -27,15 +28,17 @@ module Opcodes
       step_row_at = %(VLOOKUP(#{caller_irep} & "|" & #{caller_parked}, Registry_StepRows, 2, FALSE))
       entry_row_at = %(VLOOKUP(#{caller_irep} & "|0", Registry_StepRows, 2, FALSE))
       link_formula =
-        "=IFERROR(IF(#{caller_parked}=\"\"," \
+        "=IF(#{callstack_count} <= 1, \"\"," \
+        " IFERROR(IF(#{caller_parked}=\"\"," \
         " HYPERLINK(\"#'\" & #{sheet_lookup} & \"'!\" & ADDRESS(#{entry_row_at}, 1, 4, TRUE), \"→ jump to frame entry\")," \
-        " HYPERLINK(\"#'\" & #{sheet_lookup} & \"'!\" & ADDRESS(#{step_row_at}, 1, 4, TRUE), \"→ jump to step\"))," \
-        " \"(no caller)\")"
+        " HYPERLINK(\"#'\" & #{sheet_lookup} & \"'!\" & ADDRESS(#{step_row_at}, 1, 4, TRUE), \"→ jump to step\")), \"\"))"
       desc_formula =
-        "=IFERROR(IF(#{caller_parked}=\"\"," \
+        "=IF(#{callstack_count} <= 1, " \
+        "\"4. No caller — the program ends here. Stop executing.\"," \
+        " IFERROR(IF(#{caller_parked}=\"\"," \
         " \"4. Resume at frame entry of sheet irep_\" & #{caller_irep} & \". Click here to jump:\"," \
         " \"4. Resume on step \" & #{caller_parked} & \" of sheet irep_\" & #{caller_irep} & \". Click here to jump:\")," \
-        " \"4. Resume on the caller's parked step. Click here to jump:\")"
+        " \"4. Resume on the caller's parked step. Click here to jump:\"))"
 
       <<~STEPS.strip
         Return ritual:
@@ -43,7 +46,6 @@ module Opcodes
         2. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack.
         3. #{unwind}
         #{desc_formula}\t#{link_formula}
-        5. On the caller's sheet, copy Initial → Editable.
       STEPS
     end
   end

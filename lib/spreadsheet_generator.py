@@ -319,8 +319,12 @@ def write_steps(ws, row, frame, show_raw_ops):
         step_header_rows.append({"num": s["num"], "row": row})
 
         is_entry = s["num"] == 0
+        is_synthetic = bool(s.get("synthetic"))
         step_label = str(s["num"])
-        addr_label = "" if is_entry else f"{s['addr']:03d}"
+        if is_entry or is_synthetic or s.get("addr") is None:
+            addr_label = ""
+        else:
+            addr_label = f"{s['addr']:03d}"
 
         style_cell(
             ws, row, 1, step_label,
@@ -972,6 +976,7 @@ def restore_user_values(wb, source_path, irep_meta_list):
         ("VMStack",    [(5, 200, [3])]),
         ("ObjectHeap", [(5, 100, [1, 3, 4])]),
         ("CallStack",  [(5, 100, [2, 3, 4, 5, 6])]),
+        ("stdout",     [(4, 200, [1])]),
     ]
     for meta in irep_meta_list:
         register_rows = meta.get("register_rows") or []

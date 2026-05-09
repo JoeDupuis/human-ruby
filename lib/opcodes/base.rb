@@ -69,6 +69,7 @@ module Opcodes
     end
 
     def step_number
+      return @context[:display_num] if @context[:display_num]
       idx = step_index
       idx ? idx + 1 : nil
     end

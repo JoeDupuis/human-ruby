@@ -7,6 +7,7 @@ class VmGenerator
   STRING_OPS = %w[STRING STRCAT].freeze
   ARRAY_OPS = %w[ARRAY ARYCAT ARYPUSH ARYSPLAT ASET AREF APOST].freeze
   HASH_OPS = %w[HASH HASHADD HASHCAT].freeze
+  SEND_OPS = %w[SEND SENDB SSEND SSENDB SEND0 SSEND0 SENDB0 SSENDB0 SUPER].freeze
 
   def initialize(irep_tree)
     @irep = irep_tree
@@ -98,15 +99,18 @@ class VmGenerator
   end
 
   def build_steps(irep, irep_name:)
-    irep[:instructions].map.with_index do |inst, i|
+    children = irep[:children].map.with_index { |_, idx| { idx: idx, label: child_name_for(irep, idx, irep_name) } }
+    steps = []
+    display_num = 1
+    irep[:instructions].each_with_index do |inst, i|
       handler_class = Opcodes.for(inst)
       if handler_class
-        children = irep[:children].map.with_index { |_, idx| { idx: idx, label: child_name_for(irep, idx, irep_name) } }
         context = {
           irep_name: irep_name,
           frame_nregs: irep[:nregs],
           local_vars: irep[:local_vars],
           step_index: i,
+          display_num: display_num,
           children: children,
           scan: nil
         }
@@ -117,15 +121,31 @@ class VmGenerator
         body = "(no handler for #{inst[:op]})"
         signature = inst_signature(inst)
       end
-      {
-        num: i + 1,
+      steps << {
+        num: display_num,
         addr: inst[:addr],
         line: inst[:line],
         op: inst[:op],
         signature: signature,
         body: body
       }
+      display_num += 1
+
+      if SEND_OPS.include?(inst[:op])
+        dest = inst[:args] && inst[:args][0]
+        steps << {
+          num: display_num,
+          addr: nil,
+          line: inst[:line],
+          op: "RESUME",
+          signature: "(post-return)",
+          body: "Refresh after the callee returns. Copy the Initial column (gray, formula-driven) into the Editable column (yellow) for every register row — the return value is now in #{dest}.",
+          synthetic: true
+        }
+        display_num += 1
+      end
     end
+    steps
   end
 
   def inst_signature(inst)
