@@ -399,7 +399,7 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
         editable_seed = "obj_0" if i == 0 else ""
         style_cell(ws, row, 3, editable_seed, font=NORMAL_FONT, fill=YELLOW,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-        style_cell(ws, row, 4, "", font=NORMAL_FONT,
+        style_cell(ws, row, 4, "", font=NORMAL_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         row += 1
     last_data_row = row - 1

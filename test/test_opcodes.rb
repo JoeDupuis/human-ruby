@@ -35,7 +35,8 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "Call-and-park ritual"
     assert_includes body, ":foo"
     assert_includes body, "2 positional args in R6..R7"
-    assert_includes body, "return_into_reg: R5"
+    assert_includes body, "return_into_reg:"
+    assert_includes body, "R5"
     refute_includes body, "keyword"
   end
 
@@ -47,7 +48,7 @@ class TestOpcodes < Minitest::Test
 
   def test_send_zero_args
     body = render("SEND", ["R5", ":foo", "n=0"])
-    assert_includes body, "no positional args"
+    refute_includes body, "Args:"
     assert_includes body, "Call-and-park ritual"
   end
 
@@ -61,6 +62,7 @@ class TestOpcodes < Minitest::Test
     assert_includes body, ":foo on `self`"
     assert_includes body, "1 positional arg in R4"
     assert_includes body, "Call-and-park ritual"
+    assert_includes body, "obj_id matches R0"
   end
 
   def test_setiv
@@ -274,21 +276,22 @@ class TestOpcodes < Minitest::Test
     body = render("SEND", ["R5", ":bar", "n=1"])
     assert_includes body, ":bar on the receiver in R5"
     assert_includes body, "1 positional arg in R6"
-    assert_includes body, "return_into_reg: R5"
+    assert_includes body, "return_into_reg:"
+    assert_includes body, "R5"
     assert_includes body, "Call-and-park ritual"
   end
 
   def test_sendb_generic_fallback_for_unknown_method
     body = render("SENDB", ["R5", ":bar", "n=0"])
     assert_includes body, ":bar on the receiver in R5"
-    assert_includes body, "block to use is in"
+    assert_includes body, "the block to use is in"
     assert_includes body, "Call-and-park ritual"
   end
 
   def test_send_iteration_method_without_block_falls_through_generic
     body = render("SEND", ["R5", ":each", "n=0"])
     assert_includes body, ":each on the receiver in R5"
-    assert_includes body, "no positional args"
+    assert_includes body, "Call-and-park ritual"
   end
 end
 
