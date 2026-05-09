@@ -133,7 +133,7 @@ class VmGenerator
       }
       display_num += 1
 
-      if SEND_OPS.include?(inst[:op])
+      if frame_changing_send?(inst)
         dest = inst[:args] && inst[:args][0]
         steps << {
           num: display_num,
@@ -160,9 +160,23 @@ class VmGenerator
     instructions.each do |inst|
       map[inst[:addr]] = num
       num += 1
-      num += 1 if SEND_OPS.include?(inst[:op])
+      num += 1 if frame_changing_send?(inst)
     end
     map
+  end
+
+  BLOCK_SEND_OPS = %w[SENDB SSENDB SENDB0 SSENDB0].freeze
+
+  def frame_changing_send?(inst)
+    return false unless SEND_OPS.include?(inst[:op])
+    return true if inst[:op] == "SUPER"
+    method_arg = inst[:args] && inst[:args][1]
+    return true unless method_arg
+    key = method_arg.to_s.sub(/^:/, "")
+    table = BLOCK_SEND_OPS.include?(inst[:op]) \
+      ? Opcodes::SendPrimitives::ITERATION_PRIMITIVES \
+      : Opcodes::SendPrimitives::PRIMITIVES
+    !table.key?(key)
   end
 
   def child_name_for(parent_irep, idx, parent_name)

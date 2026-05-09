@@ -1,4 +1,5 @@
 require "minitest/autorun"
+require "tempfile"
 require "bytecode_parser"
 require "vm_generator"
 
@@ -45,5 +46,33 @@ class TestVmGeneratorScan < Minitest::Test
 
   def test_object_heap_used_alias_matches_scan
     assert_equal @scan[:uses_object_heap], @data[:object_heap_used]
+  end
+
+  def test_primitive_send_skips_synthetic_resume_step
+    Tempfile.create(["primitive_send", ".rb"]) do |f|
+      f.write("puts 1 + 2\n")
+      f.flush
+      irep = BytecodeParser.new(f.path).parse
+      data = VmGenerator.new(irep).generate_data
+      main = data[:frames].first
+      synthetic_steps = main[:steps].select { |s| s[:synthetic] }
+      send_steps = main[:steps].select { |s| %w[SEND SSEND SEND0 SSEND0 SENDB SSENDB SENDB0 SSENDB0].include?(s[:op]) }
+      refute_empty send_steps, "expected at least one SEND op for `puts 1 + 2`"
+      assert_empty synthetic_steps,
+        "primitive SENDs (:+, :puts) must not emit a post-return RESUME step"
+    end
+  end
+
+  def test_user_method_send_keeps_synthetic_resume_step
+    Tempfile.create(["user_send", ".rb"]) do |f|
+      f.write("def foo; 1; end\nfoo\n")
+      f.flush
+      irep = BytecodeParser.new(f.path).parse
+      data = VmGenerator.new(irep).generate_data
+      main = data[:frames].first
+      synthetic_steps = main[:steps].select { |s| s[:synthetic] }
+      assert_equal 1, synthetic_steps.length,
+        "non-primitive SEND must emit a post-return RESUME step"
+    end
   end
 end
