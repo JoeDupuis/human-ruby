@@ -8,7 +8,7 @@ module Opcodes
     description "Pop this call frame and return nil to the caller."
 
     def render
-      return_ritual(value_phrase: "nil")
+      return_ritual(return_value: "nil")
     end
   end
 end

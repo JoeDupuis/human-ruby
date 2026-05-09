@@ -8,7 +8,8 @@ module Opcodes
     description "Inside a block, terminate the enclosing iteration method (e.g. `each`, `times`) and have it return the value in R[a]."
 
     def render
-      return_ritual(value_phrase: "the value in #{args[0]}", kind: :break)
+      idx = args[0].sub(/^R/, "")
+      return_ritual(return_value: "=Editable_R#{idx}", kind: :break)
     end
   end
 end

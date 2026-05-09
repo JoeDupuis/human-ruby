@@ -8,7 +8,7 @@ module Opcodes
     description "Pop this call frame and return `self` (R0) to the caller."
 
     def render
-      return_ritual(value_phrase: "`self` (R0 in this frame)")
+      return_ritual(value_already_in_r0: true)
     end
   end
 end

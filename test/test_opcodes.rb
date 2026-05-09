@@ -131,8 +131,8 @@ class TestOpcodes < Minitest::Test
   def test_return
     body = render("RETURN", ["R3"])
     assert_includes body, "Return ritual"
-    assert_includes body, "the value in R3"
-    assert_includes body, "target_addr = caller_base_offset"
+    assert_includes body, "Editable_R3"
+    assert_includes body, "▶"
   end
 
   def test_retnil

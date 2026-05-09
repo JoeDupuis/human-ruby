@@ -1,24 +1,49 @@
 module Opcodes
   module ReturnRitual
-    def return_ritual(value_phrase:, kind: :normal)
-      case kind
-      when :return_blk
-        unwind = "Walk up CallStack to the enclosing method's frame, deleting every frame in between (including this one)."
-      when :break
-        unwind = "Walk up CallStack to the method that yielded into this block. Delete every frame in between (including this one)."
-      else
-        unwind = "Pop this frame: delete the top row of CallStack."
-      end
+    def return_ritual(return_value: nil, value_already_in_r0: false, kind: :normal)
+      unwind = case kind
+               when :return_blk
+                 "Walk up CallStack to the enclosing method's frame, deleting every frame from ▶ up to (and including) that one. The new ▶ row will be the method's caller."
+               when :break
+                 "Walk up CallStack to the method that yielded into this block. Delete every frame from ▶ up to (and including) that one. The new ▶ row will be the method's caller."
+               else
+                 "Delete the row marked ▶ from CallStack (the active frame). The next-largest frame_id below becomes the new ▶."
+               end
+
+      step1 =
+        if value_already_in_r0
+          "1. Already in R0 (returning `self`)."
+        elsif return_value
+          "1. Copy this into R0:\t#{return_value}"
+        else
+          "1. Copy the return value into R0."
+        end
+
+      caller_id = "IFERROR(LARGE(CallStack_frame_id, 2), MAX(CallStack_frame_id))"
+      caller_match = "MATCH(#{caller_id}, CallStack_frame_id, 0)"
+      caller_irep = "INDEX(CallStack_irep, #{caller_match})"
+      caller_parked = "INDEX(CallStack_parked_at, #{caller_match})"
+      sheet_lookup = "VLOOKUP(#{caller_irep}, Registry_IREPs, 2, FALSE)"
+      step_row_at = %(VLOOKUP(#{caller_irep} & "|" & #{caller_parked}, Registry_StepRows, 2, FALSE))
+      entry_row_at = %(VLOOKUP(#{caller_irep} & "|0", Registry_StepRows, 2, FALSE))
+      link_formula =
+        "=IFERROR(IF(#{caller_parked}=\"\"," \
+        " HYPERLINK(\"#'\" & #{sheet_lookup} & \"'!\" & ADDRESS(#{entry_row_at}, 1, 4, TRUE), \"→ jump to frame entry\")," \
+        " HYPERLINK(\"#'\" & #{sheet_lookup} & \"'!\" & ADDRESS(#{step_row_at}, 1, 4, TRUE), \"→ jump to step\"))," \
+        " \"(no caller)\")"
+      desc_formula =
+        "=IFERROR(IF(#{caller_parked}=\"\"," \
+        " \"4. Resume at frame entry of sheet irep_\" & #{caller_irep} & \". Click here to jump:\"," \
+        " \"4. Resume on step \" & #{caller_parked} & \" of sheet irep_\" & #{caller_irep} & \". Click here to jump:\")," \
+        " \"4. Resume on the caller's parked step. Click here to jump:\")"
 
       <<~STEPS.strip
         Return ritual:
-        1. Read the return value: #{value_phrase}.
-        2. On CallStack, look at the row below this one (the caller). Note its base_offset and its return_into_reg.
-        3. Compute the target slot on VMStack: target_addr = caller_base_offset + return_into_reg_index × 8 — i.e. the slot at row (target_addr / 8 + 1) in VMStack.
-        4. Write the return value into that VMStack.Editable cell. The CallStack resume_link in step 6 will navigate you to the right place; for the write itself, jump to VMStack first.
-        5. #{unwind}
-        6. Click the new top row's resume_link to jump to the caller's irep sheet at its parked step.
-        7. On the caller's sheet, copy Initial → Editable to page in the caller's register state (including the return value you just wrote). Resume at parked_at_step + 1.
+        #{step1}
+        2. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack.
+        3. #{unwind}
+        #{desc_formula}\t#{link_formula}
+        5. On the caller's sheet, copy Initial → Editable.
       STEPS
     end
   end

@@ -8,7 +8,7 @@ module Opcodes
     description "Pop this call frame and return true to the caller."
 
     def render
-      return_ritual(value_phrase: "true")
+      return_ritual(return_value: "true")
     end
   end
 end
