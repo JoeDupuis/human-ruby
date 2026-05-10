@@ -5,7 +5,7 @@ module Opcodes
 
     def render
       pool_idx = args[1].to_s.sub(/^L\[(\d+)\]$/, '\1')
-      "Copy #{args[1]} into #{args[0]}:\t=Pool_L#{pool_idx}"
+      "Copy #{args[1]} into #{args[0]}:\t=Pool_L#{pool_idx}\t{{NAV_REG:#{args[0]}}}"
     end
   end
 end

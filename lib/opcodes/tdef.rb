@@ -21,7 +21,7 @@ module Opcodes
         "3. In column B (key), type:\t#{method_sym}\t{{NAV_HEAP_LAST_B:Editable_R0}}",
         "4. In column C (value), type:\t#{irep_label}\t{{NAV_HEAP_LAST_C:Editable_R0}}"
       ]
-      lines << "5. Set #{reg_a} to:\t#{method_sym}" if a_in_frame
+      lines << "5. Set #{reg_a} to:\t#{method_sym}\t{{NAV_REG:#{reg_a}}}" if a_in_frame
       lines.join("\n")
     end
   end

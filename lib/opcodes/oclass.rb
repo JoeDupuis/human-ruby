@@ -14,7 +14,7 @@ module Opcodes
       step2_desc = %{=IFERROR("2. `Object` is already on ObjectHeap as " & #{found_obj_id} & ". You're done with this opcode.", "2. `Object` is not on ObjectHeap yet — continue with the next sub-step ↓.")}
 
       <<~STEPS.strip
-        1. Set #{dest} to:\t#{next_or_existing}
+        1. Set #{dest} to:\t#{next_or_existing}\t{{NAV_REG:#{dest}}}
         #{step2_desc}
         3. On the next empty row of ObjectHeap, set the following values:\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t=Editable_R#{a_n}\tname\tObject\tClass
         3a. In column A (obj_id), type:\t=Editable_R#{a_n}\t{{NAV_HEAP_NEXT_A}}

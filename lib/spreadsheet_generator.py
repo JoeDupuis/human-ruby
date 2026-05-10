@@ -423,6 +423,7 @@ NAV_TOKEN_CONFIG = {
 
 
 HEAP_LAST_RE = re.compile(r'^\{\{NAV_HEAP_LAST_([BCD]):(.+)\}\}$', re.DOTALL)
+NAV_REG_RE = re.compile(r'^\{\{NAV_REG:R(\d+)\}\}$')
 
 
 def resolve_nav_token(val):
@@ -469,7 +470,8 @@ def resolve_select_values_token(wb, ws, row, paste_cells, argc_col):
     return f'=HYPERLINK("#{name}", "→ select values")'
 
 
-def resolve_paste_placeholders(wb, ws, row, paste_cells, argc_col):
+def resolve_paste_placeholders(wb, ws, row, paste_cells, argc_col, register_rows=None):
+    register_rows = register_rows or []
     out = []
     for val in paste_cells:
         if val == "{{SELECT_VALUES}}":
@@ -478,6 +480,15 @@ def resolve_paste_placeholders(wb, ws, row, paste_cells, argc_col):
             sheet_safe = safe_defined_name(ws.title)
             out.append(f'=HYPERLINK("#nav_{sheet_safe}_initial", "→ select Initial cells")')
         else:
+            m = NAV_REG_RE.match(val) if isinstance(val, str) else None
+            if m:
+                idx = int(m.group(1))
+                if idx < len(register_rows):
+                    sheet_q = ws.title.replace("'", "''")
+                    out.append(f'=HYPERLINK("#\'{sheet_q}\'!D{register_rows[idx]}", "→ R{idx}")')
+                else:
+                    out.append(f"(R{idx} not in this frame)")
+                continue
             nav = resolve_nav_token(val)
             out.append(nav if nav is not None else val)
     return out
@@ -565,7 +576,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
         argc = extract_argc_from_signature(s.get("signature"))
         if argc is not None:
             ws.cell(row=row, column=argc_col, value=argc)
-        header_paste = resolve_paste_placeholders(ws.parent, ws, row, header_paste, argc_col)
+        header_paste = resolve_paste_placeholders(ws.parent, ws, row, header_paste, argc_col, register_rows)
         for i, paste_val in enumerate(header_paste):
             style_cell(
                 ws, row, argc_col + 1 + i, paste_val,
@@ -595,7 +606,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
             )
             style_cell(ws, row, notes_col, "",
                        font=NORMAL_FONT, border=THIN_BORDER, alignment=CENTER)
-            sub_paste = resolve_paste_placeholders(ws.parent, ws, row, sub_paste, argc_col)
+            sub_paste = resolve_paste_placeholders(ws.parent, ws, row, sub_paste, argc_col, register_rows)
             for i, paste_val in enumerate(sub_paste):
                 style_cell(
                     ws, row, argc_col + 1 + i, paste_val,

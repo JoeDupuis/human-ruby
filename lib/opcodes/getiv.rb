@@ -10,7 +10,7 @@ module Opcodes
 
       formula = %{=IFERROR(INDEX(ObjectHeap_value, MATCH(Editable_R0 & "|#{key_lit}", ObjectHeap_lookup_key, 0)), "nil")}
 
-      "Set #{dest} to (the value of #{key} on `self`):\t#{formula}"
+      "Set #{dest} to (the value of #{key} on `self`):\t#{formula}\t{{NAV_REG:#{dest}}}"
     end
   end
 end

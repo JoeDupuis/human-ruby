@@ -102,9 +102,11 @@ class TestE2E < Minitest::Test
     # The ENTER argc lookup is the only formula that uses MATCH(MAX(frame_id)-1
     # to identify the caller. After the caller_irep is interpolated, the
     # column letter follows as "'!<COL>". Default raw-ops mode → argc at col G.
-    assert_match(%r{MATCH\(MAX\(CallStack_frame_id\)-1[\s\S]+?'!G"}, full_xml,
+    # `[^<]` keeps the match within a single formula's text content
+    # (cell formulas can't contain `<` — those start XML tags).
+    assert_match(%r{MATCH\(MAX\(CallStack_frame_id\)-1[^<]+?'!G"}, full_xml,
       "ENTER's argc lookup should reference column G in default raw-ops mode")
-    refute_match(%r{MATCH\(MAX\(CallStack_frame_id\)-1[\s\S]+?'!F"}, full_xml,
+    refute_match(%r{MATCH\(MAX\(CallStack_frame_id\)-1[^<]+?'!F"}, full_xml,
       "ENTER must not reference column F in default raw-ops mode (Notes lives there)")
   end
 
@@ -116,7 +118,7 @@ class TestE2E < Minitest::Test
     assert status.success?
 
     refute_includes full_xml, "{{ARGC_COL}}"
-    assert_match(%r{MATCH\(MAX\(CallStack_frame_id\)-1[\s\S]+?'!F"}, full_xml,
+    assert_match(%r{MATCH\(MAX\(CallStack_frame_id\)-1[^<]+?'!F"}, full_xml,
       "ENTER's argc lookup should reference column F when --no-raw-ops shifts argc one column left")
   end
 end

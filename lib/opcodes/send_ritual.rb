@@ -78,7 +78,7 @@ module Opcodes
         1b. In column B (key), type:\t(role)\t{{NAV_HEAP_LAST_B:"obj_" & MAX(ObjectHeap_obj_id_num)}}
         1c. In column C (value), type:\tinstance\t{{NAV_HEAP_LAST_C:"obj_" & MAX(ObjectHeap_obj_id_num)}}
         1d. In column D (class), type:\t#{class_name_lookup}\t{{NAV_HEAP_LAST_D:"obj_" & MAX(ObjectHeap_obj_id_num)}}
-        2. Set #{dest} to (the obj_id you just appended above):\t#{current_max_obj_id_formula}
+        2. Set #{dest} to (the obj_id you just appended above):\t#{current_max_obj_id_formula}\t{{NAV_REG:#{dest}}}
         3. Run the class's `initialize` method on the new instance using the SEND ritual against #{dest} (each SETIV inside `initialize` adds one more row to ObjectHeap for that ivar).#{arg_clause}
       STEPS
     end
@@ -158,7 +158,7 @@ module Opcodes
         step += 1
       end
       (first_pair_reg..last_pair_reg).each do |reg|
-        lines << "#{step}. Clear R#{reg}."
+        lines << "#{step}. Clear R#{reg}.\t\t{{NAV_REG:R#{reg}}}"
         step += 1
       end
       [lines, step]

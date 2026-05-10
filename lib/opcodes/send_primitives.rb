@@ -59,15 +59,15 @@ module Opcodes
       n, _ = arity
       case n
       when :splat
-        "Append each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet, each on its own row.\t\t{{NAV_STDOUT_NEXT}}\nClear #{dest}."
+        "Append each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet, each on its own row.\t\t{{NAV_STDOUT_NEXT}}\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
       when 0
-        "Append a blank row to the `stdout` sheet.\t\t{{NAV_STDOUT_NEXT}}\nClear #{dest}."
+        "Append a blank row to the `stdout` sheet.\t\t{{NAV_STDOUT_NEXT}}\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
       when 1
         idx = reg_at(dest, 1).sub(/^R/, "")
-        "Append a row to the `stdout` sheet with this value:\t=#{reg_to_s_expr(idx)}\t{{NAV_STDOUT_NEXT}}\nClear #{dest}."
+        "Append a row to the `stdout` sheet with this value:\t=#{reg_to_s_expr(idx)}\t{{NAV_STDOUT_NEXT}}\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
       else
         exprs = (1..n).map { |i| reg_to_s_expr(reg_at(dest, i).sub(/^R/, "")) }.join(", ")
-        "Append #{n} rows to the `stdout` sheet (one per value below):\t=TEXTJOIN(CHAR(10), FALSE, #{exprs})\t{{NAV_STDOUT_NEXT}}\nClear #{dest}."
+        "Append #{n} rows to the `stdout` sheet (one per value below):\t=TEXTJOIN(CHAR(10), FALSE, #{exprs})\t{{NAV_STDOUT_NEXT}}\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
       end
     end
 
@@ -75,15 +75,15 @@ module Opcodes
       n, _ = arity
       case n
       when :splat
-        "Append each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet's last row (no new rows).\t\t{{NAV_STDOUT_NEXT}}\nClear #{dest}."
+        "Append each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet's last row (no new rows).\t\t{{NAV_STDOUT_NEXT}}\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
       when 0
-        "Do nothing.\nClear #{dest}."
+        "Do nothing.\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
       when 1
         idx = reg_at(dest, 1).sub(/^R/, "")
-        "Append this value to the `stdout` sheet's last row (no new row):\t=#{reg_to_s_expr(idx)}\t{{NAV_STDOUT_NEXT}}\nClear #{dest}."
+        "Append this value to the `stdout` sheet's last row (no new row):\t=#{reg_to_s_expr(idx)}\t{{NAV_STDOUT_NEXT}}\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
       else
         exprs = (1..n).map { |i| reg_to_s_expr(reg_at(dest, i).sub(/^R/, "")) }.join(", ")
-        "Append the values below (concatenated) to the `stdout` sheet's last row:\t=CONCAT(#{exprs})\t{{NAV_STDOUT_NEXT}}\nClear #{dest}."
+        "Append the values below (concatenated) to the `stdout` sheet's last row:\t=CONCAT(#{exprs})\t{{NAV_STDOUT_NEXT}}\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
       end
     end
 
@@ -91,27 +91,27 @@ module Opcodes
       n, _ = arity
       case n
       when :splat
-        "Append the inspect-form of each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet, each on its own row.\t\t{{NAV_STDOUT_NEXT}}\nPut the splatted array in #{dest}."
+        "Append the inspect-form of each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet, each on its own row.\t\t{{NAV_STDOUT_NEXT}}\nPut the splatted array in #{dest}.\t\t{{NAV_REG:#{dest}}}"
       when 0
-        "Do nothing.\nClear #{dest}."
+        "Do nothing.\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
       when 1
         idx = reg_at(dest, 1).sub(/^R/, "")
-        "Append a row to the `stdout` sheet with the inspect-form of this value:\t=Editable_R#{idx}\t{{NAV_STDOUT_NEXT}}\nCopy the same value into #{dest}."
+        "Append a row to the `stdout` sheet with the inspect-form of this value:\t=Editable_R#{idx}\t{{NAV_STDOUT_NEXT}}\nCopy the same value into #{dest}.\t\t{{NAV_REG:#{dest}}}"
       else
-        "Append #{n} rows to the `stdout` sheet (one per value in #{reg_at(dest, 1)}..#{reg_at(dest, n)} as inspect-form).\t\t{{NAV_STDOUT_NEXT}}\nPut those values as an array in #{dest}."
+        "Append #{n} rows to the `stdout` sheet (one per value in #{reg_at(dest, 1)}..#{reg_at(dest, n)} as inspect-form).\t\t{{NAV_STDOUT_NEXT}}\nPut those values as an array in #{dest}.\t\t{{NAV_REG:#{dest}}}"
       end
     end
 
     def render_to_s(dest:, receiver_phrase:, **)
-      "Turn #{receiver_phrase} into text. Example: the number `123` becomes the text `\"123\"`. Put the result in #{dest}."
+      "Turn #{receiver_phrase} into text. Example: the number `123` becomes the text `\"123\"`. Put the result in #{dest}.\t\t{{NAV_REG:#{dest}}}"
     end
 
     def render_to_i(dest:, receiver_phrase:, **)
-      "Turn #{receiver_phrase} into a whole number. Example: the text `\"42\"` becomes the number `42`. Put the result in #{dest}."
+      "Turn #{receiver_phrase} into a whole number. Example: the text `\"42\"` becomes the number `42`. Put the result in #{dest}.\t\t{{NAV_REG:#{dest}}}"
     end
 
     def render_to_f(dest:, receiver_phrase:, **)
-      "Turn #{receiver_phrase} into a decimal number. Example: the text `\"3.14\"` becomes the number `3.14`. Put the result in #{dest}."
+      "Turn #{receiver_phrase} into a decimal number. Example: the text `\"3.14\"` becomes the number `3.14`. Put the result in #{dest}.\t\t{{NAV_REG:#{dest}}}"
     end
 
     def render_new(dest:, receiver_phrase:, arity:, **)
@@ -130,7 +130,7 @@ module Opcodes
         "1b. In column B (key), type:\t(role)\t{{NAV_HEAP_LAST_B:\"obj_\" & MAX(ObjectHeap_obj_id_num)}}",
         "1c. In column C (value), type:\tinstance\t{{NAV_HEAP_LAST_C:\"obj_\" & MAX(ObjectHeap_obj_id_num)}}",
         "1d. In column D (class), type:\t#{class_name_formula}\t{{NAV_HEAP_LAST_D:\"obj_\" & MAX(ObjectHeap_obj_id_num)}}",
-        "2. Set #{dest} to (the obj_id you just appended above):\t#{current_max_obj_id_formula}"
+        "2. Set #{dest} to (the obj_id you just appended above):\t#{current_max_obj_id_formula}\t{{NAV_REG:#{dest}}}"
       ]
 
       send_lines = send_ritual_body(
@@ -145,16 +145,16 @@ module Opcodes
     end
 
     def render_length(dest:, receiver_phrase:, **)
-      "Count the items in #{receiver_phrase} (characters for a String, elements for an Array, key/value pairs for a Hash). Put the count in #{dest}."
+      "Count the items in #{receiver_phrase} (characters for a String, elements for an Array, key/value pairs for a Hash). Put the count in #{dest}.\t\t{{NAV_REG:#{dest}}}"
     end
 
     def render_aref(dest:, receiver_phrase:, arity:, **)
       n, _ = arity
       case n
       when 1
-        "Look up index/key #{reg_at(dest, 1)} in #{receiver_phrase}. Put the value in #{dest}."
+        "Look up index/key #{reg_at(dest, 1)} in #{receiver_phrase}. Put the value in #{dest}.\t\t{{NAV_REG:#{dest}}}"
       else
-        "Look up #{receiver_phrase} using the args in #{reg_at(dest, 1)}..#{reg_at(dest, n)}. Put the value in #{dest}."
+        "Look up #{receiver_phrase} using the args in #{reg_at(dest, 1)}..#{reg_at(dest, n)}. Put the value in #{dest}.\t\t{{NAV_REG:#{dest}}}"
       end
     end
 
@@ -177,15 +177,15 @@ module Opcodes
     end
 
     def render_map(dest:, receiver_phrase:, **)
-      "For each item in #{receiver_phrase}, run the block with that item. Collect every block result into a new array. Put the new array in #{dest}."
+      "For each item in #{receiver_phrase}, run the block with that item. Collect every block result into a new array. Put the new array in #{dest}.\t\t{{NAV_REG:#{dest}}}"
     end
 
     def render_select(dest:, receiver_phrase:, **)
-      "For each item in #{receiver_phrase}, run the block with that item. Keep only the items where the block result is truthy. Put the kept items as a new array in #{dest}."
+      "For each item in #{receiver_phrase}, run the block with that item. Keep only the items where the block result is truthy. Put the kept items as a new array in #{dest}.\t\t{{NAV_REG:#{dest}}}"
     end
 
     def render_reject(dest:, receiver_phrase:, **)
-      "For each item in #{receiver_phrase}, run the block with that item. Drop the items where the block result is truthy. Put the remaining items as a new array in #{dest}."
+      "For each item in #{receiver_phrase}, run the block with that item. Drop the items where the block result is truthy. Put the remaining items as a new array in #{dest}.\t\t{{NAV_REG:#{dest}}}"
     end
 
     def render_times(dest:, receiver_phrase:, **)

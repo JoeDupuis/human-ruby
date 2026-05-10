@@ -16,28 +16,28 @@ class TestOpcodes < Minitest::Test
   end
 
   def test_loadi_8
-    assert_equal "Set R3 to:\t123", render("LOADI8", ["R3", "123"])
+    assert_equal "Set R3 to:\t123\t{{NAV_REG:R3}}", render("LOADI8", ["R3", "123"])
   end
 
   def test_loadi__1
-    assert_equal "Set R5 to:\t-1", render("LOADI__1", ["R5"])
+    assert_equal "Set R5 to:\t-1\t{{NAV_REG:R5}}", render("LOADI__1", ["R5"])
   end
 
   def test_loadineg
-    assert_equal "Set R5 to:\t-42", render("LOADINEG", ["R5", "42"])
+    assert_equal "Set R5 to:\t-42\t{{NAV_REG:R5}}", render("LOADINEG", ["R5", "42"])
   end
 
   def test_move
-    assert_equal "Copy the value from R4 into R3:\t=Editable_R4", render("MOVE", ["R3", "R4"])
+    assert_equal "Copy the value from R4 into R3:\t=Editable_R4\t{{NAV_REG:R3}}", render("MOVE", ["R3", "R4"])
   end
 
   def test_loadself
-    assert_equal "Copy the value from R0 (`self`) into R2:\t=Editable_R0", render("LOADSELF", ["R2"])
+    assert_equal "Copy the value from R0 (`self`) into R2:\t=Editable_R0\t{{NAV_REG:R2}}", render("LOADSELF", ["R2"])
   end
 
   def test_send_no_kwargs
     body = render("SEND", ["R5", ":foo", "n=2"])
-    assert_includes body, "set parked_at_step:"
+    assert_includes body, "parked_at_step (column E):"
     assert_includes body, ":foo"
     assert_includes body, "return_into_reg:"
     assert_includes body, "R5"
@@ -45,11 +45,12 @@ class TestOpcodes < Minitest::Test
 
   def test_send_ritual_first_step_carries_next_step_value
     body = render_with_context("SEND", ["R5", ":foo", "n=0"], { display_num: 7 })
-    parked_line = body.lines.find { |l| l.include?("set parked_at_step:") }
+    parked_line = body.lines.find { |l| l.include?("parked_at_step (column E):") }
     refute_nil parked_line
     parts = parked_line.chomp.split("\t")
-    assert_equal 2, parts.length
+    assert_equal 3, parts.length
     assert_equal "8", parts[1]
+    assert_equal "{{NAV_CS_PARKED}}", parts[2]
   end
 
   def test_send_ritual_callstack_append_step_appends_5_paste_cells
@@ -57,26 +58,28 @@ class TestOpcodes < Minitest::Test
     append_line = body.lines.find { |l| l.include?("Switch back to CallStack") }
     refute_nil append_line
     parts = append_line.chomp.split("\t")
-    # desc, value(empty), frame_id, irep, base_offset, parked(empty), return_into_reg
-    assert_equal 7, parts.length
+    # desc, value(empty), SELECT_VALUES, NAV_CS_NEXT, frame_id, irep, base_offset, parked(empty), return_into_reg
+    assert_equal 9, parts.length
     assert_equal "", parts[1]
-    assert_match(/\AINDEX\(CallStack_frame_id/, parts[2].sub(/\A=/, ""))
-    assert_match(/\A=IFERROR/, parts[3])
-    assert_match(/\AINDEX\(CallStack_base/, parts[4].sub(/\A=/, ""))
-    assert_equal "", parts[5]
-    assert_equal "R5", parts[6]
+    assert_equal "{{SELECT_VALUES}}", parts[2]
+    assert_equal "{{NAV_CS_NEXT}}", parts[3]
+    assert_match(/\AINDEX\(CallStack_frame_id/, parts[4].sub(/\A=/, ""))
+    assert_match(/\A=IFERROR/, parts[5])
+    assert_match(/\AINDEX\(CallStack_base/, parts[6].sub(/\A=/, ""))
+    assert_equal "", parts[7]
+    assert_equal "R5", parts[8]
   end
 
   def test_send_with_kwargs
     body = render("SEND", ["R5", ":foo", "n=1|nk=2"])
-    assert_includes body, "set parked_at_step:"
+    assert_includes body, "parked_at_step (column E):"
     assert_includes body, ":foo"
   end
 
   def test_send_zero_args
     body = render("SEND", ["R5", ":foo", "n=0"])
     refute_includes body, "Args:"
-    assert_includes body, "set parked_at_step:"
+    assert_includes body, "parked_at_step (column E):"
   end
 
   def test_send_resume_step_uses_dynamic_sheet_link
@@ -101,7 +104,7 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "=Editable_R6"
     assert_includes body, "Clear R3."
     assert_includes body, "Clear R4."
-    assert_includes body, "Clear R5."
+    assert_includes body, "Clear R5.\t\t{{NAV_REG:R5}}"
     assert_includes body, "Clear R6."
     refute_includes body, "kwarg-pair scratch"
     refute_includes body, "clear R3..R6"
@@ -125,7 +128,7 @@ class TestOpcodes < Minitest::Test
 
   def test_send_splat
     body = render("SEND", ["R5", ":foo", "n=*"])
-    assert_includes body, "set parked_at_step:"
+    assert_includes body, "parked_at_step (column E):"
     assert_includes body, ":foo"
   end
 
@@ -133,22 +136,22 @@ class TestOpcodes < Minitest::Test
     body = render("SSEND", ["R3", ":foo", "n=1"])
     assert_includes body, ":foo"
     assert_includes body, "Editable_R0"
-    assert_includes body, "set parked_at_step:"
+    assert_includes body, "parked_at_step (column E):"
     assert_includes body, "ObjectHeap_lookup_key"
   end
 
   def test_string_renders_pool_formula_by_default
-    assert_equal "Set R4 to:\t=Pool_L0", render("STRING", ["R4", "L[0]"])
+    assert_equal "Set R4 to:\t=Pool_L0\t{{NAV_REG:R4}}", render("STRING", ["R4", "L[0]"])
   end
 
   def test_string_renders_clear_when_pool_entry_is_empty
     body = render_with_context("STRING", ["R5", "L[1]"], { pool: ["infinite + ", ""] })
-    assert_equal "Clear R5.", body
+    assert_equal "Clear R5.\t\t{{NAV_REG:R5}}", body
   end
 
   def test_string_renders_formula_when_pool_entry_is_non_empty
     body = render_with_context("STRING", ["R4", "L[0]"], { pool: ["infinite + ", ""] })
-    assert_equal "Set R4 to:\t=Pool_L0", body
+    assert_equal "Set R4 to:\t=Pool_L0\t{{NAV_REG:R4}}", body
   end
 
   def test_setiv
@@ -199,7 +202,7 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "Clear R7."
     assert_includes body, "Clear R8."
     assert_includes body, "Set R5 to:"
-    refute_includes body, "Clear R5."
+    refute_includes body, "Clear R5.\t\t{{NAV_REG:R5}}"
   end
 
   def test_hash_zero_pairs_just_assigns_obj_id
@@ -340,7 +343,7 @@ class TestOpcodes < Minitest::Test
     assert_includes body, ":initialize"
     assert_includes body, "Set R5 to"
     # SEND ritual is now inlined after the allocation steps
-    assert_includes body, "On CallStack"
+    assert_includes body, "Switch to CallStack"
     assert_includes body, "parked_at_step"
   end
 
@@ -422,21 +425,21 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "Editable_R5"
     assert_includes body, "return_into_reg:"
     assert_includes body, "R5"
-    assert_includes body, "set parked_at_step:"
+    assert_includes body, "parked_at_step (column E):"
   end
 
   def test_sendb_generic_fallback_for_unknown_method
     body = render("SENDB", ["R5", ":bar", "n=0"])
     assert_includes body, ":bar"
     assert_includes body, "Editable_R5"
-    assert_includes body, "set parked_at_step:"
+    assert_includes body, "parked_at_step (column E):"
   end
 
   def test_send_iteration_method_without_block_falls_through_generic
     body = render("SEND", ["R5", ":each", "n=0"])
     assert_includes body, ":each"
     assert_includes body, "Editable_R5"
-    assert_includes body, "set parked_at_step:"
+    assert_includes body, "parked_at_step (column E):"
   end
 
   def test_enter_argc_check_excludes_optional_and_keyword_params
@@ -602,7 +605,7 @@ class TestOpcodes < Minitest::Test
   def test_tdef_paste_step_carries_obj_id_key_value
     body = render("TDEF", ["R1", ":greet", "I[0]"])
     paste = body.lines.find { |l| l.include?("Paste the 3 cells") }.chomp
-    assert_equal "1. Switch to ObjectHeap and find the first empty row. Paste the 3 cells from this row (right of the notes column) into columns A:C.\t\t=Editable_R0\t:greet\tI[0]", paste
+    assert_equal "1. Switch to ObjectHeap and find the first empty row. Paste the 3 cells from this row (right of the notes column) into columns A:C.\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t=Editable_R0\t:greet\tI[0]", paste
   end
 end
 
