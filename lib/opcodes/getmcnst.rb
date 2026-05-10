@@ -5,7 +5,7 @@ module Opcodes
 
     def render
       receiver, sym = args[1].to_s.split("::", 2)
-      "Look up the constant #{sym} inside the module/class held in #{receiver.delete('()')}. Copy its value into #{args[0]}."
+      "Look up the constant #{sym} inside the module/class held in #{receiver.delete('()')}. Copy its value into #{args[0]}.\t\t{{NAV_REG:#{args[0]}}}"
     end
   end
 end

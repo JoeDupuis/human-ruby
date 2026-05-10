@@ -5,7 +5,7 @@ module Opcodes
 
     def render
       src = args[1].to_s.sub(/\[0\]$/, "")
-      "Read element 0 from the value in #{src}. Copy it into #{args[0]}. (#{reg_at(args[0], 1)} is reserved for the next method call.)"
+      "Read element 0 from the value in #{src}. Copy it into #{args[0]}. (#{reg_at(args[0], 1)} is reserved for the next method call.)\t\t{{NAV_REG:#{args[0]}}}"
     end
   end
 end
