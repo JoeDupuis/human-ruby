@@ -79,7 +79,7 @@ class TestE2E < Minitest::Test
       "INDIRECT(",
       "Editable_R",
       "HYPERLINK(",
-      'ADDRESS(ROW(), 4, 4, TRUE, "ObjectHeap")'
+      'ADDRESS(ROW(), 3, 4, TRUE, "ObjectHeap")'
     ].each do |snippet|
       assert_includes full_xml, snippet, "xlsx missing expected formula fragment #{snippet.inspect}"
     end

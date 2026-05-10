@@ -10,7 +10,7 @@ module Opcodes
         Attach method #{method_sym}:
         1. Read #{args[0]}'s value — that's the class's obj_id.
         2. Read the method-Proc marker from #{src} — it carries the callee irep name set by the prior METHOD op.
-        3. Switch to ObjectHeap and find the first empty row. Type the obj_id from step 1 into column A, the symbol `#{method_sym}` into column C (key), and the irep name from step 2 into column D (value). Columns B (class), E (cell_ref), and F (link) auto-fill.
+        3. Switch to ObjectHeap and find the first empty row. Type the obj_id from step 1 into column A, the symbol `#{method_sym}` into column B (key), and the irep name from step 2 into column C (value). Columns D (class), E (cell_ref), and F (link) auto-fill.
         4. Type the symbol `#{method_sym}` into #{args[0]}.
       STEPS
     end

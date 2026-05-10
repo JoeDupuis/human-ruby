@@ -28,8 +28,8 @@ module Opcodes
         val_reg = a + 2 * i + 1
         row_label = i.zero? ? "On ObjectHeap, in the first empty row" : "Next empty row"
         lines << "#{row_label}, column A (obj_id), type:\t#{obj_id}"
-        lines << "Same row, column C (key), type:\t=Editable_R#{key_reg}"
-        lines << "Same row, column D (value), type:\t=Editable_R#{val_reg}"
+        lines << "Same row, column B (key), type:\t=Editable_R#{key_reg}"
+        lines << "Same row, column C (value), type:\t=Editable_R#{val_reg}"
       end
       ((a + 1)..last_reg).each do |reg|
         lines << "Clear R#{reg}."

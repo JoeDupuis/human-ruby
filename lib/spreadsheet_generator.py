@@ -438,7 +438,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
         )
         style_cell(
             ws, row, value_col, header_value,
-            font=NORMAL_FONT, fill=YELLOW if header_value else None,
+            font=NORMAL_FONT, fill=GREY if header_value else None,
             border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
         )
         style_cell(ws, row, notes_col, "",
@@ -464,7 +464,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
             )
             style_cell(
                 ws, row, value_col, sub_value,
-                font=NORMAL_FONT, fill=YELLOW if sub_value else None,
+                font=NORMAL_FONT, fill=GREY if sub_value else None,
                 border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
             style_cell(ws, row, notes_col, "",
@@ -583,14 +583,18 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
                 ws, row, i + 2, val,
                 font=NORMAL_FONT, fill=fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
+        style_cell(ws, row, 7, "", font=NORMAL_FONT, fill=GREY,
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         row += 1
 
     for _ in range(max(max_stack_depth - 1, 0)):
         style_cell(ws, row, 1, active_formula(row), font=NORMAL_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=CENTER)
-        for col in range(2, 8):
+        for col in range(2, 7):
             style_cell(ws, row, col, "", font=NORMAL_FONT,
                        border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, 7, "", font=NORMAL_FONT, fill=GREY,
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         row += 1
     last_data_row = row - 1
 
@@ -676,7 +680,7 @@ def build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list):
 
 def build_object_heap_sheet(wb, taken_names):
     ws = wb.create_sheet(title=safe_sheet_name("ObjectHeap", taken_names))
-    widths = {"A": 14, "B": 18, "C": 18, "D": 32, "E": 18, "F": 16, "G": 22}
+    widths = {"A": 14, "B": 18, "C": 32, "D": 18, "E": 18, "F": 16, "G": 22}
     for col, w in widths.items():
         ws.column_dimensions[col].width = w
     ws.column_dimensions["G"].hidden = True
@@ -695,36 +699,41 @@ def build_object_heap_sheet(wb, taken_names):
     )
     row += 2
 
-    write_table_header(ws, row, ["obj_id", "class", "key", "value", "cell_ref", "link"])
+    write_table_header(ws, row, ["obj_id", "key", "value", "class", "cell_ref", "link"])
     style_cell(ws, row, 7, "lookup_key", font=NORMAL_FONT,
                border=THIN_BORDER, alignment=CENTER)
     row += 1
 
     def link_formula(r):
         return (
-            f'=IF(AND(A{r}<>"", LEFT(C{r},1)=":"),'
-            f' HYPERLINK("#\'irep_" & D{r} & "\'!A1", "→ " & D{r}),'
+            f'=IF(AND(A{r}<>"", LEFT(B{r},1)=":"),'
+            f' HYPERLINK("#\'irep_" & C{r} & "\'!A1", "→ " & C{r}),'
             f' "")'
         )
 
     def lookup_key_formula(r):
-        return f'=IF(A{r}="", "", A{r} & "|" & C{r})'
+        return f'=IF(A{r}="", "", A{r} & "|" & B{r})'
 
-    seed = [("obj_0", "Object", "(role)", "main")]
+    seed = [("obj_0", "(role)", "main", "Object")]
     for tup in seed:
         for i, val in enumerate(tup):
-            fill = YELLOW if i == 3 else None
+            if i == 2:
+                fill = YELLOW
+            elif i == 3:
+                fill = GREY
+            else:
+                fill = None
             style_cell(
                 ws, row, i + 1, val,
                 font=NORMAL_FONT, fill=fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
         style_cell(
-            ws, row, 5, '=ADDRESS(ROW(), 4, 4, TRUE, "ObjectHeap")',
-            font=ADDR_FONT, border=THIN_BORDER, alignment=CENTER,
+            ws, row, 5, '=ADDRESS(ROW(), 3, 4, TRUE, "ObjectHeap")',
+            font=ADDR_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
         )
         style_cell(
             ws, row, 6, link_formula(row),
-            font=NORMAL_FONT, border=THIN_BORDER, alignment=CENTER,
+            font=NORMAL_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
         )
         style_cell(
             ws, row, 7, lookup_key_formula(row),
@@ -736,24 +745,24 @@ def build_object_heap_sheet(wb, taken_names):
     for _ in range(20):
         class_formula = (
             f'=IFERROR(IF(A{row}="", "",'
-            f' VLOOKUP(A{row}, $A${first_data_row}:B{row - 1}, 2, FALSE)), "")'
+            f' VLOOKUP(A{row}, $A${first_data_row}:D{row - 1}, 4, FALSE)), "")'
         )
         style_cell(ws, row, 1, "", font=NORMAL_FONT, fill=YELLOW,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-        style_cell(ws, row, 2, class_formula, font=NORMAL_FONT,
+        style_cell(ws, row, 2, "", font=NORMAL_FONT, fill=YELLOW,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         style_cell(ws, row, 3, "", font=NORMAL_FONT, fill=YELLOW,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-        style_cell(ws, row, 4, "", font=NORMAL_FONT, fill=YELLOW,
+        style_cell(ws, row, 4, class_formula, font=NORMAL_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         style_cell(
             ws, row, 5,
-            '=IF(A{row}="", "", ADDRESS(ROW(), 4, 4, TRUE, "ObjectHeap"))'.replace("{row}", str(row)),
-            font=ADDR_FONT, border=THIN_BORDER, alignment=CENTER,
+            '=IF(A{row}="", "", ADDRESS(ROW(), 3, 4, TRUE, "ObjectHeap"))'.replace("{row}", str(row)),
+            font=ADDR_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
         )
         style_cell(
             ws, row, 6, link_formula(row),
-            font=NORMAL_FONT, border=THIN_BORDER, alignment=CENTER,
+            font=NORMAL_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
         )
         style_cell(
             ws, row, 7, lookup_key_formula(row),
@@ -886,11 +895,11 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
         oh_last = object_heap_meta["last_data_row"]
         define_workbook_name(wb, "ObjectHeap_obj_id",
                              f"{oh_sheet}!$A${oh_first}:$A${oh_last}")
-        define_workbook_name(wb, "ObjectHeap_class",
-                             f"{oh_sheet}!$B${oh_first}:$B${oh_last}")
         define_workbook_name(wb, "ObjectHeap_key",
-                             f"{oh_sheet}!$C${oh_first}:$C${oh_last}")
+                             f"{oh_sheet}!$B${oh_first}:$B${oh_last}")
         define_workbook_name(wb, "ObjectHeap_value",
+                             f"{oh_sheet}!$C${oh_first}:$C${oh_last}")
+        define_workbook_name(wb, "ObjectHeap_class",
                              f"{oh_sheet}!$D${oh_first}:$D${oh_last}")
         define_workbook_name(wb, "ObjectHeap_lookup_key",
                              f"{oh_sheet}!$G${oh_first}:$G${oh_last}")
@@ -1083,7 +1092,7 @@ def restore_user_values(wb, source_path, irep_meta_list):
 
     targets = [
         ("VMStack",    [(5, 200, [3])]),
-        ("ObjectHeap", [(5, 100, [1, 3, 4])]),
+        ("ObjectHeap", [(5, 100, [1, 2, 3])]),
         ("CallStack",  [(5, 100, [2, 3, 4, 5, 6])]),
         ("stdout",     [(4, 200, [1])]),
     ]

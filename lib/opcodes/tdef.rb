@@ -11,8 +11,8 @@ module Opcodes
         Attach instance method #{method_sym} to the target class:
         1. Switch to ObjectHeap and find the first empty row.
         2. In column A (obj_id), type:\t=Editable_R0
-        3. In column C (key), type:\t#{method_sym}
-        4. In column D (value), type:\t#{irep_label}
+        3. In column B (key), type:\t#{method_sym}
+        4. In column C (value), type:\t#{irep_label}
         5. Set #{args[0]} to:\t#{method_sym}
       STEPS
     end

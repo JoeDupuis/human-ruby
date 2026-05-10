@@ -126,9 +126,9 @@ module Opcodes
         row_label = i.zero? ? "On ObjectHeap, in the first empty row" : "Next empty row"
         lines << "#{step}. #{row_label}, column A (obj_id), type:\t#{obj_id_formula}"
         step += 1
-        lines << "#{step}. Same row, column C (key), type:\t=Editable_R#{key_reg}"
+        lines << "#{step}. Same row, column B (key), type:\t=Editable_R#{key_reg}"
         step += 1
-        lines << "#{step}. Same row, column D (value), type:\t=Editable_R#{val_reg}"
+        lines << "#{step}. Same row, column C (value), type:\t=Editable_R#{val_reg}"
         step += 1
       end
       (first_pair_reg..last_pair_reg).each do |reg|

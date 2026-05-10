@@ -524,7 +524,7 @@ class TestOpcodes < Minitest::Test
   def test_karg_emits_lookup_and_delete_steps
     body = render_with_context("KARG", ["R5", ":lol"], { local_vars: { 3 => "**" } })
     assert_includes body, "INDEX(ObjectHeap_value, MATCH(Editable_R3"
-    assert_includes body, "clear columns A, C, D of row "
+    assert_includes body, "clear columns A, B, C of row "
     assert_includes body, "ROW(INDEX(ObjectHeap_lookup_key"
     assert_includes body, 'HYPERLINK("#ObjectHeap!A"'
   end
