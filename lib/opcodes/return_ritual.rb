@@ -48,7 +48,7 @@ module Opcodes
       <<~STEPS.strip
         #{step1}
         2. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack.\t\t#{vmstack_link}
-        3. #{unwind}
+        3. #{unwind}\t\t{{NAV_CS_ACTIVE_CELLS}}
         #{desc_formula}\t#{link_formula}
       STEPS
     end

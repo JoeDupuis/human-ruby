@@ -1,8 +1,7 @@
 module Opcodes
   module SendRitual
     def send_ritual(receiver_kind:, dest:, method_sym:, arg_phrase:, with_block: false)
-      context = "1. Call #{method_sym} on #{kind_label(receiver_kind, dest)}. Park this frame and switch to a new one for the call."
-      ([context] + send_ritual_body(receiver_kind: receiver_kind, dest: dest, method_sym: method_sym, arg_phrase: arg_phrase, start_step: 2)).join("\n")
+      send_ritual_body(receiver_kind: receiver_kind, dest: dest, method_sym: method_sym, arg_phrase: arg_phrase, start_step: 1).join("\n")
     end
 
     # Returns the SEND ritual sub-step lines (no header) starting from the
@@ -22,9 +21,9 @@ module Opcodes
 
       lines = []
       step = start_step
-      lines << "#{step}. On CallStack, in the row marked ▶ (column A), set parked_at_step:\t#{next_step}\t{{NAV_CS_PARKED}}"
-      step += 1
-      lines << "#{step}. In the same row, set return_into_reg:\t#{dest}\t{{NAV_CS_RETURN}}"
+      lines << "#{step}. Switch to CallStack and set these on the row marked ▶:\t\t{{SELECT_VALUES}}\t{{NAV_CS_PARKED}}\t#{next_step}\t#{dest}"
+      lines << "#{step}a. parked_at_step (column E):\t#{next_step}\t{{NAV_CS_PARKED}}"
+      lines << "#{step}b. return_into_reg (column F):\t#{dest}\t{{NAV_CS_RETURN}}"
       step += 1
 
       pack_lines, step = build_kwarg_pack_lines(step, dest, arity_n, arity_nk, "#{caller_frame_id} + 1")
@@ -74,14 +73,13 @@ module Opcodes
       next_obj_id_formula = %{="obj_" & (1 + MAX(ObjectHeap_obj_id_num))}
       current_max_obj_id_formula = %{="obj_" & MAX(ObjectHeap_obj_id_num)}
       <<~STEPS.strip
-        1. Allocate a new instance of the class held in #{dest}, then run its `initialize` method.
-        2. On the next empty row of ObjectHeap, set the following values:\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{next_obj_id_formula}\t(role)\tinstance\t#{class_name_lookup}
-        2a. In column A (obj_id), type:\t#{next_obj_id_formula}\t{{NAV_HEAP_NEXT_A}}
-        2b. In column B (key), type:\t(role)\t{{NAV_HEAP_NEXT_B}}
-        2c. In column C (value), type:\tinstance\t{{NAV_HEAP_NEXT_C}}
-        2d. In column D (class), type:\t#{class_name_lookup}\t{{NAV_HEAP_NEXT_D}}
-        3. Set #{dest} to (the obj_id you just appended above):\t#{current_max_obj_id_formula}
-        4. Run the class's `initialize` method on the new instance using the SEND ritual against #{dest} (each SETIV inside `initialize` adds one more row to ObjectHeap for that ivar).#{arg_clause}
+        1. On the next empty row of ObjectHeap, set the following values:\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{next_obj_id_formula}\t(role)\tinstance\t#{class_name_lookup}
+        1a. In column A (obj_id), type:\t#{next_obj_id_formula}\t{{NAV_HEAP_NEXT_A}}
+        1b. In column B (key), type:\t(role)\t{{NAV_HEAP_LAST_B:"obj_" & MAX(ObjectHeap_obj_id_num)}}
+        1c. In column C (value), type:\tinstance\t{{NAV_HEAP_LAST_C:"obj_" & MAX(ObjectHeap_obj_id_num)}}
+        1d. In column D (class), type:\t#{class_name_lookup}\t{{NAV_HEAP_LAST_D:"obj_" & MAX(ObjectHeap_obj_id_num)}}
+        2. Set #{dest} to (the obj_id you just appended above):\t#{current_max_obj_id_formula}
+        3. Run the class's `initialize` method on the new instance using the SEND ritual against #{dest} (each SETIV inside `initialize` adds one more row to ObjectHeap for that ivar).#{arg_clause}
       STEPS
     end
 
@@ -153,9 +151,10 @@ module Opcodes
         row_label = i.zero? ? "On ObjectHeap, in the first empty row" : "Next empty row"
         lines << "#{step}. #{row_label}, column A (obj_id), type:\t#{obj_id_formula}\t{{NAV_HEAP_NEXT_A}}"
         step += 1
-        lines << "#{step}. Same row, column B (key), type:\t=Editable_R#{key_reg}\t{{NAV_HEAP_NEXT_B}}"
+        kw_expr = %{"kwargs_" & (#{new_frame_id_expr})}
+        lines << "#{step}. Same row, column B (key), type:\t=Editable_R#{key_reg}\t{{NAV_HEAP_LAST_B:#{kw_expr}}}"
         step += 1
-        lines << "#{step}. Same row, column C (value), type:\t=Editable_R#{val_reg}\t{{NAV_HEAP_NEXT_C}}"
+        lines << "#{step}. Same row, column C (value), type:\t=Editable_R#{val_reg}\t{{NAV_HEAP_LAST_C:#{kw_expr}}}"
         step += 1
       end
       (first_pair_reg..last_pair_reg).each do |reg|

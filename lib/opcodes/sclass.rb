@@ -18,9 +18,9 @@ module Opcodes
         #{step2_desc}
         3. On the next empty row of ObjectHeap, set the following values:\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t=Editable_R#{a_n}\tsingleton_of\t=Editable_R#{a_n}\tClass
         3a. In column A (obj_id), type:\t=Editable_R#{a_n}\t{{NAV_HEAP_NEXT_A}}
-        3b. In column B (key), type:\tsingleton_of\t{{NAV_HEAP_NEXT_B}}
-        3c. In column C (value), type:\t=Editable_R#{a_n}\t{{NAV_HEAP_NEXT_C}}
-        3d. In column D (class), type:\tClass\t{{NAV_HEAP_NEXT_D}}
+        3b. In column B (key), type:\tsingleton_of\t{{NAV_HEAP_LAST_B:Editable_R#{a_n}}}
+        3c. In column C (value), type:\t=Editable_R#{a_n}\t{{NAV_HEAP_LAST_C:Editable_R#{a_n}}}
+        3d. In column D (class), type:\tClass\t{{NAV_HEAP_LAST_D:Editable_R#{a_n}}}
       STEPS
     end
   end

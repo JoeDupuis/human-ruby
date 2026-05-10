@@ -420,14 +420,25 @@ NAV_TOKEN_CONFIG = {
 }
 
 
+HEAP_LAST_RE = re.compile(r'^\{\{NAV_HEAP_LAST_([BCD]):(.+)\}\}$', re.DOTALL)
+
+
 def resolve_nav_token(val):
     if not isinstance(val, str):
         return None
     config = NAV_TOKEN_CONFIG.get(val)
-    if not config:
-        return None
-    sheet, col, label, row_expr = config
-    return f'=HYPERLINK("#\'{sheet}\'!{col}" & {row_expr}, "{label}")'
+    if config:
+        sheet, col, label, row_expr = config
+        return f'=HYPERLINK("#\'{sheet}\'!{col}" & {row_expr}, "{label}")'
+    if val == "{{NAV_CS_ACTIVE_CELLS}}":
+        return '=HYPERLINK("#CallStack_active_data_cells", "→ select ▶ row cells")'
+    m = HEAP_LAST_RE.match(val)
+    if m:
+        col = m.group(1)
+        expr = m.group(2)
+        row_expr = f"AGGREGATE(14, 6, ROW(ObjectHeap_obj_id)/(ObjectHeap_obj_id={expr}), 1)"
+        return f'=HYPERLINK("#\'ObjectHeap\'!{col}" & ({row_expr}), "→ this obj_id row, col {col}")'
+    return None
 
 
 def resolve_select_values_token(wb, ws, row, paste_cells, argc_col):
@@ -1022,6 +1033,11 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
                          f"{cs_sheet}!$F${cs_first}:$F${cs_last}")
     define_workbook_name(wb, "CallStack_first_data_row",
                          str(cs_first))
+    define_workbook_name(
+        wb, "CallStack_active_data_cells",
+        f"OFFSET({cs_sheet}!$B${cs_first}, "
+        f"MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0) - 1, 0, 1, 5)"
+    )
 
     reg_sheet = quote_sheet(registry_meta["sheet_name"])
     reg_first = registry_meta["irep_table_first"]
