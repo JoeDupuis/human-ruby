@@ -988,20 +988,39 @@ def build_symbol_pool_sheet(wb, taken_names, frames):
     return ws
 
 
-def back_to_active_frame_link():
+def _active_frame_target_row_expr():
     active_irep = "INDEX(CallStack_irep, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0))"
-    active_sheet = f"VLOOKUP({active_irep}, Registry_IREPs, 2, FALSE)"
     notes_range = f"VLOOKUP({active_irep}, Registry_IREPs, 5, FALSE)"
     last_note_row = (
         f'LOOKUP(2, 1/(INDIRECT({notes_range})<>""), '
         f'ROW(INDIRECT({notes_range})))'
     )
     entry_row = f'VLOOKUP({active_irep} & "|0", Registry_StepRows, 2, FALSE)'
+    return f"IFERROR({last_note_row}, {entry_row})"
+
+
+def _active_frame_sheet_expr():
+    active_irep = "INDEX(CallStack_irep, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0))"
+    return f"VLOOKUP({active_irep}, Registry_IREPs, 2, FALSE)"
+
+
+def define_nav_back_active_frame(wb):
+    # OFFSET into the active frame's sheet at the target row, returning a
+    # 1×14 range so HYPERLINK to this name *selects* the whole row, not just
+    # a single cell. Width 14 covers every irep sheet's data columns (A:N).
+    formula = (
+        f'OFFSET('
+        f'INDIRECT("\'" & {_active_frame_sheet_expr()} & "\'!A1"), '
+        f'{_active_frame_target_row_expr()} - 1, '
+        f'0, 1, 14)'
+    )
+    define_workbook_name(wb, "Nav_back_active_frame", formula)
+
+
+def back_to_active_frame_link():
     return (
-        f'=IFERROR('
-        f'HYPERLINK("#\'" & {active_sheet} & "\'!A" & {last_note_row}, "↩ back to latest note in active frame"), '
-        f'IFERROR(HYPERLINK("#\'" & {active_sheet} & "\'!A" & {entry_row}, "↩ back to start of active frame (no notes yet)"), '
-        f'"(no active frame)"))'
+        '=IFERROR(HYPERLINK("#Nav_back_active_frame", "↩ back to active frame"), '
+        '"(no active frame)")'
     )
 
 
@@ -1194,6 +1213,22 @@ def wire_vmstack_formulas(wb, vmstack_meta):
         ws.cell(row=r, column=4).value = returning_formula
 
 
+def define_callstack_row_nav_names(wb, callstack_meta):
+    cs_sheet = quote_sheet(callstack_meta["sheet_name"])
+    for r in range(callstack_meta["first_data_row"], callstack_meta["last_data_row"] + 1):
+        irep_ref = f"{cs_sheet}!$C${r}"
+        parked_ref = f"{cs_sheet}!$E${r}"
+        active_sheet_expr = f"VLOOKUP({irep_ref}, Registry_IREPs, 2, FALSE)"
+        entry_row = f'VLOOKUP({irep_ref} & "|0", Registry_StepRows, 2, FALSE)'
+        parked_row = f'VLOOKUP({irep_ref} & "|" & {parked_ref}, Registry_StepRows, 2, FALSE)'
+        target_row = f'IF({parked_ref}="", {entry_row}, {parked_row})'
+        formula = (
+            f'OFFSET(INDIRECT("\'" & {active_sheet_expr} & "\'!A1"), '
+            f'{target_row} - 1, 0, 1, 14)'
+        )
+        define_workbook_name(wb, f"Nav_callstack_row{r}", formula)
+
+
 def wire_callstack_formulas(wb, callstack_meta):
     ws = wb[callstack_meta["sheet_name"]]
     first = callstack_meta["first_data_row"]
@@ -1202,13 +1237,8 @@ def wire_callstack_formulas(wb, callstack_meta):
     for r in range(first, last + 1):
         formula = (
             f'=IF(C{r}="", "",'
-            f' IFERROR(IF(E{r}="",'
-            f' HYPERLINK("#\'" & VLOOKUP(C{r}, Registry_IREPs, 2, FALSE) & "\'!"'
-            f' & ADDRESS(VLOOKUP(C{r} & "|0", Registry_StepRows, 2, FALSE), 1, 4, TRUE),'
-            f' "→ frame entry (" & C{r} & ")"),'
-            f' HYPERLINK("#\'" & VLOOKUP(C{r}, Registry_IREPs, 2, FALSE) & "\'!"'
-            f' & ADDRESS(VLOOKUP(C{r} & "|" & E{r}, Registry_StepRows, 2, FALSE), 1, 4, TRUE),'
-            f' "→ step " & E{r})), ""))'
+            f' IFERROR(HYPERLINK("#Nav_callstack_row{r}",'
+            f' IF(E{r}="", "→ frame entry (" & C{r} & ")", "→ step " & E{r})), ""))'
         )
         ws.cell(row=r, column=7).value = formula
 
@@ -1301,6 +1331,8 @@ def main():
     define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta, stdout_meta)
     define_irep_editable_names(wb, irep_meta_list)
     define_irep_nav_names(wb, irep_meta_list)
+    define_nav_back_active_frame(wb)
+    define_callstack_row_nav_names(wb, callstack_meta)
     wire_irep_formulas(wb, irep_meta_list)
     wire_vmstack_formulas(wb, vmstack_meta)
     wire_callstack_formulas(wb, callstack_meta)
