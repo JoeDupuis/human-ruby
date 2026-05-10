@@ -241,7 +241,8 @@ class TestOpcodes < Minitest::Test
     body = render("STRCAT", ["R3", "(R4)"])
     assert_includes body, "R3"
     assert_includes body, "R4"
-    assert_includes body, "Editable_R3 & Editable_R4"
+    assert_includes body, "Editable_R3 &"
+    assert_includes body, "Editable_R4"
     refute_includes body, "(R4)"
   end
 

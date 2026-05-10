@@ -48,6 +48,13 @@ module Opcodes
 
     private
 
+    # Excel expression for `Editable_R<idx>.to_s`. Ruby's `puts`/`print`
+    # call `to_s` on each arg, which for a symbol drops the leading colon
+    # (`:foo` → `"foo"`). All other types pass through unchanged.
+    def reg_to_s_expr(idx)
+      "IF(LEFT(Editable_R#{idx}, 1)=\":\", MID(Editable_R#{idx}, 2, 1000), Editable_R#{idx})"
+    end
+
     def render_puts(dest:, arity:, **)
       n, _ = arity
       case n
@@ -57,10 +64,10 @@ module Opcodes
         "Append a blank row to the `stdout` sheet.\nClear #{dest}."
       when 1
         idx = reg_at(dest, 1).sub(/^R/, "")
-        "Append a row to the `stdout` sheet with this value:\t=Editable_R#{idx}\nClear #{dest}."
+        "Append a row to the `stdout` sheet with this value:\t=#{reg_to_s_expr(idx)}\nClear #{dest}."
       else
-        regs = (1..n).map { |i| "Editable_R#{reg_at(dest, i).sub(/^R/, '')}" }.join(", ")
-        "Append #{n} rows to the `stdout` sheet (one per value below):\t=TEXTJOIN(CHAR(10), FALSE, #{regs})\nClear #{dest}."
+        exprs = (1..n).map { |i| reg_to_s_expr(reg_at(dest, i).sub(/^R/, "")) }.join(", ")
+        "Append #{n} rows to the `stdout` sheet (one per value below):\t=TEXTJOIN(CHAR(10), FALSE, #{exprs})\nClear #{dest}."
       end
     end
 
@@ -73,10 +80,10 @@ module Opcodes
         "Do nothing.\nClear #{dest}."
       when 1
         idx = reg_at(dest, 1).sub(/^R/, "")
-        "Append this value to the `stdout` sheet's last row (no new row):\t=Editable_R#{idx}\nClear #{dest}."
+        "Append this value to the `stdout` sheet's last row (no new row):\t=#{reg_to_s_expr(idx)}\nClear #{dest}."
       else
-        regs = (1..n).map { |i| "Editable_R#{reg_at(dest, i).sub(/^R/, '')}" }.join(", ")
-        "Append the values below (concatenated) to the `stdout` sheet's last row:\t=CONCAT(#{regs})\nClear #{dest}."
+        exprs = (1..n).map { |i| reg_to_s_expr(reg_at(dest, i).sub(/^R/, "")) }.join(", ")
+        "Append the values below (concatenated) to the `stdout` sheet's last row:\t=CONCAT(#{exprs})\nClear #{dest}."
       end
     end
 
