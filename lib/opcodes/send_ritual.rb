@@ -2,6 +2,17 @@ module Opcodes
   module SendRitual
     def send_ritual(receiver_kind:, dest:, method_sym:, arg_phrase:, with_block: false)
       next_step = step_number ? step_number + 1 : "(this step + 1)"
+      header = "Call-and-park ritual (#{method_sym} on #{kind_label(receiver_kind, dest)}):\t\t#{next_step}\t#{dest}"
+      body = send_ritual_body(receiver_kind: receiver_kind, dest: dest, method_sym: method_sym, arg_phrase: arg_phrase, start_step: 1)
+      ([header] + body).join("\n")
+    end
+
+    # Returns the SEND ritual sub-step lines (no header) starting from the
+    # given step number. Use this when stitching the ritual after other
+    # steps (e.g. allocation in `:new`) that already share the same step
+    # counter.
+    def send_ritual_body(receiver_kind:, dest:, method_sym:, arg_phrase:, with_block: false, start_step: 1)
+      next_step = step_number ? step_number + 1 : "(this step + 1)"
       a = a_index_for(dest)
       irep_lookup = build_irep_lookup(receiver_kind, dest, method_sym)
       caller_irep = irep_name.to_s.gsub('"', '""')
@@ -11,8 +22,8 @@ module Opcodes
 
       arity_n, arity_nk = arg_phrase[:arity]
 
-      lines = ["Call-and-park ritual (#{method_sym} on #{kind_label(receiver_kind, dest)}):\t\t#{next_step}\t#{dest}"]
-      step = 1
+      lines = []
+      step = start_step
       lines << "#{step}. On CallStack, in the row marked ▶ (column A), set parked_at_step:\t#{next_step}"
       step += 1
       lines << "#{step}. In the same row, set return_into_reg:\t#{dest}"
@@ -37,7 +48,7 @@ module Opcodes
       step += 1
 
       lines << build_resume_step(receiver_kind, dest, method_sym, step_num: step)
-      lines.join("\n")
+      lines
     end
 
     def kind_label(kind, dest)
@@ -60,16 +71,17 @@ module Opcodes
         when 1 then " Pass the value in #{first} as the constructor arg."
         else " Pass the values in #{first}..#{reg_at(dest, n)} as the constructor args."
         end
-      class_name_lookup = %{=IFERROR(INDEX(ObjectHeap_value, MATCH(Editable_R#{a_n} & "|name", ObjectHeap_lookup_key, 0)), "")}
+      class_name_lookup = %{=IFERROR(INDEX(ObjectHeap_value, MATCH(Editable_R#{a_n} & "|name", ObjectHeap_lookup_key, 0)), IFERROR(INDEX(ObjectHeap_class, MATCH(Editable_R#{a_n}, ObjectHeap_obj_id, 0)), ""))}
       next_obj_id_formula = %{="obj_" & (1 + MAX(ObjectHeap_obj_id_num))}
+      current_max_obj_id_formula = %{="obj_" & MAX(ObjectHeap_obj_id_num)}
       <<~STEPS.strip
         Class#new — allocate then initialize:
-        1. Set #{dest} to:\t#{next_obj_id_formula}
-        2. On the next empty row of ObjectHeap, set the following values:\t\t=Editable_R#{a_n}\t(role)\tinstance\t#{class_name_lookup}
-        2a. In column A (obj_id), type:\t=Editable_R#{a_n}
-        2b. In column B (key), type:\t(role)
-        2c. In column C (value), type:\tinstance
-        2d. In column D (class), type:\t#{class_name_lookup}
+        1. On the next empty row of ObjectHeap, set the following values:\t\t#{next_obj_id_formula}\t(role)\tinstance\t#{class_name_lookup}
+        1a. In column A (obj_id), type:\t#{next_obj_id_formula}
+        1b. In column B (key), type:\t(role)
+        1c. In column C (value), type:\tinstance
+        1d. In column D (class), type:\t#{class_name_lookup}
+        2. Set #{dest} to (the obj_id you just appended above):\t#{current_max_obj_id_formula}
         3. Run the class's `initialize` method on the new instance using the SEND ritual against #{dest} (each SETIV inside `initialize` adds one more row to ObjectHeap for that ivar).#{arg_clause}
       STEPS
     end
@@ -88,17 +100,28 @@ module Opcodes
                  when :explicit then "Editable_R#{reg_a}"
                  end
       return nil unless receiver
-      [
-        receiver,
-        "INDEX(ObjectHeap_value, MATCH(#{receiver} & \"|#{key_lit}\", ObjectHeap_lookup_key, 0))"
-      ]
+
+      # Direct lookup: receiver's own row (catches singleton methods, and
+      # for class objects catches their class-defined methods).
+      direct = "INDEX(ObjectHeap_value, MATCH(#{receiver} & \"|#{key_lit}\", ObjectHeap_lookup_key, 0))"
+
+      # Class-chain lookup: read the receiver's `class` column on heap, find
+      # that class on heap, then look the method up on it. Handles the
+      # `Bob.new.megatest` case where the receiver is an instance and the
+      # method is defined on its class.
+      receiver_class_name = "INDEX(ObjectHeap_class, MATCH(#{receiver}, ObjectHeap_obj_id, 0))"
+      class_obj_id = "INDEX(ObjectHeap_obj_id, MATCH(\"Class|name|\" & #{receiver_class_name}, ObjectHeap_class_key_value, 0))"
+      via_class = "INDEX(ObjectHeap_value, MATCH(#{class_obj_id} & \"|#{key_lit}\", ObjectHeap_lookup_key, 0))"
+
+      combined = "IFERROR(#{direct}, #{via_class})"
+      [receiver, combined]
     end
 
     def build_irep_lookup(kind, dest, method_sym)
       pair = irep_lookup_inner(kind, dest, method_sym)
       if pair
         receiver, inner = pair
-        "=IFERROR(#{inner}, \"(no row matching #{receiver}+#{method_sym} on ObjectHeap yet)\")"
+        "=IFERROR(#{inner}, \"(method #{method_sym} not found on #{receiver} or its class)\")"
       else
         "(look up #{method_sym} on ObjectHeap)"
       end

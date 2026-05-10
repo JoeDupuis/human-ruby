@@ -108,28 +108,36 @@ module Opcodes
     end
 
     def render_new(dest:, receiver_phrase:, arity:, **)
-      n, _ = arity
-      arg_clause =
-        case n
-        when :splat then " Pass the splatted array in #{reg_at(dest, 1)} as the constructor args."
-        when 0 then ""
-        when 1 then " Pass the value in #{reg_at(dest, 1)} as the constructor arg."
-        else " Pass the values in #{reg_at(dest, 1)}..#{reg_at(dest, n)} as the constructor args."
-        end
       a_n = dest.sub(/^R/, "")
-      class_name_formula = %{=IFERROR(INDEX(ObjectHeap_value, MATCH(Editable_R#{a_n} & "|name", ObjectHeap_lookup_key, 0)), "")}
+      # Class name for the new instance. Pre-step-2 (R[a] = class), the first
+      # branch resolves the class's name row directly. Post-step-2 (R[a] =
+      # new instance), it falls back to whatever's already in the new heap
+      # row's class column — keeping the cell stable on revisit once the
+      # user has typed it in.
+      class_name_formula = %{=IFERROR(INDEX(ObjectHeap_value, MATCH(Editable_R#{a_n} & "|name", ObjectHeap_lookup_key, 0)), IFERROR(INDEX(ObjectHeap_class, MATCH(Editable_R#{a_n}, ObjectHeap_obj_id, 0)), ""))}
       next_obj_id_formula = %{="obj_" & (1 + MAX(ObjectHeap_obj_id_num))}
+      current_max_obj_id_formula = %{="obj_" & MAX(ObjectHeap_obj_id_num)}
+      next_step = step_number ? step_number + 1 : "(this step + 1)"
 
-      <<~STEPS.strip
-        Make a new instance of the class held in #{receiver_phrase} (`:new` short-circuit):
-        1. Set #{dest} to:\t#{next_obj_id_formula}
-        2. On the next empty row of ObjectHeap, set the following values:\t\t=Editable_R#{a_n}\t(role)\tinstance\t#{class_name_formula}
-        2a. In column A (obj_id), type:\t=Editable_R#{a_n}
-        2b. In column B (key), type:\t(role)
-        2c. In column C (value), type:\tinstance
-        2d. In column D (class), type:\t#{class_name_formula}
-        3. Run the class's `initialize` method on the new instance using the SEND ritual against #{dest} (each SETIV inside `initialize` adds one more row to ObjectHeap for that ivar).#{arg_clause}
-      STEPS
+      alloc_lines = [
+        "Make a new instance of the class held in #{receiver_phrase} (`:new`) — allocate, then call `initialize` via the SEND ritual:\t\t#{next_step}\t#{dest}",
+        "1. On the next empty row of ObjectHeap, set the following values:\t\t#{next_obj_id_formula}\t(role)\tinstance\t#{class_name_formula}",
+        "1a. In column A (obj_id), type:\t#{next_obj_id_formula}",
+        "1b. In column B (key), type:\t(role)",
+        "1c. In column C (value), type:\tinstance",
+        "1d. In column D (class), type:\t#{class_name_formula}",
+        "2. Set #{dest} to (the obj_id you just appended above):\t#{current_max_obj_id_formula}"
+      ]
+
+      send_lines = send_ritual_body(
+        receiver_kind: :explicit,
+        dest: dest,
+        method_sym: ":initialize",
+        arg_phrase: { arity: arity, summary: "(constructor args)" },
+        start_step: 3
+      )
+
+      (alloc_lines + send_lines).join("\n")
     end
 
     def render_length(dest:, receiver_phrase:, **)

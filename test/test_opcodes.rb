@@ -338,9 +338,11 @@ class TestOpcodes < Minitest::Test
   def test_send_new_with_args
     body = render("SEND", ["R5", ":new", "n=2"])
     assert_includes body, "Make a new instance of the class held in the value in R5"
-    assert_includes body, "values in R6..R7 as the constructor args"
-    assert_includes body, "`initialize` method"
-    assert_includes body, "Set R5 to:"
+    assert_includes body, "`initialize`"
+    assert_includes body, "Set R5 to"
+    # SEND ritual is now inlined after the allocation steps
+    assert_includes body, "On CallStack"
+    assert_includes body, "parked_at_step"
   end
 
   def test_send_new_no_args
