@@ -472,6 +472,9 @@ def resolve_paste_placeholders(wb, ws, row, paste_cells, argc_col):
     for val in paste_cells:
         if val == "{{SELECT_VALUES}}":
             out.append(resolve_select_values_token(wb, ws, row, paste_cells, argc_col))
+        elif val == "{{NAV_INITIAL}}":
+            sheet_safe = safe_defined_name(ws.title)
+            out.append(f'=HYPERLINK("#nav_{sheet_safe}_initial", "→ select Initial cells")')
         else:
             nav = resolve_nav_token(val)
             out.append(nav if nav is not None else val)

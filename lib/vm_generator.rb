@@ -142,7 +142,7 @@ class VmGenerator
           line: inst[:line],
           op: "RESUME",
           signature: "(post-return)",
-          body: "Refresh after the callee returns. Copy the Initial column (gray, formula-driven) into the Editable column (yellow) for every register row — the return value is now in #{dest}.",
+          body: "Refresh after the callee returns. Copy the Initial column (gray, formula-driven) into the Editable column (yellow) for every register row — the return value is now in #{dest}.\t\t{{NAV_INITIAL}}",
           synthetic: true
         }
         display_num += 1
