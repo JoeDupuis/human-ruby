@@ -16,11 +16,11 @@ module Opcodes
       <<~STEPS.strip
         1. Set #{dest} to:\t#{next_or_existing}
         #{step2_desc}
-        3. On the next empty row of ObjectHeap, set the following values:\t\t=Editable_R#{a_n}\tname\tObject\tClass
-        3a. In column A (obj_id), type:\t=Editable_R#{a_n}
-        3b. In column B (key), type:\tname
-        3c. In column C (value), type:\tObject
-        3d. In column D (class), type:\tClass
+        3. On the next empty row of ObjectHeap, set the following values:\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t=Editable_R#{a_n}\tname\tObject\tClass
+        3a. In column A (obj_id), type:\t=Editable_R#{a_n}\t{{NAV_HEAP_NEXT_A}}
+        3b. In column B (key), type:\tname\t{{NAV_HEAP_NEXT_B}}
+        3c. In column C (value), type:\tObject\t{{NAV_HEAP_NEXT_C}}
+        3d. In column D (class), type:\tClass\t{{NAV_HEAP_NEXT_D}}
       STEPS
     end
   end

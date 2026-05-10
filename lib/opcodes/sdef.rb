@@ -10,7 +10,7 @@ module Opcodes
       <<~STEPS.strip
         1. Read #{args[0]}'s value — that's the receiver's obj_id.
         2. Look up #{args[2]} in this irep's CHILD IREPS table — the link label is the callee's irep name.
-        3. On ObjectHeap, find the first empty row. Paste the 3 cells from this row (right of the notes column) into columns A:C. (Column D class auto-fills. Singleton methods sit on the receiver's row directly — SEND looks here first.)\t\t=Editable_R#{a_n}\t#{method_sym}\t#{irep_label}
+        3. On ObjectHeap, find the first empty row. Paste the 3 cells from this row (right of the notes column) into columns A:C. (Column D class auto-fills. Singleton methods sit on the receiver's row directly — SEND looks here first.)\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t=Editable_R#{a_n}\t#{method_sym}\t#{irep_label}
         4. Type the symbol #{method_sym} into #{args[0]}.
       STEPS
     end

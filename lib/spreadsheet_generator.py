@@ -141,11 +141,13 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         ws.column_dimensions["F"].width = 10
         ws.column_dimensions["G"].width = 6
         ws.column_dimensions["G"].hidden = True
-        ws.column_dimensions["H"].width = 14
+        ws.column_dimensions["H"].width = 18
         ws.column_dimensions["I"].width = 24
-        ws.column_dimensions["J"].width = 24
+        ws.column_dimensions["J"].width = 18
         ws.column_dimensions["K"].width = 14
-        ws.column_dimensions["L"].width = 14
+        ws.column_dimensions["L"].width = 20
+        ws.column_dimensions["M"].width = 14
+        ws.column_dimensions["N"].width = 10
         total_cols = 5
     else:
         ws.column_dimensions["A"].width = 18
@@ -155,11 +157,13 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         ws.column_dimensions["E"].width = 10
         ws.column_dimensions["F"].width = 6
         ws.column_dimensions["F"].hidden = True
-        ws.column_dimensions["G"].width = 14
+        ws.column_dimensions["G"].width = 18
         ws.column_dimensions["H"].width = 24
-        ws.column_dimensions["I"].width = 24
+        ws.column_dimensions["I"].width = 18
         ws.column_dimensions["J"].width = 14
-        ws.column_dimensions["K"].width = 14
+        ws.column_dimensions["K"].width = 20
+        ws.column_dimensions["L"].width = 14
+        ws.column_dimensions["M"].width = 10
         total_cols = 4
 
     row = 1
@@ -395,6 +399,74 @@ def resolve_step_link_placeholders(ws, value_col, first_row, last_row, step_head
             continue
 
 
+_HEAP_NEXT_ROW = "(COUNTA(ObjectHeap_obj_id) + ObjectHeap_first_data_row)"
+_CS_NEXT_ROW = "(COUNTA(CallStack_irep) + CallStack_first_data_row)"
+_CS_ACTIVE_ROW = "(MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0) + CallStack_first_data_row - 1)"
+
+NAV_TOKEN_CONFIG = {
+    "{{NAV_HEAP_NEXT}}":   ("ObjectHeap", "A", "→ next ObjectHeap row", _HEAP_NEXT_ROW),
+    "{{NAV_HEAP_NEXT_A}}": ("ObjectHeap", "A", "→ next row, col A",     _HEAP_NEXT_ROW),
+    "{{NAV_HEAP_NEXT_B}}": ("ObjectHeap", "B", "→ next row, col B",     _HEAP_NEXT_ROW),
+    "{{NAV_HEAP_NEXT_C}}": ("ObjectHeap", "C", "→ next row, col C",     _HEAP_NEXT_ROW),
+    "{{NAV_HEAP_NEXT_D}}": ("ObjectHeap", "D", "→ next row, col D",     _HEAP_NEXT_ROW),
+    "{{NAV_CS_NEXT}}":     ("CallStack",  "B", "→ next CallStack row",  _CS_NEXT_ROW),
+    "{{NAV_CS_NEXT_B}}":   ("CallStack",  "B", "→ next row, frame_id",  _CS_NEXT_ROW),
+    "{{NAV_CS_NEXT_C}}":   ("CallStack",  "C", "→ next row, irep",      _CS_NEXT_ROW),
+    "{{NAV_CS_NEXT_D}}":   ("CallStack",  "D", "→ next row, base",      _CS_NEXT_ROW),
+    "{{NAV_CS_NEXT_E}}":   ("CallStack",  "E", "→ next row, parked",    _CS_NEXT_ROW),
+    "{{NAV_CS_NEXT_F}}":   ("CallStack",  "F", "→ next row, return_to", _CS_NEXT_ROW),
+    "{{NAV_CS_PARKED}}":   ("CallStack",  "E", "→ parked_at_step (▶)",  _CS_ACTIVE_ROW),
+    "{{NAV_CS_RETURN}}":   ("CallStack",  "F", "→ return_into_reg (▶)", _CS_ACTIVE_ROW),
+}
+
+
+def resolve_nav_token(val):
+    if not isinstance(val, str):
+        return None
+    config = NAV_TOKEN_CONFIG.get(val)
+    if not config:
+        return None
+    sheet, col, label, row_expr = config
+    return f'=HYPERLINK("#\'{sheet}\'!{col}" & {row_expr}, "{label}")'
+
+
+def resolve_select_values_token(wb, ws, row, paste_cells, argc_col):
+    first_idx = None
+    last_idx = None
+    for i, val in enumerate(paste_cells):
+        if val == "{{SELECT_VALUES}}":
+            continue
+        if isinstance(val, str) and val.startswith("{{NAV_") and val.endswith("}}"):
+            continue
+        if first_idx is None:
+            first_idx = i
+        if val != "":
+            last_idx = i
+    if first_idx is None:
+        return ""
+    if last_idx is None:
+        last_idx = first_idx
+    first_col = argc_col + 1 + first_idx
+    last_col = argc_col + 1 + last_idx
+    first_letter = get_column_letter(first_col)
+    last_letter = get_column_letter(last_col)
+    name = f"sel_{safe_defined_name(ws.title)}_r{row}"
+    sheet_q = quote_sheet(ws.title)
+    define_workbook_name(wb, name, f"{sheet_q}!${first_letter}${row}:${last_letter}${row}")
+    return f'=HYPERLINK("#{name}", "→ select values")'
+
+
+def resolve_paste_placeholders(wb, ws, row, paste_cells, argc_col):
+    out = []
+    for val in paste_cells:
+        if val == "{{SELECT_VALUES}}":
+            out.append(resolve_select_values_token(wb, ws, row, paste_cells, argc_col))
+        else:
+            nav = resolve_nav_token(val)
+            out.append(nav if nav is not None else val)
+    return out
+
+
 def write_steps(ws, row, frame, show_raw_ops, register_rows):
     if show_raw_ops:
         body_col = 4
@@ -477,6 +549,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
         argc = extract_argc_from_signature(s.get("signature"))
         if argc is not None:
             ws.cell(row=row, column=argc_col, value=argc)
+        header_paste = resolve_paste_placeholders(ws.parent, ws, row, header_paste, argc_col)
         for i, paste_val in enumerate(header_paste):
             style_cell(
                 ws, row, argc_col + 1 + i, paste_val,
@@ -506,6 +579,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
             )
             style_cell(ws, row, notes_col, "",
                        font=NORMAL_FONT, border=THIN_BORDER, alignment=CENTER)
+            sub_paste = resolve_paste_placeholders(ws.parent, ws, row, sub_paste, argc_col)
             for i, paste_val in enumerate(sub_paste):
                 style_cell(
                     ws, row, argc_col + 1 + i, paste_val,
@@ -946,6 +1020,8 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
                          f"{cs_sheet}!$E${cs_first}:$E${cs_last}")
     define_workbook_name(wb, "CallStack_return_into",
                          f"{cs_sheet}!$F${cs_first}:$F${cs_last}")
+    define_workbook_name(wb, "CallStack_first_data_row",
+                         str(cs_first))
 
     reg_sheet = quote_sheet(registry_meta["sheet_name"])
     reg_first = registry_meta["irep_table_first"]
@@ -964,6 +1040,8 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
         oh_sheet = quote_sheet(object_heap_meta["sheet_name"])
         oh_first = object_heap_meta["first_data_row"]
         oh_last = object_heap_meta["last_data_row"]
+        define_workbook_name(wb, "ObjectHeap_first_data_row",
+                             str(oh_first))
         define_workbook_name(wb, "ObjectHeap_obj_id",
                              f"{oh_sheet}!$A${oh_first}:$A${oh_last}")
         define_workbook_name(wb, "ObjectHeap_key",

@@ -20,16 +20,16 @@ module Opcodes
       <<~STEPS.strip
         1. Set #{dest} to:\t#{next_or_existing}
         #{step2_desc}
-        3. On the next empty row of ObjectHeap, set the following values:\t\t=Editable_R#{a_n}\tname\t#{class_name}\tClass
-        3a. In column A (obj_id), type:\t=Editable_R#{a_n}
-        3b. In column B (key), type:\tname
-        3c. In column C (value), type:\t#{class_name}
-        3d. In column D (class), type:\tClass
-        4. On the next empty row of ObjectHeap, set the following values:\t\t=Editable_R#{a_n}\tsuperclass\t#{superclass_value}\tClass
-        4a. In column A (obj_id), type:\t=Editable_R#{a_n}
-        4b. In column B (key), type:\tsuperclass
-        4c. In column C (value), type:\t#{superclass_value}
-        4d. In column D (class), type:\tClass
+        3. On the next empty row of ObjectHeap, set the following values:\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t=Editable_R#{a_n}\tname\t#{class_name}\tClass
+        3a. In column A (obj_id), type:\t=Editable_R#{a_n}\t{{NAV_HEAP_NEXT_A}}
+        3b. In column B (key), type:\tname\t{{NAV_HEAP_NEXT_B}}
+        3c. In column C (value), type:\t#{class_name}\t{{NAV_HEAP_NEXT_C}}
+        3d. In column D (class), type:\tClass\t{{NAV_HEAP_NEXT_D}}
+        4. On the next empty row of ObjectHeap, set the following values:\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t=Editable_R#{a_n}\tsuperclass\t#{superclass_value}\tClass
+        4a. In column A (obj_id), type:\t=Editable_R#{a_n}\t{{NAV_HEAP_NEXT_A}}
+        4b. In column B (key), type:\tsuperclass\t{{NAV_HEAP_NEXT_B}}
+        4c. In column C (value), type:\t#{superclass_value}\t{{NAV_HEAP_NEXT_C}}
+        4d. In column D (class), type:\tClass\t{{NAV_HEAP_NEXT_D}}
       STEPS
     end
   end

@@ -27,7 +27,7 @@ module Opcodes
         key_reg = a + 2 * i
         val_reg = a + 2 * i + 1
         row_label = i.zero? ? "On ObjectHeap, first empty row" : "Next empty row"
-        lines << "#{row_label} — paste these 3 cells into columns A:C →\t\t#{obj_id}\t=Editable_R#{key_reg}\t=Editable_R#{val_reg}"
+        lines << "#{row_label} — paste these 3 cells into columns A:C →\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{obj_id}\t=Editable_R#{key_reg}\t=Editable_R#{val_reg}"
       end
       ((a + 1)..last_reg).each do |reg|
         lines << "Clear R#{reg}."

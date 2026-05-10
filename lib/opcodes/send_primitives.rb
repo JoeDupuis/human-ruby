@@ -126,11 +126,11 @@ module Opcodes
       current_max_obj_id_formula = %{="obj_" & MAX(ObjectHeap_obj_id_num)}
       alloc_lines = [
         "1. Allocate a new instance of the class held in #{receiver_phrase}, then run its `initialize` method via the SEND ritual.",
-        "2. On the next empty row of ObjectHeap, set the following values:\t\t#{next_obj_id_formula}\t(role)\tinstance\t#{class_name_formula}",
-        "2a. In column A (obj_id), type:\t#{next_obj_id_formula}",
-        "2b. In column B (key), type:\t(role)",
-        "2c. In column C (value), type:\tinstance",
-        "2d. In column D (class), type:\t#{class_name_formula}",
+        "2. On the next empty row of ObjectHeap, set the following values:\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{next_obj_id_formula}\t(role)\tinstance\t#{class_name_formula}",
+        "2a. In column A (obj_id), type:\t#{next_obj_id_formula}\t{{NAV_HEAP_NEXT_A}}",
+        "2b. In column B (key), type:\t(role)\t{{NAV_HEAP_NEXT_B}}",
+        "2c. In column C (value), type:\tinstance\t{{NAV_HEAP_NEXT_C}}",
+        "2d. In column D (class), type:\t#{class_name_formula}\t{{NAV_HEAP_NEXT_D}}",
         "3. Set #{dest} to (the obj_id you just appended above):\t#{current_max_obj_id_formula}"
       ]
 

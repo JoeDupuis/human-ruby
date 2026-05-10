@@ -22,11 +22,11 @@ module Opcodes
 
       <<~STEPS.strip
         #{step1_desc}\t#{existing_or_blank}
-        2. On the next empty row of ObjectHeap, set the following values:\t\t#{r0_value_cell}\t#{key}\t#{src_value_cell}\t#{class_lookup}
-        2a. In column A (obj_id), type:\t#{r0_value_cell}
-        2b. In column B (key), type:\t#{key}
-        2c. In column C (value), type:\t#{src_value_cell}
-        2d. In column D (class), type:\t#{class_lookup}
+        2. On the next empty row of ObjectHeap, set the following values:\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{r0_value_cell}\t#{key}\t#{src_value_cell}\t#{class_lookup}
+        2a. In column A (obj_id), type:\t#{r0_value_cell}\t{{NAV_HEAP_NEXT_A}}
+        2b. In column B (key), type:\t#{key}\t{{NAV_HEAP_NEXT_B}}
+        2c. In column C (value), type:\t#{src_value_cell}\t{{NAV_HEAP_NEXT_C}}
+        2d. In column D (class), type:\t#{class_lookup}\t{{NAV_HEAP_NEXT_D}}
       STEPS
     end
   end
