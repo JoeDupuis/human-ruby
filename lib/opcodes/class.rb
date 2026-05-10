@@ -5,17 +5,32 @@ module Opcodes
 
     def render
       class_name = args[1].to_s.sub(/^:/, "")
-      superclass_reg = reg_at(args[0], 1)
+      dest = args[0]
+      a_n = dest.sub(/^R/, "")
+      sup_n = reg_at(dest, 1).sub(/^R/, "")
+      key_lit = class_name.gsub('"', '""')
+
+      match_inner = %{MATCH("Class|name|#{key_lit}", ObjectHeap_class_key_value, 0)}
+      found_obj_id = %{INDEX(ObjectHeap_obj_id, #{match_inner})}
+      next_or_existing = %{=IFERROR(#{found_obj_id}, "obj_" & (1 + MAX(ObjectHeap_obj_id_num)))}
+      superclass_value = %{=IF(OR(ISBLANK(Editable_R#{sup_n}), Editable_R#{sup_n}="nil"), "Object", Editable_R#{sup_n})}
+
+      step2_desc = %{=IFERROR("2. `#{class_name}` is already on ObjectHeap as " & #{found_obj_id} & ". You're done with this opcode.", "2. `#{class_name}` is not on ObjectHeap yet — continue with the next sub-step ↓.")}
+
       <<~STEPS.strip
-        Define (or reopen) class #{args[1]}:
-        1. On ObjectHeap, scan for a row with class = `Class` and a `name` key whose value = `#{class_name}`.
-        2. If found, that's the existing class object — reuse its obj_id. Skip to step 5.
-        3. Otherwise, read next_obj_id from _Registry. Append rows to ObjectHeap for the new class:
-           { obj_id: obj_<n>, class: Class, key: name,       value: #{class_name} }
-           { obj_id: obj_<n>, class: Class, key: superclass, value: <obj_id from #{superclass_reg}, or `Object` if nil> }
-           (Method rows are added later, one per method, by METHOD/TDEF ops.)
-        4. Increment next_obj_id.
-        5. Write the class's obj_id into #{args[0]}.
+        Define class `#{class_name}`:
+        1. Set #{dest} to:\t#{next_or_existing}
+        #{step2_desc}
+        3. On the next empty row of ObjectHeap, set the following values:\t\t=Editable_R#{a_n}\tname\t#{class_name}\tClass
+        3a. In column A (obj_id), type:\t=Editable_R#{a_n}
+        3b. In column B (key), type:\tname
+        3c. In column C (value), type:\t#{class_name}
+        3d. In column D (class), type:\tClass
+        4. On the next empty row of ObjectHeap, set the following values:\t\t=Editable_R#{a_n}\tsuperclass\t#{superclass_value}\tClass
+        4a. In column A (obj_id), type:\t=Editable_R#{a_n}
+        4b. In column B (key), type:\tsuperclass
+        4c. In column C (value), type:\t#{superclass_value}
+        4d. In column D (class), type:\tClass
       STEPS
     end
   end

@@ -30,3 +30,57 @@ When emitting Excel formulas from `lib/spreadsheet_generator.py` or any `lib/opc
 - **If you find yourself wanting `LET` for readability**, build the formula as a Ruby/Python string with named pieces and concatenate — same readability for the author, no `LET` in the output.
 
 When debugging a formula that returns the IFERROR fallback even though the data looks correct, suspect `@` first. The on-disk XML formula won't have `@`, but Excel inserts it on load. Verify by clicking the cell in Excel and reading the formula bar.
+
+## Instruction style: no manual work in the user's head
+
+The audience for this spreadsheet is a human who has to follow instructions step by step. They should never have to:
+
+1. Evaluate a condition in their head ("if X then…").
+2. Substitute a placeholder with a real value in their head ("`obj_<n>` — figure out which `n`").
+
+Both kinds of mental work belong in formulas. The cell — whether it's a description, a value, or a paste cell — must display the exact thing the user needs to read or copy, with no further interpretation.
+
+### Rule 1: no conditional prose
+
+If a step depends on the current state of the heap, stack, or registers, push the conditional into a formula and let the formula display the one instruction that applies right now.
+
+**Don't write:** `1. If \`Bob\` is already on ObjectHeap, skip to step 4. Otherwise, continue below.`
+
+**Do write:** put an `IFERROR` (or `IF`) formula directly in the description column so it renders as exactly one of:
+- `1. \`Bob\` already exists as obj_3 on ObjectHeap — skip down to the last sub-step.`
+- `1. \`Bob\` is not on ObjectHeap yet — continue with the next sub-step ↓.`
+
+Pattern (Ruby renderer):
+
+```ruby
+step1_desc = %{=IFERROR("1. `#{name}` already exists as " & #{found_obj_id} & " on ObjectHeap — skip down to the last sub-step.", "1. `#{name}` is not on ObjectHeap yet — continue with the next sub-step ↓.")}
+```
+
+The renderer emits the formula as the description-column content; the spreadsheet generator already passes strings starting with `=` straight through to openpyxl, which writes them as formulas. Excel evaluates and the user sees one sentence.
+
+When you do this:
+- Drop "If X then Y, otherwise Z" prose. The formula is the if.
+- Use directional words ("skip down", "continue ↓") instead of numbered references like "step 3" — the spreadsheet's column 1 also shows step numbers and the two collide.
+- Keep follow-on sub-steps unconditional. The user only reaches them when step 1's formula said "continue", so they don't need their own conditional wrapper.
+- Avoid stale-state surprises: a formula that re-evaluates mid-walkthrough may flip to the "skip" branch after the user has already filled in only the first of several rows. Anchor the formula on a check that's true only when the *full* state is in place (e.g., the class's `name` row, not any one of its rows), or keep the conditional logic on a single step that the user reads once before doing the unconditional sub-steps.
+
+### Rule 2: no `obj_<n>` (or any other) placeholder text
+
+Never emit literal placeholder text like `obj_<n>`, `<class_name>`, or "the obj_id from step 2" in a description or paste cell. The user has to substitute it themselves, which is exactly the mental work we're avoiding. Compute the value with a formula and put the formula in the cell — Excel will render the actual value.
+
+The reliable pattern for class/module/instance allocation:
+
+1. **Use the destination register as the cache.** The opcode's job is to put the new obj_id in `R[a]`. Do that as step 1 by giving the user a formula that evaluates to the right obj_id (existing if the lookup hits, or next-free as a fallback):
+   ```ruby
+   next_or_existing = %{=IFERROR(INDEX(ObjectHeap_obj_id, MATCH("Class|name|#{key_lit}", ObjectHeap_class_key_value, 0)), "obj_" & (1 + MAX(ObjectHeap_obj_id_num)))}
+   ```
+   Step 1 becomes the standard `Set #{dest} to:\t#{next_or_existing}` shape — the user copies the value cell into `R[a]` like any other LOADI.
+
+2. **Reference `Editable_R[a]` from every paste cell that needs the obj_id.** `Editable_R[a]` is a named range pointing at the user's `R[a]` cell, so the paste-cell formula `=Editable_R[a]` evaluates to the obj_id both on the irep sheet (for display) and on the heap (after paste). No circular reference, no row arithmetic, and no placeholder.
+
+3. **Reference `Editable_R[a]` from descriptions too** when you want the obj_id to appear in prose:
+   ```ruby
+   step_desc = %{=IFERROR("2. `#{class_name}` is already on ObjectHeap as " & INDEX(ObjectHeap_obj_id, MATCH("Class|name|#{key_lit}", ObjectHeap_class_key_value, 0)) & ". You're done.", "2. `#{class_name}` is not on ObjectHeap yet — continue ↓.")}
+   ```
+
+What goes wrong if you try to put the allocation formula directly in the paste cell instead: when the user pastes into ObjectHeap row 6, the helper columns recompute to include row 6 itself, the lookup matches row 6, and `INDEX` returns row 6's value — which is the formula it's currently evaluating. Excel detects the circular reference and the cell breaks. The `Editable_R[a]` indirection avoids this because the cache lives outside the heap entirely.

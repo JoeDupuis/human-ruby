@@ -111,12 +111,25 @@ module Opcodes
       n, _ = arity
       arg_clause =
         case n
-        when :splat then " Pass the splatted array in #{reg_at(dest, 1)} as the args."
+        when :splat then " Pass the splatted array in #{reg_at(dest, 1)} as the constructor args."
         when 0 then ""
-        when 1 then " Pass the value in #{reg_at(dest, 1)} as the arg."
-        else " Pass the values in #{reg_at(dest, 1)}..#{reg_at(dest, n)} as the args."
+        when 1 then " Pass the value in #{reg_at(dest, 1)} as the constructor arg."
+        else " Pass the values in #{reg_at(dest, 1)}..#{reg_at(dest, n)} as the constructor args."
         end
-      "Make a new instance of the class held in #{receiver_phrase}.#{arg_clause} Run its `initialize` recipe on the new instance, then put the new instance in #{dest}."
+      a_n = dest.sub(/^R/, "")
+      class_name_formula = %{=IFERROR(INDEX(ObjectHeap_value, MATCH(Editable_R#{a_n} & "|name", ObjectHeap_lookup_key, 0)), "")}
+      next_obj_id_formula = %{="obj_" & (1 + MAX(ObjectHeap_obj_id_num))}
+
+      <<~STEPS.strip
+        Make a new instance of the class held in #{receiver_phrase} (`:new` short-circuit):
+        1. Set #{dest} to:\t#{next_obj_id_formula}
+        2. On the next empty row of ObjectHeap, set the following values:\t\t=Editable_R#{a_n}\t(role)\tinstance\t#{class_name_formula}
+        2a. In column A (obj_id), type:\t=Editable_R#{a_n}
+        2b. In column B (key), type:\t(role)
+        2c. In column C (value), type:\tinstance
+        2d. In column D (class), type:\t#{class_name_formula}
+        3. Run the class's `initialize` method on the new instance using the SEND ritual against #{dest} (each SETIV inside `initialize` adds one more row to ObjectHeap for that ivar).#{arg_clause}
+      STEPS
     end
 
     def render_length(dest:, receiver_phrase:, **)

@@ -711,10 +711,12 @@ def build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list):
 
 def build_object_heap_sheet(wb, taken_names):
     ws = wb.create_sheet(title=safe_sheet_name("ObjectHeap", taken_names))
-    widths = {"A": 14, "B": 18, "C": 32, "D": 18, "E": 18, "F": 16, "G": 22}
+    widths = {"A": 14, "B": 18, "C": 32, "D": 18, "E": 18, "F": 16, "G": 22, "H": 22, "I": 14}
     for col, w in widths.items():
         ws.column_dimensions[col].width = w
     ws.column_dimensions["G"].hidden = True
+    ws.column_dimensions["H"].hidden = True
+    ws.column_dimensions["I"].hidden = True
 
     row = 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=6)
@@ -733,6 +735,10 @@ def build_object_heap_sheet(wb, taken_names):
     write_table_header(ws, row, ["obj_id", "key", "value", "class", "cell_ref", "link"])
     style_cell(ws, row, 7, "lookup_key", font=NORMAL_FONT,
                border=THIN_BORDER, alignment=CENTER)
+    style_cell(ws, row, 8, "class_key_value", font=NORMAL_FONT,
+               border=THIN_BORDER, alignment=CENTER)
+    style_cell(ws, row, 9, "obj_id_num", font=NORMAL_FONT,
+               border=THIN_BORDER, alignment=CENTER)
     row += 1
 
     def link_formula(r):
@@ -744,6 +750,12 @@ def build_object_heap_sheet(wb, taken_names):
 
     def lookup_key_formula(r):
         return f'=IF(A{r}="", "", A{r} & "|" & B{r})'
+
+    def class_key_value_formula(r):
+        return f'=IF(A{r}="", "", D{r} & "|" & B{r} & "|" & C{r})'
+
+    def obj_id_num_formula(r):
+        return f'=IFERROR(--MID(A{r}, 5, 99), 0)'
 
     seed = [("obj_0", "(role)", "main", "Object")]
     for tup in seed:
@@ -769,6 +781,14 @@ def build_object_heap_sheet(wb, taken_names):
         style_cell(
             ws, row, 7, lookup_key_formula(row),
             font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+        )
+        style_cell(
+            ws, row, 8, class_key_value_formula(row),
+            font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+        )
+        style_cell(
+            ws, row, 9, obj_id_num_formula(row),
+            font=NORMAL_FONT, border=THIN_BORDER, alignment=CENTER,
         )
         row += 1
 
@@ -798,6 +818,14 @@ def build_object_heap_sheet(wb, taken_names):
         style_cell(
             ws, row, 7, lookup_key_formula(row),
             font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+        )
+        style_cell(
+            ws, row, 8, class_key_value_formula(row),
+            font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+        )
+        style_cell(
+            ws, row, 9, obj_id_num_formula(row),
+            font=NORMAL_FONT, border=THIN_BORDER, alignment=CENTER,
         )
         row += 1
     last_data_row = row - 1
@@ -934,6 +962,10 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
                              f"{oh_sheet}!$D${oh_first}:$D${oh_last}")
         define_workbook_name(wb, "ObjectHeap_lookup_key",
                              f"{oh_sheet}!$G${oh_first}:$G${oh_last}")
+        define_workbook_name(wb, "ObjectHeap_class_key_value",
+                             f"{oh_sheet}!$H${oh_first}:$H${oh_last}")
+        define_workbook_name(wb, "ObjectHeap_obj_id_num",
+                             f"{oh_sheet}!$I${oh_first}:$I${oh_last}")
 
 
 def define_irep_editable_names(wb, irep_meta_list):

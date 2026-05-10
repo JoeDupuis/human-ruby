@@ -4,12 +4,24 @@ module Opcodes
     description "Replace R[a] with the singleton class of the value currently there. Used by `class << obj` and to add singleton methods."
 
     def render
+      dest = args[0]
+      a_n = dest.sub(/^R/, "")
+
+      match_inner = %{MATCH("Class|singleton_of|" & Editable_R#{a_n}, ObjectHeap_class_key_value, 0)}
+      found_obj_id = %{INDEX(ObjectHeap_obj_id, #{match_inner})}
+      next_or_existing = %{=IFERROR(#{found_obj_id}, "obj_" & (1 + MAX(ObjectHeap_obj_id_num)))}
+
+      step2_desc = %{=IFERROR("2. The singleton class of the object in #{dest} is already on ObjectHeap as " & #{found_obj_id} & ". You're done with this opcode.", "2. The singleton class of the object in #{dest} is not on ObjectHeap yet — continue with the next sub-step ↓.")}
+
       <<~STEPS.strip
-        Replace #{args[0]} with the singleton class of the object it currently holds:
-        1. Read the obj_id from #{args[0]}.
-        2. On ObjectHeap, look for a row with class = `Class` and key = `singleton_of` whose value matches that obj_id.
-        3. If found, reuse its obj_id; otherwise append a row: { class: Class, key: singleton_of, value: <obj_id from #{args[0]}> } using next_obj_id from _Registry. (Method rows are added later, one per method, by METHOD/SDEF ops.)
-        4. Write the singleton class's obj_id back into #{args[0]}.
+        Singleton class of the object in #{dest}:
+        1. Set #{dest} to:\t#{next_or_existing}
+        #{step2_desc}
+        3. On the next empty row of ObjectHeap, set the following values:\t\t=Editable_R#{a_n}\tsingleton_of\t=Editable_R#{a_n}\tClass
+        3a. In column A (obj_id), type:\t=Editable_R#{a_n}
+        3b. In column B (key), type:\tsingleton_of
+        3c. In column C (value), type:\t=Editable_R#{a_n}
+        3d. In column D (class), type:\tClass
       STEPS
     end
   end

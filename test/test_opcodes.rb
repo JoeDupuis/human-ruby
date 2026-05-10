@@ -155,9 +155,9 @@ class TestOpcodes < Minitest::Test
 
   def test_setiv
     body = render("SETIV", ["@lol", "R3"])
-    assert_includes body, "Write instance variable @lol"
-    assert_includes body, "On ObjectHeap"
-    assert_includes body, "from R3"
+    assert_includes body, "@lol"
+    assert_includes body, "ObjectHeap"
+    assert_includes body, "=Editable_R3"
   end
 
   def test_getiv
@@ -192,7 +192,7 @@ class TestOpcodes < Minitest::Test
 
   def test_hash_packs_pairs_to_object_heap_when_step_known
     body = render_with_context("HASH", ["R5", "2"], { display_num: 7 })
-    assert_includes body, "On ObjectHeap, in the first empty row"
+    assert_includes body, "On ObjectHeap, first empty row"
     assert_includes body, "Next empty row"
     assert_includes body, '"hash_" & MAX(CallStack_frame_id) & "_" & 7'
     assert_includes body, "=Editable_R5"
@@ -338,9 +338,9 @@ class TestOpcodes < Minitest::Test
   def test_send_new_with_args
     body = render("SEND", ["R5", ":new", "n=2"])
     assert_includes body, "Make a new instance of the class held in the value in R5"
-    assert_includes body, "values in R6..R7 as the args"
-    assert_includes body, "`initialize` recipe"
-    assert_includes body, "put the new instance in R5"
+    assert_includes body, "values in R6..R7 as the constructor args"
+    assert_includes body, "`initialize` method"
+    assert_includes body, "Set R5 to:"
   end
 
   def test_send_new_no_args

@@ -4,7 +4,25 @@ module Opcodes
     description "Load the `::Object` class (the root class of the class hierarchy) into R[a]."
 
     def render
-      "Put the `::Object` class's obj_id in #{args[0]}. (ObjectHeap holds it as a `Class:Object` row — if it's not there yet, append one now: { obj_id: <next>, class: Class, key: name, value: Object }, and remember its obj_id for future lookups.)"
+      dest = args[0]
+      a_n = dest.sub(/^R/, "")
+
+      match_inner = %{MATCH("Class|name|Object", ObjectHeap_class_key_value, 0)}
+      found_obj_id = %{INDEX(ObjectHeap_obj_id, #{match_inner})}
+      next_or_existing = %{=IFERROR(#{found_obj_id}, "obj_" & (1 + MAX(ObjectHeap_obj_id_num)))}
+
+      step2_desc = %{=IFERROR("2. `Object` is already on ObjectHeap as " & #{found_obj_id} & ". You're done with this opcode.", "2. `Object` is not on ObjectHeap yet — continue with the next sub-step ↓.")}
+
+      <<~STEPS.strip
+        Load the `::Object` class into #{dest}:
+        1. Set #{dest} to:\t#{next_or_existing}
+        #{step2_desc}
+        3. On the next empty row of ObjectHeap, set the following values:\t\t=Editable_R#{a_n}\tname\tObject\tClass
+        3a. In column A (obj_id), type:\t=Editable_R#{a_n}
+        3b. In column B (key), type:\tname
+        3c. In column C (value), type:\tObject
+        3d. In column D (class), type:\tClass
+      STEPS
     end
   end
 end
