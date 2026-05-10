@@ -1069,9 +1069,13 @@ def define_nav_back_active_frame(wb):
 
 
 def back_to_active_frame_link():
+    # Pre-check CallStack emptiness — HYPERLINK doesn't error at formula
+    # evaluation when its named-range target resolves to #N/A; it only fails
+    # at click time. So IFERROR around HYPERLINK can't catch the
+    # last-frame-deleted case. Gate on COUNTA instead.
     return (
-        '=IFERROR(HYPERLINK("#Nav_back_active_frame", "↩ back to next step in active frame"), '
-        '"(no active frame)")'
+        '=IF(COUNTA(CallStack_irep)=0, "(no active frame)", '
+        'HYPERLINK("#Nav_back_active_frame", "↩ back to next step in active frame"))'
     )
 
 
