@@ -181,10 +181,11 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
     style_cell(ws, row, 1, '=HYPERLINK("#CallStack!A1", "↑ jump to CallStack")', font=ITALIC_FONT)
     if total_cols >= 2:
         style_cell(ws, row, 2, '=HYPERLINK("#Overview!A1", "↑ Overview")', font=ITALIC_FONT)
-    nav_row = row
     row += 2
 
     row, register_rows = write_registers(ws, row, frame, total_cols)
+    latest_note_button_row = row
+    row += 2
     row, pool_rows = write_pool(ws, row, frame, total_cols)
     row, _ = write_symbols(ws, row, frame, total_cols)
     row = write_children(ws, row, frame, total_cols, child_sheet_names)
@@ -195,10 +196,17 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         sheet_quoted = ws.title.replace("'", "''")
         notes_range = f"'{sheet_quoted}'!${notes_letter}${steps_first_row}:${notes_letter}${steps_last_row}"
         last_note_row = f'LOOKUP(2, 1/({notes_range}<>""), ROW({notes_range}))'
-        latest_link = (
-            f'=IFERROR(HYPERLINK("#\'{sheet_quoted}\'!A" & {last_note_row}, "→ latest note"), "(no notes yet)")'
+        safe = safe_defined_name(ws.title)
+        nav_name = f"Latest_note_{safe}"
+        define_workbook_name(
+            wb, nav_name,
+            f"OFFSET('{sheet_quoted}'!$A$1, IFERROR({last_note_row}, {steps_first_row}) - 1, 0, 1, 14)",
         )
-        style_cell(ws, nav_row, 3, latest_link, font=ITALIC_FONT)
+        latest_link = (
+            f'=IFERROR(HYPERLINK("#{nav_name}", "↩ jump to latest note on this sheet"), '
+            f'"(no notes yet)")'
+        )
+        place_link_button(ws, latest_note_button_row, end_col=total_cols, formula=latest_link)
 
     return {
         "sheet_name": sheet_name,
@@ -1021,11 +1029,11 @@ def back_to_active_frame_link():
     )
 
 
-def place_back_button(ws, row, end_col):
+def place_link_button(ws, row, end_col, formula):
     if end_col > 1:
         ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=end_col)
     style_cell(
-        ws, row, 1, back_to_active_frame_link(),
+        ws, row, 1, formula,
         font=BACK_BUTTON_FONT, fill=BACK_BUTTON_FILL,
         alignment=CENTER, border=THIN_BORDER,
     )
@@ -1034,6 +1042,10 @@ def place_back_button(ws, row, end_col):
         cell.fill = BACK_BUTTON_FILL
         cell.border = THIN_BORDER
     ws.row_dimensions[row].height = 28
+
+
+def place_back_button(ws, row, end_col):
+    place_link_button(ws, row, end_col, back_to_active_frame_link())
 
 
 def build_stdout_sheet(wb, taken_names, inputs):
