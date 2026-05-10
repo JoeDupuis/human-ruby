@@ -119,6 +119,94 @@ class TestCLI < Minitest::Test
     FileUtils.rm_f(out_path)
   end
 
+  def test_keep_values_preserves_user_typed_formulas_in_editable_cells
+    # The human-VM instructs users to type formulas like "=Editable_R3" or
+    # '="kwargs_" & MAX(...)' into yellow editable cells. A previous
+    # restore_user_values skipped any value starting with "=", which
+    # silently dropped those user formulas on --keep-values regen.
+    source = write_source("puts 1")
+    out_path = File.join(@tmp_dir, "test_keep_user_formulas.xlsx")
+    edit_script = File.join(@tmp_dir, "edit_#{object_id}.py")
+    verify_script = File.join(@tmp_dir, "verify_#{object_id}.py")
+
+    Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path)
+    assert_valid_xlsx(out_path)
+
+    File.write(edit_script, <<~PY)
+      from openpyxl import load_workbook
+      wb = load_workbook(#{out_path.inspect})
+      ws = wb["irep_main"]
+      # Locate the Notes column and the first step row below the table header.
+      notes_col = None
+      first_step_row = None
+      for r in range(1, ws.max_row + 1):
+          for c in range(1, 10):
+              if ws.cell(row=r, column=c).value == "Notes":
+                  notes_col = c
+                  first_step_row = r + 1
+                  break
+          if notes_col: break
+      assert notes_col, "Notes column not found"
+      ws.cell(row=first_step_row, column=notes_col, value="literal-x")
+      ws.cell(row=first_step_row + 1, column=notes_col, value='="formula!"')
+      # And a formula in R0's Editable cell (column 4, yellow).
+      reg_row = None
+      for r in range(1, ws.max_row + 1):
+          v = ws.cell(row=r, column=1).value
+          if isinstance(v, str) and v.startswith("R0"):
+              reg_row = r; break
+      assert reg_row, "R0 register row not found"
+      ws.cell(row=reg_row, column=4, value="=Editable_R0")
+      wb.save(#{out_path.inspect})
+    PY
+    out, status = run_python(edit_script)
+    assert status.success?, "edit script failed: #{out}"
+
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path, "--keep-values")
+    assert status.success?, "regen failed: #{output}"
+
+    File.write(verify_script, <<~PY)
+      from openpyxl import load_workbook
+      wb = load_workbook(#{out_path.inspect})
+      ws = wb["irep_main"]
+      notes_col = None
+      first_step_row = None
+      for r in range(1, ws.max_row + 1):
+          for c in range(1, 10):
+              if ws.cell(row=r, column=c).value == "Notes":
+                  notes_col = c
+                  first_step_row = r + 1
+                  break
+          if notes_col: break
+      reg_row = None
+      for r in range(1, ws.max_row + 1):
+          v = ws.cell(row=r, column=1).value
+          if isinstance(v, str) and v.startswith("R0"):
+              reg_row = r; break
+      print("notes_literal=" + repr(ws.cell(row=first_step_row, column=notes_col).value))
+      print("notes_formula=" + repr(ws.cell(row=first_step_row + 1, column=notes_col).value))
+      print("reg_formula=" + repr(ws.cell(row=reg_row, column=4).value))
+    PY
+    out, status = run_python(verify_script)
+    assert status.success?, "verify script failed: #{out}"
+    assert_includes out, "notes_literal='literal-x'",
+      "literal Notes value should survive --keep-values"
+    assert_includes out, %{notes_formula='="formula!"'},
+      "formula-shaped Notes value should survive --keep-values"
+    assert_includes out, "reg_formula='=Editable_R0'",
+      "formula in register Editable cell should survive --keep-values"
+  ensure
+    File.delete(source) if source && File.exist?(source)
+    [edit_script, verify_script].each { |p| File.delete(p) if p && File.exist?(p) }
+    FileUtils.rm_f(out_path)
+  end
+
+  def run_python(script)
+    out, status = Open3.capture2e("python3", script)
+    return [out, status] if status.success?
+    Open3.capture2e("nix-shell", "-p", "python3Packages.openpyxl", "--run", "python3 #{script}")
+  end
+
   def test_compile_overwrites_existing_when_stdin_not_a_tty
     source = write_source("puts 1")
     out_path = File.join(@tmp_dir, "test_existing.xlsx")

@@ -1114,8 +1114,15 @@ def restore_user_values(wb, source_path, irep_meta_list):
                     val = src_ws.cell(row=r, column=c).value
                     if val is None:
                         continue
-                    if isinstance(val, str) and val.startswith("="):
-                        continue
+                    # Restore whatever the user put here, formula or literal.
+                    # The targets list above already restricts us to ranges
+                    # the generator leaves empty for the user to fill in
+                    # (yellow editable cells, Notes column, ObjectHeap rows,
+                    # CallStack rows, etc.), so a previous formula-skip
+                    # check was wrong: it dropped formulas the user *typed*
+                    # into editable cells (e.g., "=Editable_R3" pasted into
+                    # an ObjectHeap key cell, or '="kwargs_" & MAX(...)'
+                    # entered into a register).
                     dst_ws.cell(row=r, column=c, value=val)
 
 
