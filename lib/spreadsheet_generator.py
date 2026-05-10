@@ -648,8 +648,7 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
     ws.row_dimensions[row].height = 32
     row += 1
 
-    style_cell(ws, row, 1, back_to_active_frame_link(), font=BACK_BUTTON_FONT, fill=BACK_BUTTON_FILL, alignment=CENTER, border=THIN_BORDER)
-    ws.row_dimensions[row].height = 28
+    place_back_button(ws, row, end_col=4)
     row += 2
 
     write_table_header(ws, row, ["addr", "label", "Editable", "Returning"])
@@ -696,8 +695,7 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
     )
     ws.row_dimensions[row].height = 28
     row += 1
-    style_cell(ws, row, 1, back_to_active_frame_link(), font=BACK_BUTTON_FONT, fill=BACK_BUTTON_FILL, alignment=CENTER, border=THIN_BORDER)
-    ws.row_dimensions[row].height = 28
+    place_back_button(ws, row, end_col=7)
     row += 2
 
     write_table_header(
@@ -839,8 +837,7 @@ def build_object_heap_sheet(wb, taken_names):
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
     row += 1
-    style_cell(ws, row, 1, back_to_active_frame_link(), font=BACK_BUTTON_FONT, fill=BACK_BUTTON_FILL, alignment=CENTER, border=THIN_BORDER)
-    ws.row_dimensions[row].height = 28
+    place_back_button(ws, row, end_col=6)
     row += 2
 
     write_table_header(ws, row, ["obj_id", "key", "value", "class", "cell_ref", "link"])
@@ -1024,6 +1021,21 @@ def back_to_active_frame_link():
     )
 
 
+def place_back_button(ws, row, end_col):
+    if end_col > 1:
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=end_col)
+    style_cell(
+        ws, row, 1, back_to_active_frame_link(),
+        font=BACK_BUTTON_FONT, fill=BACK_BUTTON_FILL,
+        alignment=CENTER, border=THIN_BORDER,
+    )
+    for c in range(2, end_col + 1):
+        cell = ws.cell(row=row, column=c)
+        cell.fill = BACK_BUTTON_FILL
+        cell.border = THIN_BORDER
+    ws.row_dimensions[row].height = 28
+
+
 def build_stdout_sheet(wb, taken_names, inputs):
     ws = wb.create_sheet(title=safe_sheet_name("stdout", taken_names))
     ws.column_dimensions["A"].width = 100
@@ -1037,8 +1049,7 @@ def build_stdout_sheet(wb, taken_names, inputs):
         font=ITALIC_FONT, alignment=WRAP_TOP,
     )
     row += 1
-    style_cell(ws, row, 1, back_to_active_frame_link(), font=BACK_BUTTON_FONT, fill=BACK_BUTTON_FILL, alignment=CENTER, border=THIN_BORDER)
-    ws.row_dimensions[row].height = 28
+    place_back_button(ws, row, end_col=1)
     row += 1
     first_data_row = row
     for r in range(row, row + 12):
