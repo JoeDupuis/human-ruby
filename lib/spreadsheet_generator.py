@@ -200,10 +200,10 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         nav_name = f"Latest_note_{safe}"
         define_workbook_name(
             wb, nav_name,
-            f"OFFSET('{sheet_quoted}'!$A$1, IFERROR({last_note_row}, {steps_first_row}) - 1, 0, 1, 14)",
+            f"OFFSET('{sheet_quoted}'!$A$1, IFERROR({last_note_row} + 1, {steps_first_row}) - 1, 0, 1, 14)",
         )
         latest_link = (
-            f'=IFERROR(HYPERLINK("#{nav_name}", "↩ jump to latest note on this sheet"), '
+            f'=IFERROR(HYPERLINK("#{nav_name}", "↩ jump to next un-noted step"), '
             f'"(no notes yet)")'
         )
         place_link_button(ws, latest_note_button_row, end_col=total_cols, formula=latest_link)
@@ -1001,7 +1001,10 @@ def _active_frame_target_row_expr():
         f'ROW(INDIRECT({notes_range})))'
     )
     entry_row = f'VLOOKUP({active_irep} & "|0", Registry_StepRows, 2, FALSE)'
-    return f"IFERROR({last_note_row}, {entry_row})"
+    # Land on the row AFTER the latest noted step — i.e. the next un-noted
+    # line to execute. Falls back to step 0 (frame entry) when no notes
+    # have been written yet.
+    return f"IFERROR({last_note_row} + 1, {entry_row})"
 
 
 def _active_frame_sheet_expr():
@@ -1024,7 +1027,7 @@ def define_nav_back_active_frame(wb):
 
 def back_to_active_frame_link():
     return (
-        '=IFERROR(HYPERLINK("#Nav_back_active_frame", "↩ back to active frame"), '
+        '=IFERROR(HYPERLINK("#Nav_back_active_frame", "↩ back to next step in active frame"), '
         '"(no active frame)")'
     )
 
