@@ -589,7 +589,7 @@ class TestOpcodes < Minitest::Test
 
   def test_tdef_final_step_sets_register_to_method_sym_when_in_frame
     body = render_with_context("TDEF", ["R1", ":greet", "I[0]"], { frame_nregs: 2 })
-    assert_includes body, "6. Set R1 to:\t:greet"
+    assert_includes body, "5. Set R1 to:\t:greet"
     refute_includes body, "Editable_R1"
     refute_includes body, "Switch back to this sheet"
   end
@@ -602,7 +602,7 @@ class TestOpcodes < Minitest::Test
   def test_tdef_paste_step_carries_obj_id_key_value
     body = render("TDEF", ["R1", ":greet", "I[0]"])
     paste = body.lines.find { |l| l.include?("Paste the 3 cells") }.chomp
-    assert_equal "2. Switch to ObjectHeap and find the first empty row. Paste the 3 cells from this row (right of the notes column) into columns A:C.\t\t=Editable_R0\t:greet\tI[0]", paste
+    assert_equal "1. Switch to ObjectHeap and find the first empty row. Paste the 3 cells from this row (right of the notes column) into columns A:C.\t\t=Editable_R0\t:greet\tI[0]", paste
   end
 end
 

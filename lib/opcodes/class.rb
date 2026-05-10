@@ -15,22 +15,21 @@ module Opcodes
       next_or_existing = %{=IFERROR(#{found_obj_id}, "obj_" & (1 + MAX(ObjectHeap_obj_id_num)))}
       superclass_value = %{=IF(OR(ISBLANK(Editable_R#{sup_n}), Editable_R#{sup_n}="nil"), "Object", Editable_R#{sup_n})}
 
-      step3_desc = %{=IFERROR("3. `#{class_name}` is already on ObjectHeap as " & #{found_obj_id} & ". You're done with this opcode.", "3. `#{class_name}` is not on ObjectHeap yet — continue with the next sub-step ↓.")}
+      step2_desc = %{=IFERROR("2. `#{class_name}` is already on ObjectHeap as " & #{found_obj_id} & ". You're done with this opcode.", "2. `#{class_name}` is not on ObjectHeap yet — continue with the next sub-step ↓.")}
 
       <<~STEPS.strip
-        1. Define class `#{class_name}`.
-        2. Set #{dest} to:\t#{next_or_existing}
-        #{step3_desc}
-        4. On the next empty row of ObjectHeap, set the following values:\t\t=Editable_R#{a_n}\tname\t#{class_name}\tClass
+        1. Set #{dest} to:\t#{next_or_existing}
+        #{step2_desc}
+        3. On the next empty row of ObjectHeap, set the following values:\t\t=Editable_R#{a_n}\tname\t#{class_name}\tClass
+        3a. In column A (obj_id), type:\t=Editable_R#{a_n}
+        3b. In column B (key), type:\tname
+        3c. In column C (value), type:\t#{class_name}
+        3d. In column D (class), type:\tClass
+        4. On the next empty row of ObjectHeap, set the following values:\t\t=Editable_R#{a_n}\tsuperclass\t#{superclass_value}\tClass
         4a. In column A (obj_id), type:\t=Editable_R#{a_n}
-        4b. In column B (key), type:\tname
-        4c. In column C (value), type:\t#{class_name}
+        4b. In column B (key), type:\tsuperclass
+        4c. In column C (value), type:\t#{superclass_value}
         4d. In column D (class), type:\tClass
-        5. On the next empty row of ObjectHeap, set the following values:\t\t=Editable_R#{a_n}\tsuperclass\t#{superclass_value}\tClass
-        5a. In column A (obj_id), type:\t=Editable_R#{a_n}
-        5b. In column B (key), type:\tsuperclass
-        5c. In column C (value), type:\t#{superclass_value}
-        5d. In column D (class), type:\tClass
       STEPS
     end
   end
