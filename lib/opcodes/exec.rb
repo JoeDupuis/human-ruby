@@ -20,12 +20,13 @@ module Opcodes
 
       sheet_name = "irep_#{child_label}"
       resume_link = %{=HYPERLINK("#'#{sheet_name}'!A1", "→ #{sheet_name}")}
+      vmstack_link = %{=HYPERLINK("#VMStack_returning", "→ select Returning cells")}
 
       <<~STEPS.strip
         1. Open the body of `#{child_label}` as a fresh frame.
         2. On CallStack, in the row marked ▶ (column A), set parked_at_step:\t#{next_step}
         3. In the same row, set return_into_reg:\t#{dest}
-        4. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack. This commits your pending edits.
+        4. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack. This commits your pending edits.\t\t#{vmstack_link}
         5. Switch back to CallStack. Append a new row at the bottom with these values:\t\t#{new_frame_id}\t#{child_label}\t#{new_base}\t\t#{dest}
         6. frame_id:\t#{new_frame_id}
         7. irep:\t#{child_label}

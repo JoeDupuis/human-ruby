@@ -108,6 +108,15 @@ def quote_sheet(name):
     return f"'{name}'" if re.search(r"[^A-Za-z0-9_]", name) else name
 
 
+def safe_defined_name(s):
+    cleaned = re.sub(r"[^A-Za-z0-9_]", "_", str(s))
+    if not cleaned:
+        cleaned = "_"
+    if cleaned[0].isdigit():
+        cleaned = "_" + cleaned
+    return cleaned
+
+
 def define_workbook_name(wb, name, attr_text):
     wb.defined_names[name] = DefinedName(name, attr_text=attr_text)
 
@@ -407,13 +416,16 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
     steps_first_row = row
     step_header_rows = []
 
+    sheet_safe = safe_defined_name(ws.title)
+    initial_link = f'=HYPERLINK("#nav_{sheet_safe}_initial", "→ select Initial cells")'
     entry_step = {
         "num": 0,
         "addr": 0,
         "signature": "(frame entry)",
         "body": (
-            "Frame entry — page in this frame's registers.\n"
-            "1. Copy the Initial column (gray, formula-driven) into the Editable column (yellow) for every register row."
+            "Frame entry — page in this frame's registers. Copy the Initial column "
+            "(gray, formula-driven) into the Editable column (yellow) for every "
+            f"register row.\t\t{initial_link}"
         ),
     }
     argc_col_letter = get_column_letter(argc_col)
@@ -981,6 +993,18 @@ def define_irep_editable_names(wb, irep_meta_list):
             define_sheet_name(wb, meta["sheet_name"], name, attr)
 
 
+def define_irep_nav_names(wb, irep_meta_list):
+    for meta in irep_meta_list:
+        register_rows = meta.get("register_rows") or []
+        if not register_rows:
+            continue
+        sheet = quote_sheet(meta["sheet_name"])
+        first_reg = register_rows[0]
+        last_reg = register_rows[-1]
+        nav = f"nav_{safe_defined_name(meta['sheet_name'])}_initial"
+        define_workbook_name(wb, nav, f"{sheet}!$C${first_reg}:$C${last_reg}")
+
+
 def wire_irep_formulas(wb, irep_meta_list):
     for meta in irep_meta_list:
         ws = wb[meta["sheet_name"]]
@@ -1133,6 +1157,7 @@ def main():
 
     define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta)
     define_irep_editable_names(wb, irep_meta_list)
+    define_irep_nav_names(wb, irep_meta_list)
     wire_irep_formulas(wb, irep_meta_list)
     wire_vmstack_formulas(wb, vmstack_meta)
     wire_callstack_formulas(wb, callstack_meta)

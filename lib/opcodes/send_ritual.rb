@@ -30,7 +30,8 @@ module Opcodes
       pack_lines, step = build_kwarg_pack_lines(step, dest, arity_n, arity_nk, "#{caller_frame_id} + 1")
       lines.concat(pack_lines)
 
-      lines << "#{step}. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack. This commits your pending edits."
+      vmstack_link = %{=HYPERLINK("#VMStack_returning", "→ select Returning cells")}
+      lines << "#{step}. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack. This commits your pending edits.\t\t#{vmstack_link}"
       step += 1
       lines << "#{step}. Switch back to CallStack. Append a new row at the bottom with these values:\t\t=#{caller_frame_id} + 1\t#{irep_lookup}\t=#{caller_base} + #{a}*8\t\t#{dest}"
       step += 1

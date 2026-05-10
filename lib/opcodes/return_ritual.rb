@@ -52,10 +52,12 @@ module Opcodes
         " \"5. Resume on step \" & #{caller_parked} & \" of sheet irep_\" & #{caller_irep} & \". Click here to jump:\")," \
         " \"5. Resume on the caller's parked step. Click here to jump:\"))"
 
+      vmstack_link = %{=HYPERLINK("#VMStack_returning", "→ select Returning cells")}
+
       <<~STEPS.strip
         #{intro}
         #{step2}
-        3. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack.
+        3. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack.\t\t#{vmstack_link}
         4. #{unwind}
         #{desc_formula}\t#{link_formula}
       STEPS
