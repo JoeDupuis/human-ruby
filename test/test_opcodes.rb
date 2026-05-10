@@ -37,22 +37,19 @@ class TestOpcodes < Minitest::Test
 
   def test_send_no_kwargs
     body = render("SEND", ["R5", ":foo", "n=2"])
-    assert_includes body, "Call-and-park ritual"
+    assert_includes body, "set parked_at_step:"
     assert_includes body, ":foo"
     assert_includes body, "return_into_reg:"
     assert_includes body, "R5"
   end
 
-  def test_send_ritual_main_step_appends_parked_and_return_paste_cells
+  def test_send_ritual_first_step_carries_next_step_value
     body = render_with_context("SEND", ["R5", ":foo", "n=0"], { display_num: 7 })
-    ritual_line = body.lines.find { |l| l.start_with?("Call-and-park ritual") }
-    refute_nil ritual_line
-    parts = ritual_line.chomp.split("\t")
-    # desc, value(empty), paste1=next_step, paste2=dest
-    assert_equal 4, parts.length
-    assert_equal "", parts[1]
-    assert_equal "8", parts[2]
-    assert_equal "R5", parts[3]
+    parked_line = body.lines.find { |l| l.include?("set parked_at_step:") }
+    refute_nil parked_line
+    parts = parked_line.chomp.split("\t")
+    assert_equal 2, parts.length
+    assert_equal "8", parts[1]
   end
 
   def test_send_ritual_callstack_append_step_appends_5_paste_cells
@@ -72,14 +69,14 @@ class TestOpcodes < Minitest::Test
 
   def test_send_with_kwargs
     body = render("SEND", ["R5", ":foo", "n=1|nk=2"])
-    assert_includes body, "Call-and-park ritual"
+    assert_includes body, "set parked_at_step:"
     assert_includes body, ":foo"
   end
 
   def test_send_zero_args
     body = render("SEND", ["R5", ":foo", "n=0"])
     refute_includes body, "Args:"
-    assert_includes body, "Call-and-park ritual"
+    assert_includes body, "set parked_at_step:"
   end
 
   def test_send_resume_step_uses_dynamic_sheet_link
@@ -128,14 +125,15 @@ class TestOpcodes < Minitest::Test
 
   def test_send_splat
     body = render("SEND", ["R5", ":foo", "n=*"])
-    assert_includes body, "Call-and-park ritual"
+    assert_includes body, "set parked_at_step:"
     assert_includes body, ":foo"
   end
 
   def test_ssend
     body = render("SSEND", ["R3", ":foo", "n=1"])
-    assert_includes body, ":foo on `self`"
-    assert_includes body, "Call-and-park ritual"
+    assert_includes body, ":foo"
+    assert_includes body, "Editable_R0"
+    assert_includes body, "set parked_at_step:"
     assert_includes body, "ObjectHeap_lookup_key"
   end
 
@@ -255,7 +253,7 @@ class TestOpcodes < Minitest::Test
 
   def test_return
     body = render("RETURN", ["R3"])
-    assert_includes body, "Return ritual"
+    assert_includes body, "Copy this into R0"
     assert_includes body, "Editable_R3"
     assert_includes body, "▶"
   end
@@ -275,7 +273,7 @@ class TestOpcodes < Minitest::Test
 
   def test_retnil
     body = render("RETNIL", [])
-    assert_includes body, "Return ritual"
+    assert_includes body, "Copy this into R0"
     assert_includes body, "nil"
   end
 
@@ -338,8 +336,8 @@ class TestOpcodes < Minitest::Test
 
   def test_send_new_with_args
     body = render("SEND", ["R5", ":new", "n=2"])
-    assert_includes body, "Make a new instance of the class held in the value in R5"
-    assert_includes body, "`initialize`"
+    assert_includes body, "On the next empty row of ObjectHeap"
+    assert_includes body, ":initialize"
     assert_includes body, "Set R5 to"
     # SEND ritual is now inlined after the allocation steps
     assert_includes body, "On CallStack"
@@ -348,7 +346,8 @@ class TestOpcodes < Minitest::Test
 
   def test_send_new_no_args
     body = render("SEND0", ["R5", ":new"])
-    assert_includes body, "Make a new instance"
+    assert_includes body, "On the next empty row of ObjectHeap"
+    assert_includes body, ":initialize"
     refute_includes body, "Pass the value"
   end
 
@@ -419,22 +418,25 @@ class TestOpcodes < Minitest::Test
 
   def test_send_generic_fallback_for_unknown_method
     body = render("SEND", ["R5", ":bar", "n=1"])
-    assert_includes body, ":bar on the receiver in R5"
+    assert_includes body, ":bar"
+    assert_includes body, "Editable_R5"
     assert_includes body, "return_into_reg:"
     assert_includes body, "R5"
-    assert_includes body, "Call-and-park ritual"
+    assert_includes body, "set parked_at_step:"
   end
 
   def test_sendb_generic_fallback_for_unknown_method
     body = render("SENDB", ["R5", ":bar", "n=0"])
-    assert_includes body, ":bar on the receiver in R5"
-    assert_includes body, "Call-and-park ritual"
+    assert_includes body, ":bar"
+    assert_includes body, "Editable_R5"
+    assert_includes body, "set parked_at_step:"
   end
 
   def test_send_iteration_method_without_block_falls_through_generic
     body = render("SEND", ["R5", ":each", "n=0"])
-    assert_includes body, ":each on the receiver in R5"
-    assert_includes body, "Call-and-park ritual"
+    assert_includes body, ":each"
+    assert_includes body, "Editable_R5"
+    assert_includes body, "set parked_at_step:"
   end
 
   def test_enter_argc_check_excludes_optional_and_keyword_params
@@ -587,7 +589,7 @@ class TestOpcodes < Minitest::Test
 
   def test_tdef_final_step_sets_register_to_method_sym_when_in_frame
     body = render_with_context("TDEF", ["R1", ":greet", "I[0]"], { frame_nregs: 2 })
-    assert_includes body, "5. Set R1 to:\t:greet"
+    assert_includes body, "6. Set R1 to:\t:greet"
     refute_includes body, "Editable_R1"
     refute_includes body, "Switch back to this sheet"
   end
@@ -597,10 +599,10 @@ class TestOpcodes < Minitest::Test
     refute_includes body, "Set R1 to:"
   end
 
-  def test_tdef_main_step_appends_paste_cells_for_obj_id_key_value
+  def test_tdef_paste_step_carries_obj_id_key_value
     body = render("TDEF", ["R1", ":greet", "I[0]"])
-    header = body.lines.first.chomp
-    assert_equal "Attach instance method :greet to the target class:\t\t=Editable_R0\t:greet\tI[0]", header
+    paste = body.lines.find { |l| l.include?("Paste the 3 cells") }.chomp
+    assert_equal "2. Switch to ObjectHeap and find the first empty row. Paste the 3 cells from this row (right of the notes column) into columns A:C.\t\t=Editable_R0\t:greet\tI[0]", paste
   end
 end
 

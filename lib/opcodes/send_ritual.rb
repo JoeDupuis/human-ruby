@@ -1,10 +1,8 @@
 module Opcodes
   module SendRitual
     def send_ritual(receiver_kind:, dest:, method_sym:, arg_phrase:, with_block: false)
-      next_step = step_number ? step_number + 1 : "(this step + 1)"
-      header = "Call-and-park ritual (#{method_sym} on #{kind_label(receiver_kind, dest)}):\t\t#{next_step}\t#{dest}"
-      body = send_ritual_body(receiver_kind: receiver_kind, dest: dest, method_sym: method_sym, arg_phrase: arg_phrase, start_step: 1)
-      ([header] + body).join("\n")
+      context = "1. Call #{method_sym} on #{kind_label(receiver_kind, dest)}. Park this frame and switch to a new one for the call."
+      ([context] + send_ritual_body(receiver_kind: receiver_kind, dest: dest, method_sym: method_sym, arg_phrase: arg_phrase, start_step: 2)).join("\n")
     end
 
     # Returns the SEND ritual sub-step lines (no header) starting from the
@@ -75,14 +73,14 @@ module Opcodes
       next_obj_id_formula = %{="obj_" & (1 + MAX(ObjectHeap_obj_id_num))}
       current_max_obj_id_formula = %{="obj_" & MAX(ObjectHeap_obj_id_num)}
       <<~STEPS.strip
-        Class#new — allocate then initialize:
-        1. On the next empty row of ObjectHeap, set the following values:\t\t#{next_obj_id_formula}\t(role)\tinstance\t#{class_name_lookup}
-        1a. In column A (obj_id), type:\t#{next_obj_id_formula}
-        1b. In column B (key), type:\t(role)
-        1c. In column C (value), type:\tinstance
-        1d. In column D (class), type:\t#{class_name_lookup}
-        2. Set #{dest} to (the obj_id you just appended above):\t#{current_max_obj_id_formula}
-        3. Run the class's `initialize` method on the new instance using the SEND ritual against #{dest} (each SETIV inside `initialize` adds one more row to ObjectHeap for that ivar).#{arg_clause}
+        1. Allocate a new instance of the class held in #{dest}, then run its `initialize` method.
+        2. On the next empty row of ObjectHeap, set the following values:\t\t#{next_obj_id_formula}\t(role)\tinstance\t#{class_name_lookup}
+        2a. In column A (obj_id), type:\t#{next_obj_id_formula}
+        2b. In column B (key), type:\t(role)
+        2c. In column C (value), type:\tinstance
+        2d. In column D (class), type:\t#{class_name_lookup}
+        3. Set #{dest} to (the obj_id you just appended above):\t#{current_max_obj_id_formula}
+        4. Run the class's `initialize` method on the new instance using the SEND ritual against #{dest} (each SETIV inside `initialize` adds one more row to ObjectHeap for that ivar).#{arg_clause}
       STEPS
     end
 

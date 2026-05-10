@@ -22,17 +22,17 @@ module Opcodes
       resume_link = %{=HYPERLINK("#'#{sheet_name}'!A1", "→ #{sheet_name}")}
 
       <<~STEPS.strip
-        Open the body of `#{child_label}` as a fresh frame:\t\t#{next_step}\t#{dest}
-        1. On CallStack, in the row marked ▶ (column A), set parked_at_step:\t#{next_step}
-        2. In the same row, set return_into_reg:\t#{dest}
-        3. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack. This commits your pending edits.
-        4. Switch back to CallStack. Append a new row at the bottom with these values:\t\t#{new_frame_id}\t#{child_label}\t#{new_base}\t\t#{dest}
-        5. frame_id:\t#{new_frame_id}
-        6. irep:\t#{child_label}
-        7. base_offset:\t#{new_base}
-        8. parked_at_step: leave empty (this becomes the active frame)
-        9. return_into_reg:\t#{dest}
-        10. Click the link on the right to jump to the `#{child_label}` sheet. Begin at step 0 (frame entry).\t#{resume_link}
+        1. Open the body of `#{child_label}` as a fresh frame.
+        2. On CallStack, in the row marked ▶ (column A), set parked_at_step:\t#{next_step}
+        3. In the same row, set return_into_reg:\t#{dest}
+        4. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack. This commits your pending edits.
+        5. Switch back to CallStack. Append a new row at the bottom with these values:\t\t#{new_frame_id}\t#{child_label}\t#{new_base}\t\t#{dest}
+        6. frame_id:\t#{new_frame_id}
+        7. irep:\t#{child_label}
+        8. base_offset:\t#{new_base}
+        9. parked_at_step: leave empty (this becomes the active frame)
+        10. return_into_reg:\t#{dest}
+        11. Click the link on the right to jump to the `#{child_label}` sheet. Begin at step 0 (frame entry).\t#{resume_link}
       STEPS
     end
   end

@@ -10,19 +10,28 @@ module Opcodes
                  "Delete the row marked ▶ from CallStack (the active frame). The next-largest frame_id below becomes the new ▶."
                end
 
-      step1 =
+      step2 =
         if value_already_in_r0
-          "1. Already in R0 (returning `self`)."
+          "2. Already in R0 (returning `self`)."
         elsif return_value
-          "1. Copy this into R0:\t#{return_value}"
+          "2. Copy this into R0:\t#{return_value}"
         else
-          "1. Copy the return value into R0."
+          "2. Copy the return value into R0."
         end
 
+      intro = case kind
+              when :return_blk
+                "1. Return from the enclosing method back to its caller."
+              when :break
+                "1. Break out of the block and return from the method that yielded into it."
+              else
+                "1. Return from this frame back to its caller."
+              end
+
       callstack_count = "COUNTA(CallStack_irep)"
-      # Step 4 is read AFTER step 3 deletes the ▶ row, so the active frame on
+      # Step 5 is read AFTER step 4 deletes the ▶ row, so the active frame on
       # CallStack at that moment IS the caller. Use MAX(frame_id) as the caller
-      # id, falling back to LARGE(...,2) if step 4 is peeked at before step 3.
+      # id, falling back to LARGE(...,2) if step 5 is peeked at before step 4.
       caller_id = "IFERROR(MAX(CallStack_frame_id), 0)"
       caller_match = "MATCH(#{caller_id}, CallStack_frame_id, 0)"
       caller_irep = "INDEX(CallStack_irep, #{caller_match})"
@@ -37,17 +46,17 @@ module Opcodes
         " HYPERLINK(\"#'\" & #{sheet_lookup} & \"'!\" & ADDRESS(#{step_row_at}, 1, 4, TRUE), \"→ jump to step\")), \"\"))"
       desc_formula =
         "=IF(#{callstack_count} = 0, " \
-        "\"4. No caller — the program ends here. Stop executing.\"," \
+        "\"5. No caller — the program ends here. Stop executing.\"," \
         " IFERROR(IF(#{caller_parked}=\"\"," \
-        " \"4. Resume at frame entry of sheet irep_\" & #{caller_irep} & \". Click here to jump:\"," \
-        " \"4. Resume on step \" & #{caller_parked} & \" of sheet irep_\" & #{caller_irep} & \". Click here to jump:\")," \
-        " \"4. Resume on the caller's parked step. Click here to jump:\"))"
+        " \"5. Resume at frame entry of sheet irep_\" & #{caller_irep} & \". Click here to jump:\"," \
+        " \"5. Resume on step \" & #{caller_parked} & \" of sheet irep_\" & #{caller_irep} & \". Click here to jump:\")," \
+        " \"5. Resume on the caller's parked step. Click here to jump:\"))"
 
       <<~STEPS.strip
-        Return ritual:
-        #{step1}
-        2. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack.
-        3. #{unwind}
+        #{intro}
+        #{step2}
+        3. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack.
+        4. #{unwind}
         #{desc_formula}\t#{link_formula}
       STEPS
     end

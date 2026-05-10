@@ -13,17 +13,17 @@ module Opcodes
       found_obj_id = %{INDEX(ObjectHeap_obj_id, #{match_inner})}
       next_or_existing = %{=IFERROR(#{found_obj_id}, "obj_" & (1 + MAX(ObjectHeap_obj_id_num)))}
 
-      step2_desc = %{=IFERROR("2. `#{module_name}` is already on ObjectHeap as " & #{found_obj_id} & ". You're done with this opcode.", "2. `#{module_name}` is not on ObjectHeap yet — continue with the next sub-step ↓.")}
+      step3_desc = %{=IFERROR("3. `#{module_name}` is already on ObjectHeap as " & #{found_obj_id} & ". You're done with this opcode.", "3. `#{module_name}` is not on ObjectHeap yet — continue with the next sub-step ↓.")}
 
       <<~STEPS.strip
-        Define module `#{module_name}`:
-        1. Set #{dest} to:\t#{next_or_existing}
-        #{step2_desc}
-        3. On the next empty row of ObjectHeap, set the following values:\t\t=Editable_R#{a_n}\tname\t#{module_name}\tModule
-        3a. In column A (obj_id), type:\t=Editable_R#{a_n}
-        3b. In column B (key), type:\tname
-        3c. In column C (value), type:\t#{module_name}
-        3d. In column D (class), type:\tModule
+        1. Define module `#{module_name}`.
+        2. Set #{dest} to:\t#{next_or_existing}
+        #{step3_desc}
+        4. On the next empty row of ObjectHeap, set the following values:\t\t=Editable_R#{a_n}\tname\t#{module_name}\tModule
+        4a. In column A (obj_id), type:\t=Editable_R#{a_n}
+        4b. In column B (key), type:\tname
+        4c. In column C (value), type:\t#{module_name}
+        4d. In column D (class), type:\tModule
       STEPS
     end
   end

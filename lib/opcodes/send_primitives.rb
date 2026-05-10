@@ -124,16 +124,14 @@ module Opcodes
       class_name_formula = %{=IFERROR(INDEX(ObjectHeap_value, MATCH(Editable_R#{a_n} & "|name", ObjectHeap_lookup_key, 0)), IFERROR(INDEX(ObjectHeap_class, MATCH(Editable_R#{a_n}, ObjectHeap_obj_id, 0)), ""))}
       next_obj_id_formula = %{="obj_" & (1 + MAX(ObjectHeap_obj_id_num))}
       current_max_obj_id_formula = %{="obj_" & MAX(ObjectHeap_obj_id_num)}
-      next_step = step_number ? step_number + 1 : "(this step + 1)"
-
       alloc_lines = [
-        "Make a new instance of the class held in #{receiver_phrase} (`:new`) — allocate, then call `initialize` via the SEND ritual:\t\t#{next_step}\t#{dest}",
-        "1. On the next empty row of ObjectHeap, set the following values:\t\t#{next_obj_id_formula}\t(role)\tinstance\t#{class_name_formula}",
-        "1a. In column A (obj_id), type:\t#{next_obj_id_formula}",
-        "1b. In column B (key), type:\t(role)",
-        "1c. In column C (value), type:\tinstance",
-        "1d. In column D (class), type:\t#{class_name_formula}",
-        "2. Set #{dest} to (the obj_id you just appended above):\t#{current_max_obj_id_formula}"
+        "1. Allocate a new instance of the class held in #{receiver_phrase}, then run its `initialize` method via the SEND ritual.",
+        "2. On the next empty row of ObjectHeap, set the following values:\t\t#{next_obj_id_formula}\t(role)\tinstance\t#{class_name_formula}",
+        "2a. In column A (obj_id), type:\t#{next_obj_id_formula}",
+        "2b. In column B (key), type:\t(role)",
+        "2c. In column C (value), type:\tinstance",
+        "2d. In column D (class), type:\t#{class_name_formula}",
+        "3. Set #{dest} to (the obj_id you just appended above):\t#{current_max_obj_id_formula}"
       ]
 
       send_lines = send_ritual_body(
@@ -141,7 +139,7 @@ module Opcodes
         dest: dest,
         method_sym: ":initialize",
         arg_phrase: { arity: arity, summary: "(constructor args)" },
-        start_step: 3
+        start_step: 4
       )
 
       (alloc_lines + send_lines).join("\n")
