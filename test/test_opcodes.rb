@@ -547,5 +547,11 @@ class TestOpcodes < Minitest::Test
     refute_includes body, "Editable_R1"
     refute_includes body, "Switch back to this sheet"
   end
+
+  def test_tdef_main_step_appends_paste_cells_for_obj_id_key_value
+    body = render("TDEF", ["R1", ":greet", "I[0]"])
+    header = body.lines.first.chomp
+    assert_equal "Attach instance method :greet to the target class:\t\t=Editable_R0\t:greet\tI[0]", header
+  end
 end
 

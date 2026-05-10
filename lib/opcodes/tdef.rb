@@ -8,7 +8,7 @@ module Opcodes
       irep_label = child_irep_name(args[2]) || args[2]
       reg_a = args[0].sub(/^R/, "")
       <<~STEPS.strip
-        Attach instance method #{method_sym} to the target class:
+        Attach instance method #{method_sym} to the target class:\t\t=Editable_R0\t#{method_sym}\t#{irep_label}
         1. Switch to ObjectHeap and find the first empty row.
         2. In column A (obj_id), type:\t=Editable_R0
         3. In column B (key), type:\t#{method_sym}

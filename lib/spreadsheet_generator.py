@@ -132,6 +132,9 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         ws.column_dimensions["F"].width = 10
         ws.column_dimensions["G"].width = 6
         ws.column_dimensions["G"].hidden = True
+        ws.column_dimensions["H"].width = 18
+        ws.column_dimensions["I"].width = 24
+        ws.column_dimensions["J"].width = 24
         total_cols = 5
     else:
         ws.column_dimensions["A"].width = 18
@@ -141,6 +144,9 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         ws.column_dimensions["E"].width = 10
         ws.column_dimensions["F"].width = 6
         ws.column_dimensions["F"].hidden = True
+        ws.column_dimensions["G"].width = 18
+        ws.column_dimensions["H"].width = 24
+        ws.column_dimensions["I"].width = 24
         total_cols = 4
 
     row = 1
@@ -277,9 +283,12 @@ def write_children(ws, row, frame, total_cols, child_sheet_names):
 
 def split_substep(line):
     if "\t" in line:
-        desc, _, val = line.partition("\t")
-        return desc.rstrip(), val.lstrip()
-    return line, ""
+        parts = line.split("\t")
+        desc = parts[0].rstrip()
+        value = (parts[1] if len(parts) > 1 else "").lstrip()
+        paste = parts[2:] if len(parts) > 2 else []
+        return desc, value, paste
+    return line, "", []
 
 
 _ARGC_NEQ = re.compile(r'\bn=(\d+)')
@@ -431,7 +440,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
                 ws, row, 3, s["signature"],
                 font=OP_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
-        header_desc, header_value = split_substep(header_line)
+        header_desc, header_value, header_paste = split_substep(header_line)
         style_cell(
             ws, row, body_col, header_desc,
             font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
@@ -446,11 +455,17 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
         argc = extract_argc_from_signature(s.get("signature"))
         if argc is not None:
             ws.cell(row=row, column=argc_col, value=argc)
+        for i, paste_val in enumerate(header_paste):
+            style_cell(
+                ws, row, argc_col + 1 + i, paste_val,
+                font=NORMAL_FONT, fill=GREY if paste_val else None,
+                border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+            )
         ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(header_desc, body_col_chars) * 16 + 4)
         row += 1
 
         for sub in sub_lines:
-            sub_desc, sub_value = split_substep(sub)
+            sub_desc, sub_value, _ = split_substep(sub)
             style_cell(ws, row, 1, "↳", font=SMALL_FONT, fill=GREY,
                        border=THIN_BORDER, alignment=CENTER)
             style_cell(ws, row, 2, "", font=ADDR_FONT, fill=GREY,
