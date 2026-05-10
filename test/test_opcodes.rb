@@ -43,6 +43,33 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "R5"
   end
 
+  def test_send_ritual_main_step_appends_parked_and_return_paste_cells
+    body = render_with_context("SEND", ["R5", ":foo", "n=0"], { display_num: 7 })
+    ritual_line = body.lines.find { |l| l.start_with?("Call-and-park ritual") }
+    refute_nil ritual_line
+    parts = ritual_line.chomp.split("\t")
+    # desc, value(empty), paste1=next_step, paste2=dest
+    assert_equal 4, parts.length
+    assert_equal "", parts[1]
+    assert_equal "8", parts[2]
+    assert_equal "R5", parts[3]
+  end
+
+  def test_send_ritual_callstack_append_step_appends_5_paste_cells
+    body = render("SEND", ["R5", ":foo", "n=0"])
+    append_line = body.lines.find { |l| l.include?("Switch back to CallStack") }
+    refute_nil append_line
+    parts = append_line.chomp.split("\t")
+    # desc, value(empty), frame_id, irep, base_offset, parked(empty), return_into_reg
+    assert_equal 7, parts.length
+    assert_equal "", parts[1]
+    assert_match(/\AINDEX\(CallStack_frame_id/, parts[2].sub(/\A=/, ""))
+    assert_match(/\A=IFERROR/, parts[3])
+    assert_match(/\AINDEX\(CallStack_base/, parts[4].sub(/\A=/, ""))
+    assert_equal "", parts[5]
+    assert_equal "R5", parts[6]
+  end
+
   def test_send_with_kwargs
     body = render("SEND", ["R5", ":foo", "n=1|nk=2"])
     assert_includes body, "Call-and-park ritual"

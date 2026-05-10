@@ -11,7 +11,7 @@ module Opcodes
 
       arity_n, arity_nk = arg_phrase[:arity]
 
-      lines = ["Call-and-park ritual (#{method_sym} on #{kind_label(receiver_kind, dest)}):"]
+      lines = ["Call-and-park ritual (#{method_sym} on #{kind_label(receiver_kind, dest)}):\t\t#{next_step}\t#{dest}"]
       step = 1
       lines << "#{step}. On CallStack, in the row marked ▶ (column A), set parked_at_step:\t#{next_step}"
       step += 1
@@ -23,7 +23,7 @@ module Opcodes
 
       lines << "#{step}. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack. This commits your pending edits."
       step += 1
-      lines << "#{step}. Switch back to CallStack. Append a new row at the bottom with these values:"
+      lines << "#{step}. Switch back to CallStack. Append a new row at the bottom with these values:\t\t=#{caller_frame_id} + 1\t#{irep_lookup}\t=#{caller_base} + #{a}*8\t\t#{dest}"
       step += 1
       lines << "#{step}. frame_id:\t=#{caller_frame_id} + 1"
       step += 1

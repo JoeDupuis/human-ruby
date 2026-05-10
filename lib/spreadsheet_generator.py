@@ -132,9 +132,11 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         ws.column_dimensions["F"].width = 10
         ws.column_dimensions["G"].width = 6
         ws.column_dimensions["G"].hidden = True
-        ws.column_dimensions["H"].width = 18
+        ws.column_dimensions["H"].width = 14
         ws.column_dimensions["I"].width = 24
         ws.column_dimensions["J"].width = 24
+        ws.column_dimensions["K"].width = 14
+        ws.column_dimensions["L"].width = 14
         total_cols = 5
     else:
         ws.column_dimensions["A"].width = 18
@@ -144,9 +146,11 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         ws.column_dimensions["E"].width = 10
         ws.column_dimensions["F"].width = 6
         ws.column_dimensions["F"].hidden = True
-        ws.column_dimensions["G"].width = 18
+        ws.column_dimensions["G"].width = 14
         ws.column_dimensions["H"].width = 24
         ws.column_dimensions["I"].width = 24
+        ws.column_dimensions["J"].width = 14
+        ws.column_dimensions["K"].width = 14
         total_cols = 4
 
     row = 1
@@ -465,7 +469,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
         row += 1
 
         for sub in sub_lines:
-            sub_desc, sub_value, _ = split_substep(sub)
+            sub_desc, sub_value, sub_paste = split_substep(sub)
             style_cell(ws, row, 1, "↳", font=SMALL_FONT, fill=GREY,
                        border=THIN_BORDER, alignment=CENTER)
             style_cell(ws, row, 2, "", font=ADDR_FONT, fill=GREY,
@@ -484,6 +488,12 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
             )
             style_cell(ws, row, notes_col, "",
                        font=NORMAL_FONT, border=THIN_BORDER, alignment=CENTER)
+            for i, paste_val in enumerate(sub_paste):
+                style_cell(
+                    ws, row, argc_col + 1 + i, paste_val,
+                    font=NORMAL_FONT, fill=GREY if paste_val else None,
+                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+                )
             ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(sub_desc, body_col_chars) * 16 + 4)
             row += 1
 
