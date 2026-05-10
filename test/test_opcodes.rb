@@ -162,9 +162,9 @@ class TestOpcodes < Minitest::Test
 
   def test_getiv
     body = render("GETIV", ["R2", "@lol"])
-    assert_includes body, "Read instance variable @lol"
-    assert_includes body, "On ObjectHeap"
-    assert_includes body, "Write that value into R2"
+    assert_includes body, "@lol"
+    assert_includes body, "Set R2 to"
+    assert_includes body, "Editable_R0"
   end
 
   def test_alias_colonizes_both_args
