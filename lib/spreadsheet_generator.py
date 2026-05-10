@@ -22,6 +22,8 @@ HEADER_ROW_FONT = Font(name="Arial", bold=True, size=11)
 NORMAL_FONT = Font(name="Arial", size=11)
 SMALL_FONT = Font(name="Arial", size=10)
 ITALIC_FONT = Font(name="Arial", italic=True, size=10)
+BACK_BUTTON_FONT = Font(name="Arial", bold=True, size=14, color="1F4E79", underline="single")
+BACK_BUTTON_FILL = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
 ADDR_FONT = Font(name="Courier New", size=9, color="666666")
 OP_FONT = Font(name="Courier New", size=10, color="555555")
 
@@ -438,9 +440,12 @@ def resolve_nav_token(val):
     m = HEAP_LAST_RE.match(val)
     if m:
         col = m.group(1)
-        expr = m.group(2)
-        row_expr = f"AGGREGATE(14, 6, ROW(ObjectHeap_obj_id)/(ObjectHeap_obj_id={expr}), 1)"
-        return f'=HYPERLINK("#\'ObjectHeap\'!{col}" & ({row_expr}), "→ this obj_id row, col {col}")'
+        # We keep the parsed expr in the token for self-documentation, but the
+        # actual row resolution uses COUNTA-1+first — the row where col A was
+        # last typed. AGGREGATE/comparison-array formulas fall to Excel's
+        # @-injection on load and resolve to #NAME?, so we avoid them.
+        row_expr = "(COUNTA(ObjectHeap_obj_id) + ObjectHeap_first_data_row - 1)"
+        return f'=HYPERLINK("#\'ObjectHeap\'!{col}" & {row_expr}, "→ this obj_id row, col {col}")'
     return None
 
 
@@ -643,7 +648,8 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
     ws.row_dimensions[row].height = 32
     row += 1
 
-    style_cell(ws, row, 1, back_to_active_frame_link(), font=ITALIC_FONT)
+    style_cell(ws, row, 1, back_to_active_frame_link(), font=BACK_BUTTON_FONT, fill=BACK_BUTTON_FILL, alignment=CENTER, border=THIN_BORDER)
+    ws.row_dimensions[row].height = 28
     row += 2
 
     write_table_header(ws, row, ["addr", "label", "Editable", "Returning"])
@@ -690,7 +696,8 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
     )
     ws.row_dimensions[row].height = 28
     row += 1
-    style_cell(ws, row, 1, back_to_active_frame_link(), font=ITALIC_FONT)
+    style_cell(ws, row, 1, back_to_active_frame_link(), font=BACK_BUTTON_FONT, fill=BACK_BUTTON_FILL, alignment=CENTER, border=THIN_BORDER)
+    ws.row_dimensions[row].height = 28
     row += 2
 
     write_table_header(
@@ -832,7 +839,8 @@ def build_object_heap_sheet(wb, taken_names):
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
     row += 1
-    style_cell(ws, row, 1, back_to_active_frame_link(), font=ITALIC_FONT)
+    style_cell(ws, row, 1, back_to_active_frame_link(), font=BACK_BUTTON_FONT, fill=BACK_BUTTON_FILL, alignment=CENTER, border=THIN_BORDER)
+    ws.row_dimensions[row].height = 28
     row += 2
 
     write_table_header(ws, row, ["obj_id", "key", "value", "class", "cell_ref", "link"])
@@ -1010,7 +1018,8 @@ def build_stdout_sheet(wb, taken_names, inputs):
         font=ITALIC_FONT, alignment=WRAP_TOP,
     )
     row += 1
-    style_cell(ws, row, 1, back_to_active_frame_link(), font=ITALIC_FONT)
+    style_cell(ws, row, 1, back_to_active_frame_link(), font=BACK_BUTTON_FONT, fill=BACK_BUTTON_FILL, alignment=CENTER, border=THIN_BORDER)
+    ws.row_dimensions[row].height = 28
     row += 1
     first_data_row = row
     for r in range(row, row + 12):
