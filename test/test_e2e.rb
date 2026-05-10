@@ -84,4 +84,39 @@ class TestE2E < Minitest::Test
       assert_includes full_xml, snippet, "xlsx missing expected formula fragment #{snippet.inspect}"
     end
   end
+
+  def test_enter_argc_placeholder_resolves_to_actual_column
+    # The ENTER opcode references the SEND step's hidden argc cell on the
+    # caller's irep sheet via INDIRECT("'irep_<caller>'!<COL><row>"). The
+    # column letter must match where extract_argc_from_signature actually
+    # places the value — which shifts when we add/remove visible columns.
+    # Default raw-ops mode currently puts argc at column G; non-raw-ops at F.
+    output, status = Open3.capture2e("ruby", BIN, "compile", DEMO, "-o", @out_path)
+    assert status.success?, "CLI failed compiling talk_demo.rb: #{output}"
+
+    full_xml, status = Open3.capture2("unzip", "-p", @out_path)
+    assert status.success?
+
+    refute_includes full_xml, "{{ARGC_COL}}",
+      "{{ARGC_COL}} placeholder must be substituted before save"
+    # The ENTER argc lookup is the only formula that uses MATCH(MAX(frame_id)-1
+    # to identify the caller. After the caller_irep is interpolated, the
+    # column letter follows as "'!<COL>". Default raw-ops mode → argc at col G.
+    assert_match(%r{MATCH\(MAX\(CallStack_frame_id\)-1[\s\S]+?'!G"}, full_xml,
+      "ENTER's argc lookup should reference column G in default raw-ops mode")
+    refute_match(%r{MATCH\(MAX\(CallStack_frame_id\)-1[\s\S]+?'!F"}, full_xml,
+      "ENTER must not reference column F in default raw-ops mode (Notes lives there)")
+  end
+
+  def test_enter_argc_placeholder_resolves_in_no_raw_ops_mode
+    output, status = Open3.capture2e("ruby", BIN, "compile", DEMO, "-o", @out_path, "--no-raw-ops")
+    assert status.success?, "CLI failed: #{output}"
+
+    full_xml, status = Open3.capture2("unzip", "-p", @out_path)
+    assert status.success?
+
+    refute_includes full_xml, "{{ARGC_COL}}"
+    assert_match(%r{MATCH\(MAX\(CallStack_frame_id\)-1[\s\S]+?'!F"}, full_xml,
+      "ENTER's argc lookup should reference column F when --no-raw-ops shifts argc one column left")
+  end
 end

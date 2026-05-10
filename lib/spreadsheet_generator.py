@@ -397,9 +397,11 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
             "1. Copy the Initial column (gray, formula-driven) into the Editable column (yellow) for every register row."
         ),
     }
+    argc_col_letter = get_column_letter(argc_col)
     all_steps = [entry_step] + list(frame["steps"])
     for s in all_steps:
         body = resolve_reg_cell_placeholders(s["body"], register_rows)
+        body = body.replace("{{ARGC_COL}}", argc_col_letter)
         lines = [ln.rstrip() for ln in body.splitlines() if ln.strip()]
         if not lines:
             lines = [""]

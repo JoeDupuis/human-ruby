@@ -41,7 +41,7 @@ module Opcodes
       caller_irep = "INDEX(CallStack_irep, #{caller_match})"
       caller_parked = "INDEX(CallStack_parked_at, #{caller_match})"
       send_row = %(VLOOKUP(#{caller_irep} & "|" & (#{caller_parked} - 1), Registry_StepRows, 2, FALSE))
-      %(INDIRECT("'irep_" & #{caller_irep} & "'!F" & #{send_row}))
+      %(INDIRECT("'irep_" & #{caller_irep} & "'!{{ARGC_COL}}" & #{send_row}))
     end
 
     def excel_string(s)

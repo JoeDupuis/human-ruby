@@ -426,6 +426,81 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "expected 0)"
   end
 
+  # Comprehensive aspec coverage: every combination of mandatory/optional
+  # positionals, *rest, post-rest mandatories, mandatory + optional kwargs,
+  # **kwrest, and &block. Each row is { aspec: "req:opt:rest:post:key:kdict:block:noblock",
+  # ruby: "Ruby signature this aspec corresponds to",
+  # expected: <number ENTER expects>, strict: <true means '=' comparator, false '>=' >.
+  ENTER_CASES = [
+    # No params
+    { aspec: "0:0:0:0:0:0:0:0", ruby: "()",                            expected: 0, strict: true  },
+    # Mandatory positionals only
+    { aspec: "1:0:0:0:0:0:0:0", ruby: "(a)",                           expected: 1, strict: true  },
+    { aspec: "2:0:0:0:0:0:0:0", ruby: "(a, b)",                        expected: 2, strict: true  },
+    { aspec: "3:0:0:0:0:0:0:0", ruby: "(a, b, c)",                     expected: 3, strict: true  },
+    # Optional positionals only
+    { aspec: "0:1:0:0:0:0:0:0", ruby: "(a=1)",                         expected: 0, strict: false },
+    { aspec: "0:2:0:0:0:0:0:0", ruby: "(a=1, b=2)",                    expected: 0, strict: false },
+    # Mandatory + optional positionals
+    { aspec: "1:1:0:0:0:0:0:0", ruby: "(a, b=1)",                      expected: 1, strict: false },
+    { aspec: "2:1:0:0:0:0:0:0", ruby: "(a, b, c=1)",                   expected: 2, strict: false },
+    { aspec: "1:2:0:0:0:0:0:0", ruby: "(a, b=1, c=2)",                 expected: 1, strict: false },
+    # *rest only
+    { aspec: "0:0:1:0:0:0:0:0", ruby: "(*rest)",                       expected: 0, strict: false },
+    { aspec: "1:0:1:0:0:0:0:0", ruby: "(a, *rest)",                    expected: 1, strict: false },
+    { aspec: "1:1:1:0:0:0:0:0", ruby: "(a, b=1, *rest)",               expected: 1, strict: false },
+    # post-rest required (post)
+    { aspec: "0:0:1:1:0:0:0:0", ruby: "(*rest, z)",                    expected: 1, strict: false },
+    { aspec: "1:0:1:1:0:0:0:0", ruby: "(a, *rest, z)",                 expected: 2, strict: false },
+    { aspec: "1:1:1:1:0:0:0:0", ruby: "(a, b=1, *rest, z)",            expected: 2, strict: false },
+    { aspec: "1:0:1:2:0:0:0:0", ruby: "(a, *rest, y, z)",              expected: 3, strict: false },
+    # Mandatory kwargs (mruby aspec sees `a:` and `a: 1` the same way: key counts both)
+    { aspec: "0:0:0:0:1:0:0:0", ruby: "(a:)",                          expected: 0, strict: true  },
+    { aspec: "0:0:0:0:2:0:0:0", ruby: "(a:, b:)",                      expected: 0, strict: true  },
+    # Optional kwargs
+    { aspec: "0:0:0:0:1:0:0:0", ruby: "(a: 1)",                        expected: 0, strict: true  },
+    { aspec: "0:0:0:0:2:0:0:0", ruby: "(a: 1, b: 2)",                  expected: 0, strict: true  },
+    # Mandatory positional + kwargs
+    { aspec: "1:0:0:0:1:0:0:0", ruby: "(a, b:)",                       expected: 1, strict: true  },
+    { aspec: "1:1:0:0:1:0:0:0", ruby: "(a, b=1, lol: 123)",            expected: 1, strict: false },
+    { aspec: "1:1:0:0:2:0:0:0", ruby: "(a, b=1, lol: 123, qwe: 345)",  expected: 1, strict: false },
+    # **kwrest
+    { aspec: "0:0:0:0:0:1:0:0", ruby: "(**rest)",                      expected: 0, strict: true  },
+    { aspec: "1:0:0:0:0:1:0:0", ruby: "(a, **rest)",                   expected: 1, strict: true  },
+    { aspec: "1:0:0:0:1:1:0:0", ruby: "(a, b:, **rest)",               expected: 1, strict: true  },
+    # &block
+    { aspec: "0:0:0:0:0:0:1:0", ruby: "(&blk)",                        expected: 0, strict: true  },
+    { aspec: "1:0:0:0:0:0:1:0", ruby: "(a, &blk)",                     expected: 1, strict: true  },
+    # Everything-and-the-kitchen-sink combos
+    { aspec: "1:1:1:1:1:1:1:0", ruby: "(a, b=1, *r, c, d:, **kw, &blk)", expected: 2, strict: false },
+    { aspec: "2:1:1:0:2:1:1:0", ruby: "(a, b, c=1, *r, x:, y:, **kw, &blk)", expected: 2, strict: false }
+  ].freeze
+
+  ENTER_CASES.each_with_index do |c, i|
+    define_method("test_enter_aspec_#{i}_#{c[:aspec].gsub(":", "_")}") do
+      body = render("ENTER", [c[:aspec]])
+      assert_includes body, "expected #{c[:expected]})",
+        "[#{c[:ruby]}] aspec=#{c[:aspec]} should yield expected=#{c[:expected]}"
+      cmp = c[:strict] ? "= " : ">= "
+      assert_includes body, "#{cmp}#{c[:expected]}",
+        "[#{c[:ruby]}] aspec=#{c[:aspec]} should use #{c[:strict] ? 'strict (=)' : 'lenient (>=)'} comparator"
+      assert_includes body, "Argument check ok!",
+        "[#{c[:ruby]}] aspec=#{c[:aspec]} should still emit the OK branch text"
+    end
+  end
+
+  def test_enter_argc_column_uses_placeholder_resolved_at_write_time
+    # The ENTER argc lookup must point at the {{ARGC_COL}} placeholder rather
+    # than a hardcoded column letter — the Python side substitutes the actual
+    # column once it knows where the hidden argc cell landed (it shifts when
+    # we add/remove visible columns like Notes).
+    body = render("ENTER", ["1:0:0:0:0:0:0:0"])
+    assert_includes body, "{{ARGC_COL}}",
+      "ENTER's argc lookup formula must use the {{ARGC_COL}} placeholder"
+    refute_match(/'!F"/, body,
+      "ENTER must not hardcode column F — it shifts when columns are added")
+  end
+
   def test_enter_initializes_kwargs_register_when_keys_present
     # def bob(x, y = 1, lol: 123) — req=1, opt=1, key=1 → kw_reg = req+opt+rest+post+1 = 3
     body = render("ENTER", ["1:1:0:0:1:0:0:0"])
