@@ -9,6 +9,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.utils import get_column_letter
+from openpyxl.formatting.rule import CellIsRule
 
 
 YELLOW = PatternFill(start_color="FFD700", end_color="FFD700", fill_type="solid")
@@ -641,10 +642,23 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
     ws.column_dimensions["B"].width = 28
     ws.column_dimensions["C"].width = 24
     ws.column_dimensions["D"].width = 24
+    ws.column_dimensions["E"].width = 3   # spacer
+    ws.column_dimensions["F"].width = 36  # right-side button column
+    ws.column_dimensions["G"].width = 4   # spacer
+    ws.column_dimensions["H"].width = 4   # hidden dirty marker
+    ws.column_dimensions["H"].hidden = True
 
     row = 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=4)
     style_cell(ws, row, 1, "VMStack", font=TITLE_FONT)
+    # IN SYNC status (right side, row 1)
+    sync_formula = '=IF(SUM(VMStack_dirty)=0, "✓ IN SYNC", "⚠ NOT IN SYNC")'
+    style_cell(
+        ws, row, 6, sync_formula,
+        font=Font(name="Arial", bold=True, size=14),
+        alignment=CENTER, border=THIN_BORDER,
+    )
+    ws.row_dimensions[row].height = 28
     row += 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=4)
     style_cell(
@@ -656,8 +670,15 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
     ws.row_dimensions[row].height = 32
     row += 1
 
-    place_back_button(ws, row, end_col=4)
-    row += 2
+    # Back-button on the right side, same row as a blank A:D so it sits beside
+    # the table header. Frozen rows keep both top elements visible during scroll.
+    style_cell(
+        ws, row, 6, back_to_active_frame_link(),
+        font=BACK_BUTTON_FONT, fill=BACK_BUTTON_FILL,
+        alignment=CENTER, border=THIN_BORDER,
+    )
+    ws.row_dimensions[row].height = 28
+    row += 1
 
     write_table_header(ws, row, ["addr", "label", "Editable", "Returning"])
     row += 1
@@ -675,8 +696,30 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         style_cell(ws, row, 4, "", font=NORMAL_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        # Hidden dirty marker: 1 when Editable differs from Returning, 0 when
+        # they match. Both empty counts as in-sync. Single-cell comparison
+        # avoids the (range_a = range_b) implicit-intersection trap.
+        ws.cell(row=row, column=8, value=f"=IF(C{row}=D{row}, 0, 1)")
         row += 1
     last_data_row = row - 1
+
+    # Freeze the top three rows so IN SYNC + back-button stay visible.
+    ws.freeze_panes = "A4"
+
+    # Conditional formatting on the IN SYNC cell: green when matched, red otherwise.
+    green_fill = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
+    red_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
+    green_font = Font(name="Arial", bold=True, size=14, color="006100")
+    red_font = Font(name="Arial", bold=True, size=14, color="9C0006")
+    ws.conditional_formatting.add(
+        "F1",
+        CellIsRule(operator="equal", formula=['"✓ IN SYNC"'], fill=green_fill, font=green_font),
+    )
+    ws.conditional_formatting.add(
+        "F1",
+        CellIsRule(operator="equal", formula=['"⚠ NOT IN SYNC"'], fill=red_fill, font=red_font),
+    )
+
     return {
         "sheet_name": ws.title,
         "first_data_row": first_data_row,
@@ -1102,6 +1145,8 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
                          f"{vm_sheet}!$D${vm_first}:$D${vm_last}")
     define_workbook_name(wb, "VMStack_first_data_row",
                          str(vm_first))
+    define_workbook_name(wb, "VMStack_dirty",
+                         f"{vm_sheet}!$H${vm_first}:$H${vm_last}")
 
     cs_sheet = quote_sheet(callstack_meta["sheet_name"])
     cs_first = callstack_meta["first_data_row"]
