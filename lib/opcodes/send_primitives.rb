@@ -59,15 +59,15 @@ module Opcodes
       n, _ = arity
       case n
       when :splat
-        "Append each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet, each on its own row.\nClear #{dest}."
+        "Append each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet, each on its own row.\t\t{{NAV_STDOUT_NEXT}}\nClear #{dest}."
       when 0
-        "Append a blank row to the `stdout` sheet.\nClear #{dest}."
+        "Append a blank row to the `stdout` sheet.\t\t{{NAV_STDOUT_NEXT}}\nClear #{dest}."
       when 1
         idx = reg_at(dest, 1).sub(/^R/, "")
-        "Append a row to the `stdout` sheet with this value:\t=#{reg_to_s_expr(idx)}\nClear #{dest}."
+        "Append a row to the `stdout` sheet with this value:\t=#{reg_to_s_expr(idx)}\t{{NAV_STDOUT_NEXT}}\nClear #{dest}."
       else
         exprs = (1..n).map { |i| reg_to_s_expr(reg_at(dest, i).sub(/^R/, "")) }.join(", ")
-        "Append #{n} rows to the `stdout` sheet (one per value below):\t=TEXTJOIN(CHAR(10), FALSE, #{exprs})\nClear #{dest}."
+        "Append #{n} rows to the `stdout` sheet (one per value below):\t=TEXTJOIN(CHAR(10), FALSE, #{exprs})\t{{NAV_STDOUT_NEXT}}\nClear #{dest}."
       end
     end
 
@@ -75,15 +75,15 @@ module Opcodes
       n, _ = arity
       case n
       when :splat
-        "Append each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet's last row (no new rows).\nClear #{dest}."
+        "Append each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet's last row (no new rows).\t\t{{NAV_STDOUT_NEXT}}\nClear #{dest}."
       when 0
         "Do nothing.\nClear #{dest}."
       when 1
         idx = reg_at(dest, 1).sub(/^R/, "")
-        "Append this value to the `stdout` sheet's last row (no new row):\t=#{reg_to_s_expr(idx)}\nClear #{dest}."
+        "Append this value to the `stdout` sheet's last row (no new row):\t=#{reg_to_s_expr(idx)}\t{{NAV_STDOUT_NEXT}}\nClear #{dest}."
       else
         exprs = (1..n).map { |i| reg_to_s_expr(reg_at(dest, i).sub(/^R/, "")) }.join(", ")
-        "Append the values below (concatenated) to the `stdout` sheet's last row:\t=CONCAT(#{exprs})\nClear #{dest}."
+        "Append the values below (concatenated) to the `stdout` sheet's last row:\t=CONCAT(#{exprs})\t{{NAV_STDOUT_NEXT}}\nClear #{dest}."
       end
     end
 
@@ -91,14 +91,14 @@ module Opcodes
       n, _ = arity
       case n
       when :splat
-        "Append the inspect-form of each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet, each on its own row.\nPut the splatted array in #{dest}."
+        "Append the inspect-form of each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet, each on its own row.\t\t{{NAV_STDOUT_NEXT}}\nPut the splatted array in #{dest}."
       when 0
         "Do nothing.\nClear #{dest}."
       when 1
         idx = reg_at(dest, 1).sub(/^R/, "")
-        "Append a row to the `stdout` sheet with the inspect-form of this value:\t=Editable_R#{idx}\nCopy the same value into #{dest}."
+        "Append a row to the `stdout` sheet with the inspect-form of this value:\t=Editable_R#{idx}\t{{NAV_STDOUT_NEXT}}\nCopy the same value into #{dest}."
       else
-        "Append #{n} rows to the `stdout` sheet (one per value in #{reg_at(dest, 1)}..#{reg_at(dest, n)} as inspect-form).\nPut those values as an array in #{dest}."
+        "Append #{n} rows to the `stdout` sheet (one per value in #{reg_at(dest, 1)}..#{reg_at(dest, n)} as inspect-form).\t\t{{NAV_STDOUT_NEXT}}\nPut those values as an array in #{dest}."
       end
     end
 

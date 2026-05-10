@@ -402,6 +402,7 @@ def resolve_step_link_placeholders(ws, value_col, first_row, last_row, step_head
 _HEAP_NEXT_ROW = "(COUNTA(ObjectHeap_obj_id) + ObjectHeap_first_data_row)"
 _CS_NEXT_ROW = "(COUNTA(CallStack_irep) + CallStack_first_data_row)"
 _CS_ACTIVE_ROW = "(MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0) + CallStack_first_data_row - 1)"
+_STDOUT_NEXT_ROW = "(COUNTA(Stdout_data) + Stdout_first_data_row)"
 
 NAV_TOKEN_CONFIG = {
     "{{NAV_HEAP_NEXT}}":   ("ObjectHeap", "A", "→ next ObjectHeap row", _HEAP_NEXT_ROW),
@@ -417,6 +418,7 @@ NAV_TOKEN_CONFIG = {
     "{{NAV_CS_NEXT_F}}":   ("CallStack",  "F", "→ next row, return_to", _CS_NEXT_ROW),
     "{{NAV_CS_PARKED}}":   ("CallStack",  "E", "→ parked_at_step (▶)",  _CS_ACTIVE_ROW),
     "{{NAV_CS_RETURN}}":   ("CallStack",  "F", "→ return_into_reg (▶)", _CS_ACTIVE_ROW),
+    "{{NAV_STDOUT_NEXT}}": ("stdout",     "A", "→ next stdout row",     _STDOUT_NEXT_ROW),
 }
 
 
@@ -630,21 +632,7 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
     ws.row_dimensions[row].height = 32
     row += 1
 
-    active_irep = "INDEX(CallStack_irep, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0))"
-    active_sheet = f"VLOOKUP({active_irep}, Registry_IREPs, 2, FALSE)"
-    notes_range = f"VLOOKUP({active_irep}, Registry_IREPs, 5, FALSE)"
-    last_note_row = (
-        f'LOOKUP(2, 1/(INDIRECT({notes_range})<>""), '
-        f'ROW(INDIRECT({notes_range})))'
-    )
-    entry_row = f'VLOOKUP({active_irep} & "|0", Registry_StepRows, 2, FALSE)'
-    latest_link = (
-        f'=IFERROR('
-        f'HYPERLINK("#\'" & {active_sheet} & "\'!A" & {last_note_row}, "→ latest note in active frame"), '
-        f'IFERROR(HYPERLINK("#\'" & {active_sheet} & "\'!A" & {entry_row}, "→ start of active frame (no notes yet)"), '
-        f'"(no active frame)"))'
-    )
-    style_cell(ws, row, 1, latest_link, font=ITALIC_FONT)
+    style_cell(ws, row, 1, back_to_active_frame_link(), font=ITALIC_FONT)
     row += 2
 
     write_table_header(ws, row, ["addr", "label", "Editable", "Returning"])
@@ -690,6 +678,8 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
     ws.row_dimensions[row].height = 28
+    row += 1
+    style_cell(ws, row, 1, back_to_active_frame_link(), font=ITALIC_FONT)
     row += 2
 
     write_table_header(
@@ -830,6 +820,8 @@ def build_object_heap_sheet(wb, taken_names):
         "the `link` column auto-renders a hyperlink to that irep sheet.",
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
+    row += 1
+    style_cell(ws, row, 1, back_to_active_frame_link(), font=ITALIC_FONT)
     row += 2
 
     write_table_header(ws, row, ["obj_id", "key", "value", "class", "cell_ref", "link"])
@@ -977,6 +969,23 @@ def build_symbol_pool_sheet(wb, taken_names, frames):
     return ws
 
 
+def back_to_active_frame_link():
+    active_irep = "INDEX(CallStack_irep, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0))"
+    active_sheet = f"VLOOKUP({active_irep}, Registry_IREPs, 2, FALSE)"
+    notes_range = f"VLOOKUP({active_irep}, Registry_IREPs, 5, FALSE)"
+    last_note_row = (
+        f'LOOKUP(2, 1/(INDIRECT({notes_range})<>""), '
+        f'ROW(INDIRECT({notes_range})))'
+    )
+    entry_row = f'VLOOKUP({active_irep} & "|0", Registry_StepRows, 2, FALSE)'
+    return (
+        f'=IFERROR('
+        f'HYPERLINK("#\'" & {active_sheet} & "\'!A" & {last_note_row}, "↩ back to latest note in active frame"), '
+        f'IFERROR(HYPERLINK("#\'" & {active_sheet} & "\'!A" & {entry_row}, "↩ back to start of active frame (no notes yet)"), '
+        f'"(no active frame)"))'
+    )
+
+
 def build_stdout_sheet(wb, taken_names, inputs):
     ws = wb.create_sheet(title=safe_sheet_name("stdout", taken_names))
     ws.column_dimensions["A"].width = 100
@@ -989,12 +998,16 @@ def build_stdout_sheet(wb, taken_names, inputs):
         "Whenever a step tells you to print, write the line into the yellow box below.",
         font=ITALIC_FONT, alignment=WRAP_TOP,
     )
-    row += 2
+    row += 1
+    style_cell(ws, row, 1, back_to_active_frame_link(), font=ITALIC_FONT)
+    row += 1
+    first_data_row = row
     for r in range(row, row + 12):
         style_cell(
             ws, r, 1, "",
             font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=WRAP_TOP,
         )
+    last_data_row = row + 11
     row += 13
 
     if inputs:
@@ -1003,10 +1016,14 @@ def build_stdout_sheet(wb, taken_names, inputs):
         for i, val in enumerate(inputs):
             style_cell(ws, row, 1, f"{i + 1}. {val!r}", font=NORMAL_FONT)
             row += 1
-    return ws
+    return {
+        "sheet_name": ws.title,
+        "first_data_row": first_data_row,
+        "last_data_row": last_data_row,
+    }
 
 
-def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta=None):
+def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta=None, stdout_meta=None):
     vm_sheet = quote_sheet(vmstack_meta["sheet_name"])
     vm_first = vmstack_meta["first_data_row"]
     vm_last = vmstack_meta["last_data_row"]
@@ -1075,6 +1092,15 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
                              f"{oh_sheet}!$H${oh_first}:$H${oh_last}")
         define_workbook_name(wb, "ObjectHeap_obj_id_num",
                              f"{oh_sheet}!$I${oh_first}:$I${oh_last}")
+
+    if stdout_meta:
+        sd_sheet = quote_sheet(stdout_meta["sheet_name"])
+        sd_first = stdout_meta["first_data_row"]
+        sd_last = stdout_meta["last_data_row"]
+        define_workbook_name(wb, "Stdout_data",
+                             f"{sd_sheet}!$A${sd_first}:$A${sd_last}")
+        define_workbook_name(wb, "Stdout_first_data_row",
+                             str(sd_first))
 
 
 def define_irep_editable_names(wb, irep_meta_list):
@@ -1250,9 +1276,9 @@ def main():
     if has_symbols:
         build_symbol_pool_sheet(wb, taken_names, data["frames"])
 
-    build_stdout_sheet(wb, taken_names, data.get("inputs") or [])
+    stdout_meta = build_stdout_sheet(wb, taken_names, data.get("inputs") or [])
 
-    define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta)
+    define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta, stdout_meta)
     define_irep_editable_names(wb, irep_meta_list)
     define_irep_nav_names(wb, irep_meta_list)
     wire_irep_formulas(wb, irep_meta_list)
