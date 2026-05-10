@@ -157,7 +157,7 @@ class TestOpcodes < Minitest::Test
     body = render("SETIV", ["@lol", "R3"])
     assert_includes body, "@lol"
     assert_includes body, "ObjectHeap"
-    assert_includes body, "=Editable_R3"
+    assert_includes body, "Editable_R3"
   end
 
   def test_getiv
@@ -582,11 +582,16 @@ class TestOpcodes < Minitest::Test
     refute_includes render("KEYEND", []), "COUNTIF"
   end
 
-  def test_tdef_final_step_sets_register_to_method_sym
-    body = render("TDEF", ["R1", ":greet", "I[0]"])
+  def test_tdef_final_step_sets_register_to_method_sym_when_in_frame
+    body = render_with_context("TDEF", ["R1", ":greet", "I[0]"], { frame_nregs: 2 })
     assert_includes body, "5. Set R1 to:\t:greet"
     refute_includes body, "Editable_R1"
     refute_includes body, "Switch back to this sheet"
+  end
+
+  def test_tdef_omits_final_step_when_dest_register_is_outside_frame
+    body = render_with_context("TDEF", ["R1", ":greet", "I[0]"], { frame_nregs: 1 })
+    refute_includes body, "Set R1 to:"
   end
 
   def test_tdef_main_step_appends_paste_cells_for_obj_id_key_value

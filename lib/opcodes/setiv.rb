@@ -14,15 +14,19 @@ module Opcodes
       existing_or_blank = %{=IFERROR(#{existing_address}, "")}
       class_lookup = %{=IFERROR(INDEX(ObjectHeap_class, MATCH(Editable_R0, ObjectHeap_obj_id, 0)), "")}
 
-      step1_desc = %{=IFERROR("1. A row for #{key} on `self` already exists at " & #{existing_address} & " — jump to that cell and overwrite its value with =Editable_R#{src_n}. Done.", "1. No existing row for #{key} on `self` — continue with the next sub-step ↓.")}
+      r0_value_cell = reg_value_or_hint("R0")
+      src_value_cell = reg_value_or_hint(src)
+      src_expr = reg_value_or_hint_expr(src)
+
+      step1_desc = %{=IFERROR("1. A row for #{key} on `self` already exists at " & #{existing_address} & " — jump to that cell and overwrite its value with " & #{src_expr} & ". Done.", "1. No existing row for #{key} on `self` — continue with the next sub-step ↓.")}
 
       <<~STEPS.strip
         Write instance variable #{key} on `self`:
         #{step1_desc}\t#{existing_or_blank}
-        2. On the next empty row of ObjectHeap, set the following values:\t\t=Editable_R0\t#{key}\t=Editable_R#{src_n}\t#{class_lookup}
-        2a. In column A (obj_id), type:\t=Editable_R0
+        2. On the next empty row of ObjectHeap, set the following values:\t\t#{r0_value_cell}\t#{key}\t#{src_value_cell}\t#{class_lookup}
+        2a. In column A (obj_id), type:\t#{r0_value_cell}
         2b. In column B (key), type:\t#{key}
-        2c. In column C (value), type:\t=Editable_R#{src_n}
+        2c. In column C (value), type:\t#{src_value_cell}
         2d. In column D (class), type:\t#{class_lookup}
       STEPS
     end

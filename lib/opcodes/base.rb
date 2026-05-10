@@ -111,6 +111,19 @@ module Opcodes
       "R#{m[1].to_i + offset}"
     end
 
+    # Excel expression (no leading `=`) that yields the register's value, or
+    # a helpful hint when the register is empty. Composes inside other
+    # formulas. Prepend `=` when using as a standalone value cell.
+    def reg_value_or_hint_expr(reg)
+      reg_n = reg.to_s.sub(/^R/, "")
+      %{IF(ISBLANK(Editable_R#{reg_n}), "(#{reg} is empty — sync frame entry first)", Editable_R#{reg_n})}
+    end
+
+    # Standalone formula version (with leading `=`) for value cells.
+    def reg_value_or_hint(reg)
+      "=#{reg_value_or_hint_expr(reg)}"
+    end
+
     def parse_send_arity(arg)
       n_str, nk_str = arg.to_s.split("|", 2)
       n = n_str.sub(/^n=/, "")

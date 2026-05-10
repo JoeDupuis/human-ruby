@@ -6,15 +6,24 @@ module Opcodes
     def render
       method_sym = args[1]
       irep_label = child_irep_name(args[2]) || args[2]
-      reg_a = args[0].sub(/^R/, "")
-      <<~STEPS.strip
-        Attach instance method #{method_sym} to the target class:\t\t=Editable_R0\t#{method_sym}\t#{irep_label}
-        1. Switch to ObjectHeap and find the first empty row.
-        2. In column A (obj_id), type:\t=Editable_R0
-        3. In column B (key), type:\t#{method_sym}
-        4. In column C (value), type:\t#{irep_label}
-        5. Set #{args[0]} to:\t#{method_sym}
-      STEPS
+      reg_a = args[0]
+      a_idx = reg_a.sub(/^R/, "").to_i
+
+      # When `a >= nregs`, the compiler didn't bump nregs to cover R[a],
+      # which means it knew the symbol output was never consumed (no
+      # `push()` after the genop). Skip the dead "Set R[a] to symbol" step
+      # — that register isn't even part of this frame.
+      a_in_frame = a_idx < frame_nregs.to_i
+
+      lines = [
+        "Attach instance method #{method_sym} to the target class:\t\t=Editable_R0\t#{method_sym}\t#{irep_label}",
+        "1. Switch to ObjectHeap and find the first empty row.",
+        "2. In column A (obj_id), type:\t=Editable_R0",
+        "3. In column B (key), type:\t#{method_sym}",
+        "4. In column C (value), type:\t#{irep_label}"
+      ]
+      lines << "5. Set #{reg_a} to:\t#{method_sym}" if a_in_frame
+      lines.join("\n")
     end
   end
 end

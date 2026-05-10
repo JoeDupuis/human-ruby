@@ -5,14 +5,34 @@ module Opcodes
 
     def render
       next_step = step_number ? step_number + 1 : "(this step + 1)"
+      dest = args[0]
+      a_n = dest.sub(/^R/, "")
+
+      child_label = child_irep_name(args[1]) || args[1].to_s
+
+      caller_irep = irep_name.to_s.gsub('"', '""')
+      caller_match = %{MATCH("#{caller_irep}", CallStack_irep, 0)}
+      caller_frame_id = "INDEX(CallStack_frame_id, #{caller_match})"
+      caller_base = "INDEX(CallStack_base, #{caller_match})"
+
+      new_frame_id = "=#{caller_frame_id} + 1"
+      new_base = "=#{caller_base} + #{a_n}*8"
+
+      sheet_name = "irep_#{child_label}"
+      resume_link = %{=HYPERLINK("#'#{sheet_name}'!A1", "→ #{sheet_name}")}
+
       <<~STEPS.strip
-        Open the class/module body in #{args[1]} as a fresh frame:
-        1. Park yourself: on CallStack, set parked_at_step = #{next_step} and return_into_reg = #{args[0]} on this frame's row.
-        2. Sync VMStack (Returning → Editable, full column).
-        3. Compute new_base = (this frame's base_offset) + #{args[0].sub(/^R/, "")} × 8.
-        4. Look up #{args[1]} in this irep's CHILD IREPS table — that's the callee irep name.
-        5. Push a CallStack row with the next free frame_id, irep = <that name>, base_offset = new_base, parked_at_step = (empty), return_into_reg = #{args[0]}. Set R0 of the new frame to the class's obj_id (read from #{args[0]}).
-        6. Click resume_link to navigate. Copy Initial → Editable on the callee sheet, then run from step 1.
+        Open the body of `#{child_label}` as a fresh frame:\t\t#{next_step}\t#{dest}
+        1. On CallStack, in the row marked ▶ (column A), set parked_at_step:\t#{next_step}
+        2. In the same row, set return_into_reg:\t#{dest}
+        3. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack. This commits your pending edits.
+        4. Switch back to CallStack. Append a new row at the bottom with these values:\t\t#{new_frame_id}\t#{child_label}\t#{new_base}\t\t#{dest}
+        5. frame_id:\t#{new_frame_id}
+        6. irep:\t#{child_label}
+        7. base_offset:\t#{new_base}
+        8. parked_at_step: leave empty (this becomes the active frame)
+        9. return_into_reg:\t#{dest}
+        10. Click the link on the right to jump to the `#{child_label}` sheet. Begin at step 0 (frame entry).\t#{resume_link}
       STEPS
     end
   end
