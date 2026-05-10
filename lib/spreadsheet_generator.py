@@ -643,22 +643,14 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
     ws.column_dimensions["C"].width = 24
     ws.column_dimensions["D"].width = 24
     ws.column_dimensions["E"].width = 3   # spacer
-    ws.column_dimensions["F"].width = 36  # right-side button column
-    ws.column_dimensions["G"].width = 4   # spacer
+    ws.column_dimensions["F"].width = 24  # IN SYNC indicator (right side, tall)
+    ws.column_dimensions["G"].width = 36  # Back-button (right side, tall)
     ws.column_dimensions["H"].width = 4   # hidden dirty marker
     ws.column_dimensions["H"].hidden = True
 
     row = 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=4)
     style_cell(ws, row, 1, "VMStack", font=TITLE_FONT)
-    # IN SYNC status (right side, row 1)
-    sync_formula = '=IF(SUM(VMStack_dirty)=0, "✓ IN SYNC", "⚠ NOT IN SYNC")'
-    style_cell(
-        ws, row, 6, sync_formula,
-        font=Font(name="Arial", bold=True, size=14),
-        alignment=CENTER, border=THIN_BORDER,
-    )
-    ws.row_dimensions[row].height = 28
     row += 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=4)
     style_cell(
@@ -669,17 +661,6 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
     )
     ws.row_dimensions[row].height = 32
     row += 1
-
-    # Back-button on the right side, same row as a blank A:D so it sits beside
-    # the table header. Frozen rows keep both top elements visible during scroll.
-    style_cell(
-        ws, row, 6, back_to_active_frame_link(),
-        font=BACK_BUTTON_FONT, fill=BACK_BUTTON_FILL,
-        alignment=CENTER, border=THIN_BORDER,
-    )
-    ws.row_dimensions[row].height = 28
-    row += 1
-
     write_table_header(ws, row, ["addr", "label", "Editable", "Returning"])
     row += 1
     first_data_row = row
@@ -703,20 +684,41 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
         row += 1
     last_data_row = row - 1
 
-    # Freeze the top three rows so IN SYNC + back-button stay visible.
-    ws.freeze_panes = "A4"
+    # Big tall IN SYNC + back-button panels alongside the data rows. Each one
+    # is merged across every data row so it stays visible no matter how the
+    # user scrolls — the fill color (set by conditional formatting for IN
+    # SYNC, static yellow for the back-button) provides the always-on signal,
+    # and the label appears at the top of each merge.
+    centered_top = Alignment(horizontal="center", vertical="top", wrap_text=True)
+    sync_formula = '=IF(SUM(VMStack_dirty)=0, "✓ IN SYNC", "⚠ NOT IN SYNC")'
+    ws.merge_cells(start_row=first_data_row, start_column=6,
+                   end_row=last_data_row, end_column=6)
+    style_cell(
+        ws, first_data_row, 6, sync_formula,
+        font=Font(name="Arial", bold=True, size=20),
+        alignment=centered_top, border=THIN_BORDER,
+    )
+    ws.merge_cells(start_row=first_data_row, start_column=7,
+                   end_row=last_data_row, end_column=7)
+    style_cell(
+        ws, first_data_row, 7, back_to_active_frame_link(),
+        font=BACK_BUTTON_FONT, fill=BACK_BUTTON_FILL,
+        alignment=centered_top, border=THIN_BORDER,
+    )
 
-    # Conditional formatting on the IN SYNC cell: green when matched, red otherwise.
+    # Conditional formatting on the IN SYNC cell (top-left of the merged range)
+    # — Excel applies the fill to the whole merged region.
+    sync_range = f"F{first_data_row}"
     green_fill = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
     red_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
-    green_font = Font(name="Arial", bold=True, size=14, color="006100")
-    red_font = Font(name="Arial", bold=True, size=14, color="9C0006")
+    green_font = Font(name="Arial", bold=True, size=20, color="006100")
+    red_font = Font(name="Arial", bold=True, size=20, color="9C0006")
     ws.conditional_formatting.add(
-        "F1",
+        sync_range,
         CellIsRule(operator="equal", formula=['"✓ IN SYNC"'], fill=green_fill, font=green_font),
     )
     ws.conditional_formatting.add(
-        "F1",
+        sync_range,
         CellIsRule(operator="equal", formula=['"⚠ NOT IN SYNC"'], fill=red_fill, font=red_font),
     )
 
