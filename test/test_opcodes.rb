@@ -139,6 +139,20 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "ObjectHeap_lookup_key"
   end
 
+  def test_string_renders_pool_formula_by_default
+    assert_equal "Set R4 to:\t=Pool_L0", render("STRING", ["R4", "L[0]"])
+  end
+
+  def test_string_renders_clear_when_pool_entry_is_empty
+    body = render_with_context("STRING", ["R5", "L[1]"], { pool: ["infinite + ", ""] })
+    assert_equal "Clear R5.", body
+  end
+
+  def test_string_renders_formula_when_pool_entry_is_non_empty
+    body = render_with_context("STRING", ["R4", "L[0]"], { pool: ["infinite + ", ""] })
+    assert_equal "Set R4 to:\t=Pool_L0", body
+  end
+
   def test_setiv
     body = render("SETIV", ["@lol", "R3"])
     assert_includes body, "Write instance variable @lol"

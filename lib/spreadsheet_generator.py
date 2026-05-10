@@ -247,7 +247,13 @@ def write_indexed_table(ws, row, total_cols, title, header, rows):
 
 def write_pool(ws, row, frame, total_cols):
     pool = frame.get("pool") or []
-    rows = [(f"L[{i}]", "" if v is None else str(v)) for i, v in enumerate(pool)]
+    rows = []
+    for i, v in enumerate(pool):
+        if v is None or v == "":
+            value = '=""'
+        else:
+            value = str(v)
+        rows.append((f"L[{i}]", value))
     return write_indexed_table(ws, row, total_cols, "POOL", ["Index", "Value"], rows)
 
 

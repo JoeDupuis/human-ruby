@@ -114,6 +114,7 @@ class VmGenerator
           display_num: display_num,
           children: children,
           addr_to_step_num: addr_to_step_num,
+          pool: irep[:pools],
           scan: nil
         }
         handler = handler_class.new(inst, context)

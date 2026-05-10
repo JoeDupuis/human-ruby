@@ -62,6 +62,10 @@ module Opcodes
       @context[:children] || []
     end
 
+    def pool
+      @context[:pool] || []
+    end
+
     def child_irep_name(arg)
       idx = arg.to_s.sub(/^I\[(\d+)\]$/, '\1').to_i
       child = children[idx]
