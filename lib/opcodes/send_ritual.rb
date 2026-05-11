@@ -143,18 +143,17 @@ module Opcodes
       first_pair_reg = a + n + 1
       last_pair_reg = a + n + 2 * nk
       obj_id_formula = %{="kwargs_" & (#{new_frame_id_expr})}
+      kw_expr = %{"kwargs_" & (#{new_frame_id_expr})}
       lines = []
       step = start_step
       nk.times do |i|
         key_reg = first_pair_reg + 2 * i
         val_reg = first_pair_reg + 2 * i + 1
-        row_label = i.zero? ? "On ObjectHeap, in the first empty row" : "Next empty row"
-        lines << "#{step}. #{row_label}, column A (obj_id), type:\t#{obj_id_formula}\t{{NAV_HEAP_NEXT_A}}"
-        step += 1
-        kw_expr = %{"kwargs_" & (#{new_frame_id_expr})}
-        lines << "#{step}. Same row, column B (key), type:\t=Editable_R#{key_reg}\t{{NAV_HEAP_LAST_B:#{kw_expr}}}"
-        step += 1
-        lines << "#{step}. Same row, column C (value), type:\t=Editable_R#{val_reg}\t{{NAV_HEAP_LAST_C:#{kw_expr}}}"
+        header = i.zero? ? "On ObjectHeap, in the first empty row, set the following values:" : "On the next empty row of ObjectHeap, set the following values:"
+        lines << "#{step}. #{header}\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{obj_id_formula}\t=Editable_R#{key_reg}\t=Editable_R#{val_reg}"
+        lines << "#{step}a. In column A (obj_id), type:\t#{obj_id_formula}\t{{NAV_HEAP_NEXT_A}}"
+        lines << "#{step}b. In column B (key), type:\t=Editable_R#{key_reg}\t{{NAV_HEAP_LAST_B:#{kw_expr}}}"
+        lines << "#{step}c. In column C (value), type:\t=Editable_R#{val_reg}\t{{NAV_HEAP_LAST_C:#{kw_expr}}}"
         step += 1
       end
       (first_pair_reg..last_pair_reg).each do |reg|

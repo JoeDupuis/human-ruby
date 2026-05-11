@@ -6,8 +6,7 @@ module Opcodes
     def render
       kw_reg = kwargs_register
       if kw_reg
-        formula = %{=IF(COUNTIF(ObjectHeap_obj_id, Editable_R#{kw_reg})>0, "ArgumentError: unknown keyword. Stop.", "ok")}
-        "Verify the kwargs dict is empty:\t#{formula}"
+        %{=IF(COUNTIF(ObjectHeap_obj_id, Editable_R#{kw_reg})>0, "ArgumentError: unknown keyword left in the kwargs dict. Stop.", "Continue to the next step.")}
       else
         "If the keyword-args dict for this frame is not empty, raise ArgumentError (caller passed an unknown keyword). Otherwise do nothing."
       end

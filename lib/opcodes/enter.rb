@@ -18,7 +18,7 @@ module Opcodes
       sub_lines = []
       if sig[:key] > 0 || sig[:kdict] > 0
         kw_reg = sig[:req] + sig[:opt] + sig[:rest] + sig[:post] + 1
-        sub_lines << "Set R#{kw_reg} to:\t=\"kwargs_\" & MAX(CallStack_frame_id)"
+        sub_lines << "Set R#{kw_reg} to:\t=\"kwargs_\" & MAX(CallStack_frame_id)\t{{NAV_REG:R#{kw_reg}}}"
       end
       sub_lines.empty? ? header : ([header] + sub_lines).join("\n")
     end

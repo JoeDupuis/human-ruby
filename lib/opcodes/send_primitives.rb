@@ -213,7 +213,7 @@ module Opcodes
       primitive = function ? "#{excel_op}(Editable_R#{di}, Editable_R#{ai})" \
                            : "Editable_R#{di} #{excel_op} Editable_R#{ai}"
       formula = "=IFERROR(#{override}, #{primitive})"
-      "Copy into #{dest}:\t#{formula}"
+      "Copy into #{dest}:\t#{formula}\t{{NAV_REG:#{dest}}}"
     end
 
     def render_compare(dest:, sym:, excel_op:)
@@ -224,7 +224,7 @@ module Opcodes
       override = override_lookup(di, method_lit)
       primitive = "IF(Editable_R#{di} #{excel_op} Editable_R#{ai}, \"true\", \"false\")"
       formula = "=IFERROR(#{override}, #{primitive})"
-      "Copy into #{dest}:\t#{formula}"
+      "Copy into #{dest}:\t#{formula}\t{{NAV_REG:#{dest}}}"
     end
 
     def override_lookup(dest_idx, method_lit)

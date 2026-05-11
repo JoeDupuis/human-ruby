@@ -385,7 +385,7 @@ def resolve_step_link_placeholders(ws, value_col, first_row, last_row, step_head
             if target_row is None:
                 cell.value = f"(no step {target_num})"
             else:
-                cell.value = f'=HYPERLINK("#\'{sheet_name}\'!A{target_row}", "→ step {target_num}")'
+                cell.value = f'=HYPERLINK("#\'{sheet_name}\'!A{target_row}:N{target_row}", "→ step {target_num}")'
             continue
 
         m2 = _STEP_LINK_IF_RE.match(v)
@@ -399,8 +399,8 @@ def resolve_step_link_placeholders(ws, value_col, first_row, last_row, step_head
             if target_row is None or next_row is None:
                 cell.value = f"(no step {target_num})" if target_row is None else f"(no step {next_num})"
                 continue
-            jump = f'HYPERLINK("#\'{sheet_name}\'!A{target_row}", "→ step {target_num}")'
-            cont = f'HYPERLINK("#\'{sheet_name}\'!A{next_row}", "→ step {next_num} (continue)")'
+            jump = f'HYPERLINK("#\'{sheet_name}\'!A{target_row}:N{target_row}", "→ step {target_num}")'
+            cont = f'HYPERLINK("#\'{sheet_name}\'!A{next_row}:N{next_row}", "→ step {next_num} (continue)")'
             if kind == "truthy":
                 cell.value = f'=IF({_falsy_test(reg_n)}, {cont}, {jump})'
             elif kind == "falsy":

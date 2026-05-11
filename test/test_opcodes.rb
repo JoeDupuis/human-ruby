@@ -94,8 +94,12 @@ class TestOpcodes < Minitest::Test
   def test_send_packs_kwargs_to_object_heap_when_nk_positive
     # SSEND R1 :bob n=1|nk=2 → caller R2=positional, R3..R6=2 alternating pairs.
     body = render("SSEND", ["R1", ":bob", "n=1|nk=2"])
-    assert_includes body, "On ObjectHeap, in the first empty row"
-    assert_includes body, "Next empty row"
+    assert_includes body, "On ObjectHeap, in the first empty row, set the following values:"
+    assert_includes body, "On the next empty row of ObjectHeap, set the following values:"
+    assert_includes body, "{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}"
+    assert_includes body, "a. In column A (obj_id), type:"
+    assert_includes body, "b. In column B (key), type:"
+    assert_includes body, "c. In column C (value), type:"
     refute_includes body, "pack the 2 keyword pairs"
     # obj_id uses caller_frame_id + 1 (new CallStack row hasn't been appended yet at pack time)
     assert_includes body, '"kwargs_" & (INDEX(CallStack_frame_id'
@@ -573,9 +577,10 @@ class TestOpcodes < Minitest::Test
   def test_karg_emits_lookup_and_delete_steps
     body = render_with_context("KARG", ["R5", ":lol"], { local_vars: { 3 => "**" } })
     assert_includes body, "INDEX(ObjectHeap_value, MATCH(Editable_R3"
-    assert_includes body, "clear columns A, B, C of row "
+    assert_includes body, "Clear cells A, B, C of row "
     assert_includes body, "ROW(INDEX(ObjectHeap_lookup_key"
     assert_includes body, 'HYPERLINK("#ObjectHeap!A"'
+    assert_includes body, ' & ":C" & '
   end
 
   def test_keyend_uses_countif_against_object_heap

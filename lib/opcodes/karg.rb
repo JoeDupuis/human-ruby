@@ -10,9 +10,9 @@ module Opcodes
         lookup = %{MATCH(Editable_R#{kw_reg} & "|#{key_lit}", ObjectHeap_lookup_key, 0)}
         row_expr = %{ROW(INDEX(ObjectHeap_lookup_key, #{lookup}))}
         line1 = %{Set #{args[0]} to:\t=INDEX(ObjectHeap_value, #{lookup})\t{{NAV_REG:#{args[0]}}}}
-        desc2 = %{=IFERROR("On ObjectHeap, clear columns A, B, C of row " & #{row_expr} & " — that kwarg has been consumed.", "(no row matching #{args[1]} on ObjectHeap)")}
-        link2 = %{=IFERROR(HYPERLINK("#ObjectHeap!A" & #{row_expr}, "→ row " & #{row_expr}), "(row not found)")}
-        line2 = "#{desc2}\t#{link2}"
+        desc2 = %{=IFERROR("Clear cells A, B, C of row " & #{row_expr} & " on ObjectHeap.", "(no row matching #{args[1]} on ObjectHeap)")}
+        link2 = %{=IFERROR(HYPERLINK("#ObjectHeap!A" & #{row_expr} & ":C" & #{row_expr}, "→ A:C of row " & #{row_expr}), "(row not found)")}
+        line2 = "#{desc2}\t\t#{link2}"
         [line1, line2].join("\n")
       else
         "Look up #{args[1]} in this frame's keyword-args dict. Copy its value into #{args[0]} and remove that entry from the dict.\t\t{{NAV_REG:#{args[0]}}}"
