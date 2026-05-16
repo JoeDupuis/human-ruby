@@ -154,7 +154,7 @@ class TestCLI < Minitest::Test
       # And a formula in R0's Editable cell (column 4, yellow).
       reg_row = None
       for r in range(1, ws.max_row + 1):
-          v = ws.cell(row=r, column=1).value
+          v = ws.cell(row=r, column=2).value
           if isinstance(v, str) and v.startswith("R0"):
               reg_row = r; break
       assert reg_row, "R0 register row not found"
@@ -182,7 +182,7 @@ class TestCLI < Minitest::Test
           if notes_col: break
       reg_row = None
       for r in range(1, ws.max_row + 1):
-          v = ws.cell(row=r, column=1).value
+          v = ws.cell(row=r, column=2).value
           if isinstance(v, str) and v.startswith("R0"):
               reg_row = r; break
       print("notes_literal=" + repr(ws.cell(row=first_step_row, column=notes_col).value))
@@ -279,5 +279,114 @@ class TestCLI < Minitest::Test
   ensure
     File.delete(source) if source && File.exist?(source)
     FileUtils.rm_f(out_path)
+  end
+
+  def test_compile_xlsx_orders_registers_next_to_values_and_hides_debug_address
+    source = write_source("puts 1 + 2")
+    normal_path = File.join(@tmp_dir, "test_register_order.xlsx")
+    hidden_path = File.join(@tmp_dir, "test_register_order_hidden.xlsx")
+    verify_script = File.join(@tmp_dir, "verify_register_order_#{object_id}.py")
+
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", normal_path)
+    assert status.success?, "CLI failed: #{output}"
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", hidden_path, "--hide-debug")
+    assert status.success?, "CLI failed: #{output}"
+
+    File.write(verify_script, <<~PY)
+      from openpyxl import load_workbook
+
+      def register_header(ws):
+          for r in range(1, ws.max_row + 1):
+              if ws.cell(row=r, column=1).value == "REGISTERS":
+                  return r + 1
+          raise AssertionError("REGISTERS header not found")
+
+      normal = load_workbook(#{normal_path.inspect}, data_only=False)["irep_main"]
+      normal_header = register_header(normal)
+      print("normal_header=" + repr([normal.cell(row=normal_header, column=c).value for c in range(1, 5)]))
+      print("normal_r0=" + repr([normal.cell(row=normal_header + 1, column=c).value for c in range(1, 5)]))
+      normal_r0_row = normal_header + 1
+      assert normal.defined_names["Editable_R0"].attr_text == f"irep_main!$D${normal_r0_row}"
+      assert normal.parent.defined_names["nav_irep_main_initial"].attr_text.startswith(f"irep_main!$C${normal_r0_row}:$C$")
+      nav_reg_links = [
+          cell.value
+          for row in normal.iter_rows()
+          for cell in row
+          if isinstance(cell.value, str) and '→ R' in cell.value
+      ]
+      assert nav_reg_links, "no NAV_REG links found"
+      assert all("!D" in link for link in nav_reg_links), nav_reg_links
+
+      hidden = load_workbook(#{hidden_path.inspect}, data_only=False)["irep_main"]
+      hidden_header = register_header(hidden)
+      print("hidden_header=" + repr([hidden.cell(row=hidden_header, column=c).value for c in range(1, 5)]))
+      print("hidden_r0=" + repr([hidden.cell(row=hidden_header + 1, column=c).value for c in range(1, 5)]))
+      hidden_r0_row = hidden_header + 1
+      assert hidden.defined_names["Editable_R0"].attr_text == f"irep_main!$D${hidden_r0_row}"
+      assert hidden.parent.defined_names["nav_irep_main_initial"].attr_text.startswith(f"irep_main!$C${hidden_r0_row}:$C$")
+      hidden_nav_reg_links = [
+          cell.value
+          for row in hidden.iter_rows()
+          for cell in row
+          if isinstance(cell.value, str) and '→ R' in cell.value
+      ]
+      assert hidden_nav_reg_links, "no hidden NAV_REG links found"
+      assert all("!D" in link for link in hidden_nav_reg_links), hidden_nav_reg_links
+    PY
+
+    out, status = run_python(verify_script)
+    assert status.success?, "verify script failed: #{out}"
+    assert_includes out, "normal_header=['Address', 'Reg', 'Initial', 'Editable']"
+    assert_includes out, "normal_r0=['=IFERROR(INDEX(CallStack_base,"
+    assert_includes out, "'R0 (self)'"
+    assert_includes out, "hidden_header=[None, 'Reg', 'Initial', 'Editable']"
+    assert_includes out, "hidden_r0=[None, 'R0 (self)', '=IFERROR(INDEX(VMStack_editable,"
+  ensure
+    File.delete(source) if source && File.exist?(source)
+    FileUtils.rm_f(normal_path)
+    FileUtils.rm_f(hidden_path)
+    File.delete(verify_script) if verify_script && File.exist?(verify_script)
+  end
+
+  def test_compile_xlsx_names_steps_links_header_after_hidden_reference_column
+    source = write_source("puts 1 + 2")
+    raw_path = File.join(@tmp_dir, "test_steps_links_header_raw.xlsx")
+    no_raw_path = File.join(@tmp_dir, "test_steps_links_header_no_raw.xlsx")
+    verify_script = File.join(@tmp_dir, "verify_steps_links_header_#{object_id}.py")
+
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", raw_path)
+    assert status.success?, "CLI failed: #{output}"
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", no_raw_path, "--no-raw-ops")
+    assert status.success?, "CLI failed: #{output}"
+
+    File.write(verify_script, <<~PY)
+      from openpyxl import load_workbook
+      from openpyxl.utils import get_column_letter
+
+      def assert_links_header(path):
+          ws = load_workbook(path, data_only=False)["irep_main"]
+          for r in range(1, ws.max_row + 1):
+              for c in range(1, ws.max_column + 1):
+                  if ws.cell(row=r, column=c).value == "Notes":
+                      hidden_col = c + 1
+                      links_col = c + 2
+                      hidden_letter = get_column_letter(hidden_col)
+                      assert ws.column_dimensions[hidden_letter].hidden, hidden_letter
+                      assert ws.cell(row=r, column=hidden_col).value is None
+                      assert ws.cell(row=r, column=links_col).value == "Links"
+                      return
+          raise AssertionError("Notes header not found")
+
+      assert_links_header(#{raw_path.inspect})
+      assert_links_header(#{no_raw_path.inspect})
+    PY
+
+    out, status = run_python(verify_script)
+    assert status.success?, "verify script failed: #{out}"
+  ensure
+    File.delete(source) if source && File.exist?(source)
+    FileUtils.rm_f(raw_path)
+    FileUtils.rm_f(no_raw_path)
+    File.delete(verify_script) if verify_script && File.exist?(verify_script)
   end
 end

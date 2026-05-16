@@ -129,7 +129,7 @@ Sheets to emit:
 - `stdout` (already exists; keep).
 - One `irep_<name>` per irep — the existing per-frame sheets, but
   rename the title from "Frame: <name>" to "irep_<name>" and adjust
-  the Registers section to have columns `Reg | Address | Initial | Editable`.
+  the Registers section to have columns `Address | Reg | Initial | Editable`.
 
 **Tests**: integration test `test/test_e2e.rb` should pass against
 the new shape. Update its assertions.

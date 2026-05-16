@@ -185,7 +185,7 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         style_cell(ws, row, 2, '=HYPERLINK("#Overview!A1", "↑ Overview")', font=ITALIC_FONT)
     row += 2
 
-    row, register_rows = write_registers(ws, row, frame, total_cols)
+    row, register_rows = write_registers(ws, row, frame, total_cols, hide_debug=hide_debug)
     latest_note_button_row = row
     row += 2
     row, pool_rows = write_pool(ws, row, frame, total_cols)
@@ -221,12 +221,14 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         "notes_col": notes_col,
         "step_header_rows": step_header_rows,
         "pool_rows": pool_rows,
+        "hide_debug": hide_debug,
     }
 
 
-def write_registers(ws, row, frame, total_cols):
+def write_registers(ws, row, frame, total_cols, hide_debug=False):
     row = write_section_header(ws, row, "REGISTERS", end_col=total_cols)
-    row = write_table_header(ws, row, ["Reg", "Address", "Initial", "Editable"])
+    address_header = "" if hide_debug else "Address"
+    row = write_table_header(ws, row, [address_header, "Reg", "Initial", "Editable"])
 
     local_vars = frame.get("local_vars") or {}
     register_rows = []
@@ -234,19 +236,19 @@ def write_registers(ws, row, frame, total_cols):
         label = "self" if i == 0 else local_vars.get(str(i), "")
         reg_label = f"R{i}" if not label else f"R{i} ({label})"
         style_cell(
-            ws, row, 1, reg_label,
-            font=NORMAL_FONT, fill=GREY, border=THIN_BORDER, alignment=WRAP_CENTER,
-        )
-        style_cell(
-            ws, row, 2, "",
+            ws, row, REGISTER_ADDRESS_COL, "",
             font=ADDR_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
         )
         style_cell(
-            ws, row, 3, "",
+            ws, row, REGISTER_LABEL_COL, reg_label,
+            font=NORMAL_FONT, fill=GREY, border=THIN_BORDER, alignment=WRAP_CENTER,
+        )
+        style_cell(
+            ws, row, REGISTER_INITIAL_COL, "",
             font=NORMAL_FONT, fill=GREY, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
         )
         style_cell(
-            ws, row, 4, "",
+            ws, row, REGISTER_EDITABLE_COL, "",
             font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
         )
         register_rows.append(row)
@@ -342,6 +344,9 @@ def extract_argc_from_signature(signature):
     return None
 
 
+REGISTER_ADDRESS_COL = 1
+REGISTER_LABEL_COL = 2
+REGISTER_INITIAL_COL = 3
 REGISTER_EDITABLE_COL = 4
 
 
@@ -501,7 +506,8 @@ def resolve_paste_placeholders(wb, ws, row, paste_cells, argc_col, register_rows
                 idx = int(m.group(1))
                 if idx < len(register_rows):
                     sheet_q = ws.title.replace("'", "''")
-                    out.append(f'=HYPERLINK("#\'{sheet_q}\'!D{register_rows[idx]}", "→ R{idx}")')
+                    editable_col = get_column_letter(REGISTER_EDITABLE_COL)
+                    out.append(f'=HYPERLINK("#\'{sheet_q}\'!{editable_col}{register_rows[idx]}", "→ R{idx}")')
                 else:
                     out.append(f"(R{idx} not in this frame)")
                 continue
@@ -529,6 +535,10 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
         header = ["" if h in ("Addr", "Op") else h for h in header]
     row = write_section_header(ws, row, "STEPS", end_col=notes_col)
     write_table_header(ws, row, header)
+    style_cell(
+        ws, row, argc_col + 1, "Links",
+        font=HEADER_ROW_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
+    )
     row += 1
     steps_first_row = row
     step_header_rows = []
@@ -1252,7 +1262,8 @@ def define_irep_editable_names(wb, irep_meta_list):
         sheet = quote_sheet(meta["sheet_name"])
         for k, row in enumerate(meta["register_rows"]):
             name = f"Editable_R{k}"
-            attr = f"{sheet}!$D${row}"
+            editable_col = get_column_letter(REGISTER_EDITABLE_COL)
+            attr = f"{sheet}!${editable_col}${row}"
             define_sheet_name(wb, meta["sheet_name"], name, attr)
         for k, row in enumerate(meta.get("pool_rows", [])):
             name = f"Pool_L{k}"
@@ -1269,7 +1280,8 @@ def define_irep_nav_names(wb, irep_meta_list):
         first_reg = register_rows[0]
         last_reg = register_rows[-1]
         nav = f"nav_{safe_defined_name(meta['sheet_name'])}_initial"
-        define_workbook_name(wb, nav, f"{sheet}!$C${first_reg}:$C${last_reg}")
+        initial_col = get_column_letter(REGISTER_INITIAL_COL)
+        define_workbook_name(wb, nav, f"{sheet}!${initial_col}${first_reg}:${initial_col}${last_reg}")
 
 
 def wire_irep_formulas(wb, irep_meta_list):
@@ -1283,8 +1295,9 @@ def wire_irep_formulas(wb, irep_meta_list):
             initial_formula = (
                 f'=IFERROR(INDEX(VMStack_editable, ({base_expr} + {k}*8) / 8 + 1), "")'
             )
-            ws.cell(row=row, column=2).value = address_formula
-            ws.cell(row=row, column=3).value = initial_formula
+            if not meta.get("hide_debug"):
+                ws.cell(row=row, column=REGISTER_ADDRESS_COL).value = address_formula
+            ws.cell(row=row, column=REGISTER_INITIAL_COL).value = initial_formula
 
 
 def wire_vmstack_formulas(wb, vmstack_meta):
@@ -1470,7 +1483,7 @@ def restore_user_values(wb, source_path, irep_meta_list):
         ranges = []
         register_rows = meta.get("register_rows") or []
         if register_rows:
-            ranges.append((register_rows[0], register_rows[-1], [4]))
+            ranges.append((register_rows[0], register_rows[-1], [REGISTER_EDITABLE_COL]))
         steps_first = meta.get("steps_first_row")
         steps_last = meta.get("steps_last_row")
         notes_col = meta.get("notes_col")

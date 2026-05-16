@@ -168,7 +168,7 @@ There is exactly one of these sheets per irep in the program.
 | Section          | Notes                                                  |
 |------------------|--------------------------------------------------------|
 | Header           | Frame name (e.g. "fact"), nregs, nlocals               |
-| Registers table  | Reg | Address | Initial | Editable                  |
+| Registers table  | Address | Reg | Initial | Editable                  |
 | Pool             | L[N] → literal value                                   |
 | Symbols          | S[N] → symbol name                                     |
 | Children         | I[N] → child irep name (for METHOD/EXEC operands)      |
@@ -182,11 +182,11 @@ This is the "active frame view" for whichever invocation is currently
 running this irep. Columns:
 
 ```
-| Reg | Address      | Initial      | Editable           |
-|-----|--------------|--------------|--------------------|
-| R0  | (formula)    | (formula)    | (cell, editable)   |
-| R1  | (formula)    | (formula)    | (cell, editable)   |
-| ... | ...          | ...          | ...                |
+| Address      | Reg | Initial      | Editable           |
+|--------------|-----|--------------|--------------------|
+| (formula)    | R0  | (formula)    | (cell, editable)   |
+| (formula)    | R1  | (formula)    | (cell, editable)   |
+| ...          | ... | ...          | ...                |
 ```
 
 - **`Reg`**: literal `R0`, `R1`, …, `R(nregs-1)`.
