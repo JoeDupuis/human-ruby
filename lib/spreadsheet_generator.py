@@ -1038,8 +1038,28 @@ def build_symbol_pool_sheet(wb, taken_names, frames):
     return ws
 
 
+def _active_frame_irep_expr():
+    # Irep of the topmost frame whose construction is COMPLETE.
+    #
+    # A frame is pushed in this fixed order (send_ritual.rb / exec.rb):
+    #   frame_id -> irep -> base_offset -> (parked_at_step left blank)
+    #   -> return_into_reg
+    # so column F (return_into_reg) is the last field written and is the
+    # only reliable "frame fully built" marker. We can't just count F: the
+    # SEND ritual also writes the *caller's* own F before the new row
+    # exists, so a raw COUNTA(F) over-counts. Instead, look at the top irep
+    # row (COUNTA(CallStack_irep) — irep is set early in the push, and the
+    # column is dense because RETURN deletes the row). If that top row's F
+    # is still blank the frame is mid-construction, so fall back one row to
+    # the caller. MAX(.., 1) floors at the main frame.
+    top_idx = "COUNTA(CallStack_irep)"
+    top_f = f"INDEX(CallStack_return_into, {top_idx})"
+    idx = f'IF({top_f}<>"", {top_idx}, MAX({top_idx} - 1, 1))'
+    return f"INDEX(CallStack_irep, {idx})"
+
+
 def _active_frame_target_row_expr():
-    active_irep = "INDEX(CallStack_irep, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0))"
+    active_irep = _active_frame_irep_expr()
     notes_range = f"VLOOKUP({active_irep}, Registry_IREPs, 5, FALSE)"
     last_note_row = (
         f'LOOKUP(2, 1/(INDIRECT({notes_range})<>""), '
@@ -1053,7 +1073,7 @@ def _active_frame_target_row_expr():
 
 
 def _active_frame_sheet_expr():
-    active_irep = "INDEX(CallStack_irep, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0))"
+    active_irep = _active_frame_irep_expr()
     return f"VLOOKUP({active_irep}, Registry_IREPs, 2, FALSE)"
 
 

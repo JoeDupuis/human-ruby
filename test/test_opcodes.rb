@@ -70,6 +70,25 @@ class TestOpcodes < Minitest::Test
     assert_equal "R5", parts[8]
   end
 
+  def test_frame_push_writes_return_into_reg_last
+    cs_field_token = /\{\{NAV_CS_NEXT_[A-Z]\}\}/
+    {
+      "SEND" => ["R5", ":foo", "n=0"],
+      "EXEC" => ["R2", "Foo"],
+    }.each do |op, args|
+      body = render(op, args)
+      field_lines = body.lines.select { |l| l.match?(cs_field_token) }
+      refute_empty field_lines, "#{op}: no CallStack new-frame field writes found"
+      last = field_lines.last
+      assert_includes last, "{{NAV_CS_NEXT_F}}",
+        "#{op}: return_into_reg (column F) must be the LAST CallStack field " \
+        "written when pushing a frame. _active_frame_irep_expr() in " \
+        "spreadsheet_generator.py treats column F as the 'frame fully built' " \
+        "marker; reordering the push steps silently breaks the back-link."
+      assert_includes last, "return_into_reg:"
+    end
+  end
+
   def test_send_with_kwargs
     body = render("SEND", ["R5", ":foo", "n=1|nk=2"])
     assert_includes body, "parked_at_step (column E):"

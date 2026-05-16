@@ -1,0 +1,24 @@
+#!/usr/bin/env ruby
+
+root = File.expand_path("..", __dir__)
+$LOAD_PATH.unshift(File.join(root, "lib"))
+$LOAD_PATH.unshift(File.join(root, "test"))
+
+files = []
+passthrough = []
+ARGV.each do |arg|
+  candidates = [arg, File.join(root, arg), File.join(root, "test", arg)]
+  match = candidates.find { |c| File.file?(c) && c.end_with?(".rb") }
+  if match
+    files << File.expand_path(match)
+  else
+    passthrough << arg
+  end
+end
+
+files = Dir[File.join(root, "test", "test_*.rb")].sort if files.empty?
+
+ARGV.replace(passthrough)
+
+require "minitest/autorun"
+files.each { |f| require f }
