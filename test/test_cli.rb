@@ -2,6 +2,8 @@ require "minitest/autorun"
 require "tempfile"
 require "fileutils"
 require "open3"
+require "pty"
+require "timeout"
 
 class TestCLI < Minitest::Test
   BIN = File.expand_path("../bin/human-ruby", __dir__)
@@ -207,12 +209,57 @@ class TestCLI < Minitest::Test
     Open3.capture2e("nix-shell", "-p", "python3Packages.openpyxl", "--run", "python3 #{script}")
   end
 
+  def run_pty(*args, timeout: 30)
+    output = +""
+    child_pid = nil
+    status = nil
+
+    PTY.spawn(*args) do |reader, writer, pid|
+      child_pid = pid
+      writer.close
+
+      Timeout.timeout(timeout) do
+        begin
+          loop { output << reader.readpartial(4096) }
+        rescue EOFError, Errno::EIO
+        end
+      end
+
+      _, status = Process.wait2(pid)
+    ensure
+      reader.close if reader && !reader.closed?
+      writer.close if writer && !writer.closed?
+    end
+
+    [output, status]
+  rescue Timeout::Error
+    Process.kill("TERM", child_pid) if child_pid
+    Process.wait(child_pid) if child_pid
+    flunk "PTY command timed out: #{args.join(" ")}\n#{output}"
+  rescue Errno::ECHILD, Errno::ESRCH
+    flunk "PTY command exited before status could be collected: #{args.join(" ")}\n#{output}"
+  end
+
   def test_compile_overwrites_existing_when_stdin_not_a_tty
     source = write_source("puts 1")
     out_path = File.join(@tmp_dir, "test_existing.xlsx")
     File.write(out_path, "stale-content")
     output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path)
     assert status.success?, "CLI failed: #{output}"
+    assert_valid_xlsx(out_path)
+    refute_includes File.binread(out_path), "stale-content"
+  ensure
+    File.delete(source) if source && File.exist?(source)
+    FileUtils.rm_f(out_path)
+  end
+
+  def test_force_overwrites_existing_interactive_output_without_prompt
+    source = write_source("puts 1")
+    out_path = File.join(@tmp_dir, "test_existing_force.xlsx")
+    File.write(out_path, "stale-content")
+    output, status = run_pty("ruby", BIN, "compile", source, "-o", out_path, "-f")
+    assert status.success?, "CLI failed: #{output}"
+    refute_includes output, "Preserve user-edited values?"
     assert_valid_xlsx(out_path)
     refute_includes File.binread(out_path), "stale-content"
   ensure

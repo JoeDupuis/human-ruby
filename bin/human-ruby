@@ -36,6 +36,7 @@ class HumanRubyCLI
       opts.on("--[no-]raw-ops", "Show the raw opcode signature in its own column (default: on)") { |v| @options[:show_raw_ops] = v }
       opts.on("--max-stack-depth N", Integer, "Pre-allocate VMStack/CallStack for N nested calls (default: 8)") { |n| @options[:max_stack_depth] = n }
       opts.on("--keep-values", "Preserve user-edited cell values from the existing output file (VMStack/ObjectHeap/CallStack/irep registers)") { @options[:keep_values] = true }
+      opts.on("-f", "--force", "Overwrite an existing output file without prompting to preserve user-edited values") { @options[:force] = true }
     end
     parser.parse!(@args)
     @source = @args.shift
@@ -49,7 +50,7 @@ class HumanRubyCLI
     ensure_dir(output_path)
 
     keep_values = !!@options[:keep_values]
-    if File.exist?(output_path) && !keep_values && $stdin.tty?
+    if File.exist?(output_path) && !keep_values && !@options[:force] && $stdin.tty?
       choice = prompt_existing_output(output_path)
       return if choice == :cancel
       keep_values = (choice == :keep)
