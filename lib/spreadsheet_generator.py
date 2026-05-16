@@ -130,7 +130,8 @@ def define_sheet_name(wb, sheet_name, name, attr_text):
     ws.defined_names[name] = defn
 
 
-def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=None):
+def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=None,
+                     hide_debug=False):
     sheet_name = safe_sheet_name(f"irep_{frame['name']}", taken_names)
     ws = wb.create_sheet(title=sheet_name)
     child_sheet_names = child_sheet_names or {}
@@ -190,7 +191,8 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
     row, pool_rows = write_pool(ws, row, frame, total_cols)
     row, _ = write_symbols(ws, row, frame, total_cols)
     row = write_children(ws, row, frame, total_cols, child_sheet_names)
-    steps_first_row, step_header_rows, row, steps_last_row, notes_col = write_steps(ws, row, frame, show_raw_ops, register_rows)
+    steps_first_row, step_header_rows, row, steps_last_row, notes_col = write_steps(
+        ws, row, frame, show_raw_ops, register_rows, hide_debug=hide_debug)
 
     if steps_first_row and steps_last_row and notes_col:
         notes_letter = get_column_letter(notes_col)
@@ -508,7 +510,7 @@ def resolve_paste_placeholders(wb, ws, row, paste_cells, argc_col, register_rows
     return out
 
 
-def write_steps(ws, row, frame, show_raw_ops, register_rows):
+def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
     if show_raw_ops:
         body_col = 4
         value_col = 5
@@ -523,6 +525,8 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
         argc_col = 6
         body_col_chars = 80
         header = ["#", "Addr", "Description", "Value", "Notes"]
+    if hide_debug:
+        header = ["" if h in ("Addr", "Op") else h for h in header]
     row = write_section_header(ws, row, "STEPS", end_col=notes_col)
     write_table_header(ws, row, header)
     row += 1
@@ -557,7 +561,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
         is_entry = s["num"] == 0
         is_synthetic = bool(s.get("synthetic"))
         step_label = str(s["num"])
-        if is_entry or is_synthetic or s.get("addr") is None:
+        if hide_debug or is_entry or is_synthetic or s.get("addr") is None:
             addr_label = ""
         else:
             addr_label = f"{s['addr']:03d}"
@@ -572,8 +576,8 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
         )
         if show_raw_ops:
             style_cell(
-                ws, row, 3, s["signature"],
-                font=OP_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+                ws, row, 3, "" if hide_debug else s["signature"],
+                font=OP_FONT, fill=GREY, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
         header_desc, header_value, header_paste = split_substep(header_line)
         style_cell(
@@ -592,9 +596,12 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
             ws.cell(row=row, column=argc_col, value=argc)
         header_paste = resolve_paste_placeholders(ws.parent, ws, row, header_paste, argc_col, register_rows)
         for i, paste_val in enumerate(header_paste):
+            # i == 0 is the link column (nav / select-values button) — always
+            # kept. i >= 1 are the helper columns; blank them under hide_debug.
+            cell_val = "" if (hide_debug and i >= 1) else paste_val
             style_cell(
-                ws, row, argc_col + 1 + i, paste_val,
-                font=NORMAL_FONT, fill=GREY if paste_val else None,
+                ws, row, argc_col + 1 + i, cell_val,
+                font=NORMAL_FONT, fill=GREY if cell_val else None,
                 border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
         ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(header_desc, body_col_chars) * 16 + 4)
@@ -607,7 +614,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
             style_cell(ws, row, 2, "", font=ADDR_FONT, fill=GREY,
                        border=THIN_BORDER, alignment=CENTER)
             if show_raw_ops:
-                style_cell(ws, row, 3, "", font=OP_FONT,
+                style_cell(ws, row, 3, "", font=OP_FONT, fill=GREY,
                            border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
             style_cell(
                 ws, row, body_col, sub_desc,
@@ -622,9 +629,10 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows):
                        font=NORMAL_FONT, border=THIN_BORDER, alignment=CENTER)
             sub_paste = resolve_paste_placeholders(ws.parent, ws, row, sub_paste, argc_col, register_rows)
             for i, paste_val in enumerate(sub_paste):
+                cell_val = "" if (hide_debug and i >= 1) else paste_val
                 style_cell(
-                    ws, row, argc_col + 1 + i, paste_val,
-                    font=NORMAL_FONT, fill=GREY if paste_val else None,
+                    ws, row, argc_col + 1 + i, cell_val,
+                    font=NORMAL_FONT, fill=GREY if cell_val else None,
                     border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
                 )
             ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(sub_desc, body_col_chars) * 16 + 4)
@@ -1387,6 +1395,7 @@ def main():
     data = json.load(sys.stdin)
     output_path = data["output_path"]
     show_raw_ops = bool(data.get("show_raw_ops", True))
+    hide_debug = bool(data.get("hide_debug", False))
     max_stack_depth = int(data.get("max_stack_depth", 8))
     scan = data.get("scan") or {}
     max_nregs = int(scan.get("max_nregs") or 1)
@@ -1408,7 +1417,8 @@ def main():
 
     irep_meta_list = []
     for frame in data["frames"]:
-        meta = build_irep_sheet(wb, frame, taken_names, show_raw_ops, irep_sheet_map)
+        meta = build_irep_sheet(wb, frame, taken_names, show_raw_ops, irep_sheet_map,
+                                hide_debug=hide_debug)
         irep_meta_list.append(meta)
 
     callstack_meta = build_callstack_sheet(wb, taken_names, max_stack_depth)

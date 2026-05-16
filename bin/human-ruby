@@ -10,7 +10,7 @@ require "fileutils"
 class HumanRubyCLI
   def initialize(args)
     @args = args
-    @options = { show_raw_ops: true }
+    @options = { show_raw_ops: true, hide_debug: false }
   end
 
   def run
@@ -34,6 +34,7 @@ class HumanRubyCLI
       opts.on("--optimize", "Enable mruby compiler optimizations") { @options[:optimize] = true }
       opts.on("--open", "Open the output file after generating") { @options[:open] = true }
       opts.on("--[no-]raw-ops", "Show the raw opcode signature in its own column (default: on)") { |v| @options[:show_raw_ops] = v }
+      opts.on("--hide-debug", "Blank the debug cells (raw op, bytecode address, step helper cells) for the final deliverable; layout unchanged") { @options[:hide_debug] = true }
       opts.on("--max-stack-depth N", Integer, "Pre-allocate VMStack/CallStack for N nested calls (default: 8)") { |n| @options[:max_stack_depth] = n }
       opts.on("--keep-values", "Preserve user-edited cell values from the existing output file (VMStack/ObjectHeap/CallStack/irep registers)") { @options[:keep_values] = true }
       opts.on("-f", "--force", "Overwrite an existing output file without prompting to preserve user-edited values") { @options[:force] = true }
@@ -61,6 +62,7 @@ class HumanRubyCLI
       inputs: inputs,
       output_path: output_path,
       show_raw_ops: @options[:show_raw_ops],
+      hide_debug: @options[:hide_debug],
       max_stack_depth: @options[:max_stack_depth] || 8,
       keep_values: keep_values
     ).generate
