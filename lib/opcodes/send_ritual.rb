@@ -70,10 +70,6 @@ module Opcodes
       class_name_lookup = %{=IFERROR(INDEX(ObjectHeap_value, MATCH(Editable_R#{a_n} & "|name", ObjectHeap_lookup_key, 0)), IFERROR(INDEX(ObjectHeap_class, MATCH(Editable_R#{a_n}, ObjectHeap_obj_id, 0)), ""))}
       next_obj_id_formula = %{="obj_" & (1 + MAX(ObjectHeap_obj_id_num))}
       current_max_obj_id_formula = %{="obj_" & MAX(ObjectHeap_obj_id_num)}
-      # idem_skip_for_row (lib/spreadsheet_generator.py) finds the col-B
-      # "key" cell by a fixed offset from each line's column letter — keep
-      # the "In column A/B/C/D, type:" sub-steps strictly consecutive, in
-      # column order, or the heap idempotent-skip targets the wrong cell.
       <<~STEPS.strip
         1. On the next empty row of ObjectHeap, set the following values:\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{next_obj_id_formula}\t(role)\tinstance\t#{class_name_lookup}
         1a. In column A (obj_id), type:\t#{next_obj_id_formula}\t{{NAV_HEAP_NEXT_A}}
@@ -139,10 +135,6 @@ module Opcodes
         key_reg = first_pair_reg + 2 * i
         val_reg = first_pair_reg + 2 * i + 1
         header = i.zero? ? "On ObjectHeap, in the first empty row, set the following values:" : "On the next empty row of ObjectHeap, set the following values:"
-        # idem_skip_for_row (lib/spreadsheet_generator.py) finds the col-B
-        # "key" cell by a fixed offset from each line's column letter — keep
-        # the "In column A/B/C", type: sub-steps strictly consecutive, in
-        # column order, or the heap idempotent-skip targets the wrong cell.
         lines << "#{step}. #{header}\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{obj_id_formula}\t=Editable_R#{key_reg}\t=Editable_R#{val_reg}"
         lines << "#{step}a. In column A (obj_id), type:\t#{obj_id_formula}\t{{NAV_HEAP_NEXT_A}}"
         lines << "#{step}b. In column B (key), type:\t=Editable_R#{key_reg}\t{{NAV_HEAP_LAST_B:#{kw_expr}}}"

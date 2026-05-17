@@ -168,21 +168,32 @@ class TestE2E < Minitest::Test
       cf_xml,
       "active-row parked_at_step set needs an AND(NOT(ISBLANK(INDIRECT(CallStack!E @ MAX frame_id))),…) rule")
 
-    # ObjectHeap "In column A/B/C/D" sub-steps anchor on the content-
-    # addressed ObjectHeap_lookup_key (obj_id|key), NOT the volatile COUNTA
-    # pointer, so they skip correctly even across HASH multi-pair rows. A/B
-    # flip on row-exists; C/D flip when that row's value/class already
-    # matches (type-tolerant).
+    # ObjectHeap "In column A/B/C/D" sub-steps: the group's stable obj_id
+    # and key come from the col-B line (heap_group_ctx). Xa flips the moment
+    # its own column-A cell is the obj_id (last heap row, key still blank or
+    # already this key) so it no longer waits for Xb, and stays purple once
+    # the whole row exists. Xb/Xc/Xd stay content-addressed on
+    # ObjectHeap_lookup_key (obj_id|key).
     assert_includes full_xml,
-      %q{this ObjectHeap row already exists &#8212; continue to next step},
-      "heap col A/B sub-steps should flip on row-exists"
+      %q{column A (obj_id) already set on this ObjectHeap row},
+      "heap col A should flip as soon as column A holds the obj_id"
+    assert_includes full_xml,
+      %q{column B (key) already set on this ObjectHeap row},
+      "heap col B should flip on row-exists"
     assert_includes full_xml,
       %q{column C (value) already holds },
       "heap col C should flip with the live value spliced in"
+    # Xa: fresh-last-row OR the row already exists (revisit). The fresh
+    # branch reads the last heap row's A/B via INDIRECT, not a position.
+    assert_match(
+      %r{<formula>OR\(AND\(LOWER\(INDIRECT\("ObjectHeap!A" &amp; \(COUNTA\(ObjectHeap_obj_id\)},
+      full_xml,
+      "heap col A needs the OR(AND(LOWER(INDIRECT(ObjectHeap!A last row))…),ISNUMBER(MATCH…)) rule")
+    # Xb stays a plain content-addressed lookup-key existence check.
     assert_match(
       %r{<cfRule type="expression"[^>]*><formula>ISNUMBER\(MATCH\([^<]*ObjectHeap_lookup_key, 0\)\)</formula>},
       full_xml,
-      "heap col A/B need ISNUMBER(MATCH(obj|key, ObjectHeap_lookup_key, 0))")
+      "heap col B needs ISNUMBER(MATCH(obj|key, ObjectHeap_lookup_key, 0))")
     assert_match(
       %r{<formula>IFERROR\(LOWER\(INDEX\(ObjectHeap_value, MATCH\([^<]*ObjectHeap_lookup_key, 0\)\)&amp;""\)=LOWER\(},
       full_xml,

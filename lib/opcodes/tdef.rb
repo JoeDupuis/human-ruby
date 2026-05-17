@@ -15,10 +15,6 @@ module Opcodes
       # — that register isn't even part of this frame.
       a_in_frame = a_idx < frame_nregs.to_i
 
-      # idem_skip_for_row (lib/spreadsheet_generator.py) finds the col-B
-      # "key" cell by a fixed offset from each line's column letter — keep
-      # the "In column A/B/C, type:" sub-steps strictly consecutive, in
-      # column order, or the heap idempotent-skip targets the wrong cell.
       lines = [
         "1. Switch to ObjectHeap and find the first empty row. Paste the 3 cells from this row (right of the notes column) into columns A:C.\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t=Editable_R0\t#{method_sym}\t#{irep_label}",
         "2. In column A (obj_id), type:\t=Editable_R0\t{{NAV_HEAP_NEXT_A}}",

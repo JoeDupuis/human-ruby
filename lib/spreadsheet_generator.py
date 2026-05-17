@@ -486,7 +486,59 @@ def _val_eq(a, b):
     return f'LOWER({a}&"")=LOWER({b}&"")'
 
 
-def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row):
+_HEAP_LAST_ROW = "(COUNTA(ObjectHeap_obj_id) + ObjectHeap_first_data_row - 1)"
+_IN_COLUMN_RE = re.compile(
+    r"^(?:\d+[a-z]?\.\s*)?In column ([ABCD]) \(", re.IGNORECASE
+)
+
+
+def heap_group_ctx(sub_lines, sub_first_row, value_col):
+    """Pre-scan a step's sub-lines and return `{sub_idx: (obj_expr,
+    key_cell)}` for every ObjectHeap "In column A/B/C[/D], type:" sub-step.
+
+    A group is a maximal run of consecutive "In column …" sub-lines (HASH
+    pairs are separated by a header sub-line, which breaks the run). The
+    group's stable obj_id and its key both come from the col-B line: the
+    `{{NAV_HEAP_LAST_B:<obj_expr>}}` token carries the obj_id (e.g.
+    `"obj_" & MAX(...)` — the *created* id, not the volatile `1+MAX` next
+    id the col-A value cell shows), and the col-B value cell holds the key.
+    Anchoring the whole group on that one row removes the old fixed-offset
+    coupling entirely."""
+    vcl = get_column_letter(value_col)
+    cols = []  # (idx, col_letter, paste_list)
+    for idx, sub in enumerate(sub_lines):
+        sdesc, _sv, spaste = split_substep(sub)
+        m = _IN_COLUMN_RE.match(sdesc.strip())
+        cols.append((idx, m.group(1).upper(), spaste) if m else (idx, None, None))
+
+    ctx = {}
+    run = []
+    for idx, colL, spaste in cols:
+        if colL is None:
+            run = []
+            continue
+        run.append((idx, colL, spaste))
+        # Close the run when the next line isn't a column line; resolve lazily
+        # whenever the run currently holds a col-B line.
+        b = next(((i, p) for i, c, p in run if c == "B"), None)
+        if not b:
+            continue
+        b_idx, b_paste = b
+        obj = next(
+            (lm.group(2) for v in (b_paste or []) if isinstance(v, str)
+             for lm in [HEAP_LAST_RE.match(v)] if lm and lm.group(1) == "B"),
+            None,
+        )
+        if obj is None:
+            continue
+        key_cell = f"${vcl}${sub_first_row + b_idx}"
+        for i, _c, _p in run:
+            ctx[i] = (obj, key_cell)
+    return ctx
+
+
+def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row,
+                      heap_ctx=None):
     """If this step is already a no-op when the user reaches it, return
     `(cf_formula, flipped_desc)`; otherwise None.
 
@@ -504,11 +556,10 @@ def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row):
     "clear this cell" step whose lone destination is a nav-token cell (the
     ritual's `parked_at_step` clear); a set onto the active ▶ CallStack
     row (`parked_at_step` / `return_into_reg`, via the `_CS_ACTIVE_ROW`
-    tokens); and the ObjectHeap "In column A/B/C/D" row-write sub-steps,
-    anchored on the content-addressed `ObjectHeap_lookup_key` (obj_id|key)
-    rather than the volatile COUNTA row pointer. The new-CallStack-row
-    writes still have a moving destination and are deliberately left
-    alone."""
+    tokens); and the ObjectHeap "In column A/B/C/D" row-write sub-steps
+    (`heap_ctx` supplies the group's stable obj_id and key cell). The
+    new-CallStack-row writes still have a moving destination and are
+    deliberately left alone."""
     if not isinstance(desc, str):
         return None
     raw_paste = raw_paste or []
@@ -565,59 +616,50 @@ def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row):
             return cond, f'=IF({cond},{done},"{orig}")'
 
     # ObjectHeap row-write sub-steps: "Xa. In column A (obj_id), type:" …
-    # "Xd. In column D (class), type:". The NEXT/LAST COUNTA pointer is
-    # volatile (it relocates the instant col A is typed) and HASH writes
-    # several rows under one obj_id, so a position-based check is unsafe.
-    # Anchor instead on the stable, content-addressed ObjectHeap_lookup_key
-    # (obj_id|key) — the exact single-criteria match SETIV's step 1 already
-    # uses, so it stays @-injection safe. Emitters always lay the group out
-    # consecutively in column order A,B,C[,D]; the key lives on the col-B
-    # row, reached by a fixed offset from this row's column letter. The one
-    # irreducible gap is a dupe-key hash literal ({a:1,a:2}) — identical
-    # obj_id|key, so pair 2 can't be told apart from pair 1; Ruby warns on
-    # those and they're vanishingly rare in talk material.
+    # "Xd. In column D (class), type:". The COUNTA next/last pointer is
+    # volatile and HASH writes several rows under one obj_id, so we anchor
+    # on content, not position. `heap_ctx` (built by heap_group_ctx from the
+    # whole group's sub-lines) gives the group's stable obj_id and its key
+    # cell, both read off the col-B line. Xb/Xc/Xd use the content-addressed
+    # ObjectHeap_lookup_key (obj_id|key) — the single-criteria match SETIV's
+    # step 1 already uses, @-injection safe. Xa flips the moment its own
+    # column-A cell is the obj_id (last heap row, key column still blank or
+    # already this key) so it doesn't wait for Xb, and also stays purple
+    # once the whole row exists (revisit). The one irreducible gap is a
+    # dupe-key hash literal ({a:1,a:2}) — identical obj_id|key, so pair 2
+    # can't be told from pair 1; Ruby warns on those.
     hm = re.match(
         r"^(?P<pfx>\d+[a-z]?\.\s*)?In column (?P<col>[ABCD]) \((?P<label>[^)]+)\)",
         desc.strip(),
     )
-    if hm:
+    if hm and heap_ctx:
         col = hm.group("col")
+        obj_expr, key_cell = heap_ctx
         vcl = get_column_letter(value_col)
         this_val = f"${vcl}${row}"
+        match = f'MATCH({obj_expr} & "|" & {key_cell}, ObjectHeap_lookup_key, 0)'
+        pfx = prefix_of((hm.group("pfx") or "").strip())
+        label = hm.group("label").strip()
+        orig = desc.replace('"', '""')
         if col == "A":
-            obj_expr = this_val if "{{NAV_HEAP_NEXT_A}}" in raw_paste else None
+            last_a = f'INDIRECT("ObjectHeap!A" & {_HEAP_LAST_ROW})'
+            last_b = f'INDIRECT("ObjectHeap!B" & {_HEAP_LAST_ROW})'
+            fresh = (f"AND({_val_eq(last_a, obj_expr)},"
+                     f"OR(ISBLANK({last_b}),{_val_eq(last_b, key_cell)}))")
+            cond = f"OR({fresh},ISNUMBER({match}))"
+            done = (f'"{pfx}column A (obj_id) already set on this ObjectHeap '
+                    f'row — continue to next step ↓"')
+        elif col == "B":
+            cond = f"ISNUMBER({match})"
+            done = (f'"{pfx}column B (key) already set on this ObjectHeap '
+                    f'row — continue to next step ↓"')
         else:
-            obj_expr = next(
-                (lm.group(2) for v in raw_paste
-                 if isinstance(v, str)
-                 for lm in [HEAP_LAST_RE.match(v)]
-                 if lm and lm.group(1) == col),
-                None,
-            )
-        if obj_expr is not None:
-            # WARNING: this offset assumes the group's "In column A/B/C[/D]"
-            # lines are emitted strictly consecutive in column order. If an
-            # opcode ever inserts a row between them, this reads the wrong
-            # key cell and the step skips when it shouldn't (silent state
-            # corruption, not a clean error). The emitters carry a matching
-            # warning; keep them and the e2e regression test in sync.
-            key_cell = f"${vcl}${row + {'A': 1, 'B': 0, 'C': -1, 'D': -2}[col]}"
-            match = (f'MATCH({obj_expr} & "|" & {key_cell}, '
-                     f'ObjectHeap_lookup_key, 0)')
-            pfx = prefix_of((hm.group("pfx") or "").strip())
-            label = hm.group("label").strip()
-            orig = desc.replace('"', '""')
-            if col in ("A", "B"):
-                cond = f"ISNUMBER({match})"
-                done = (f'"{pfx}this ObjectHeap row already exists '
-                        f'— continue to next step ↓"')
-            else:
-                heap_col = "ObjectHeap_value" if col == "C" else "ObjectHeap_class"
-                existing = f"INDEX({heap_col}, {match})"
-                cond = f"IFERROR({_val_eq(existing, this_val)},FALSE)"
-                done = (f'"{pfx}column {col} ({label}) already holds " '
-                        f'& {this_val} & " — continue to next step ↓"')
-            return cond, f'=IF({cond},{done},"{orig}")'
+            heap_col = "ObjectHeap_value" if col == "C" else "ObjectHeap_class"
+            existing = f"INDEX({heap_col}, {match})"
+            cond = f"IFERROR({_val_eq(existing, this_val)},FALSE)"
+            done = (f'"{pfx}column {col} ({label}) already holds " '
+                    f'& {this_val} & " — continue to next step ↓"')
+        return cond, f'=IF({cond},{done},"{orig}")'
 
     return None
 
@@ -965,12 +1007,16 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
         ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(header_desc, body_col_chars) * 16 + 4)
         row += 1
 
-        for sub in sub_lines:
+        heap_ctx_by_idx = heap_group_ctx(sub_lines, row, value_col)
+        for idx, sub in enumerate(sub_lines):
             sub_desc, sub_value, sub_paste = split_substep(sub)
             raw_sub_paste = list(sub_paste)
             sub_value, sub_paste = move_value_link_to_links_column(sub_value, sub_paste)
             sub_op_fill = classify_op_fill(sub_desc)
-            sub_idem = idem_skip_for_row(sub_desc, raw_sub_paste, register_rows, value_col, row)
+            sub_idem = idem_skip_for_row(
+                sub_desc, raw_sub_paste, register_rows, value_col, row,
+                heap_ctx=heap_ctx_by_idx.get(idx),
+            )
             sub_body = sub_idem[1] if sub_idem else sub_desc
             style_cell(ws, row, 1, "↳", font=SMALL_FONT, fill=sub_op_fill or GREY,
                        border=THIN_BORDER, alignment=CENTER)
