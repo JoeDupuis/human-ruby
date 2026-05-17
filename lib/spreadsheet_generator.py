@@ -1470,12 +1470,27 @@ def wire_callstack_formulas(wb, callstack_meta):
     last = callstack_meta["last_data_row"]
 
     for r in range(first, last + 1):
+        # parked_at_step (col E) must be empty (→ frame entry) or a step
+        # number (→ that step). Anything else is a typo that would silently
+        # break the jump, so surface it as a red ERROR instead.
         formula = (
             f'=IF(C{r}="", "",'
+            f' IF(OR(E{r}="", ISNUMBER(--E{r})),'
             f' IFERROR(HYPERLINK("#Nav_callstack_row{r}",'
-            f' IF(E{r}="", "→ frame entry (" & C{r} & ")", "→ step " & E{r})), ""))'
+            f' IF(E{r}="", "→ frame entry (" & C{r} & ")", "→ step " & E{r})), ""),'
+            f' "ERROR"))'
         )
         ws.cell(row=r, column=7).value = formula
+
+    ws.conditional_formatting.add(
+        f"G{first}:G{last}",
+        CellIsRule(
+            operator="equal",
+            formula=['"ERROR"'],
+            fill=PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid"),
+            font=Font(name="Arial", bold=True, color="9C0006"),
+        ),
+    )
 
 
 def build_overview_sheet(wb, taken_names, scan, max_stack_depth):

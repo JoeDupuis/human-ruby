@@ -463,6 +463,60 @@ class TestCLI < Minitest::Test
     File.delete(verify_script) if verify_script && File.exist?(verify_script)
   end
 
+  def test_callstack_resume_link_errors_on_invalid_parked_at_step
+    source = write_source("def greet; 1; end\ngreet\n")
+    out_path = File.join(@tmp_dir, "test_callstack_resume_error.xlsx")
+    verify_script = File.join(@tmp_dir, "verify_callstack_resume_error_#{object_id}.py")
+
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path)
+    assert status.success?, "CLI failed: #{output}"
+
+    File.write(verify_script, <<~PY)
+      from openpyxl import load_workbook
+
+      wb = load_workbook(#{out_path.inspect}, data_only=False)
+      ws = wb["CallStack"]
+
+      header_row = None
+      for r in range(1, ws.max_row + 1):
+          for c in range(1, ws.max_column + 1):
+              if ws.cell(row=r, column=c).value == "resume_link":
+                  header_row = r
+                  break
+          if header_row:
+              break
+      assert header_row, "resume_link header not found"
+
+      g_formulas = [
+          ws.cell(row=r, column=7).value
+          for r in range(header_row + 1, ws.max_row + 1)
+          if isinstance(ws.cell(row=r, column=7).value, str)
+          and "Nav_callstack_row" in ws.cell(row=r, column=7).value
+      ]
+      assert g_formulas, "no resume_link formulas found"
+      for f in g_formulas:
+          assert "ISNUMBER(--E" in f, f
+          assert '"ERROR"' in f, f
+
+      first_g = header_row + 1
+      cf_ranges = []
+      for cf in ws.conditional_formatting:
+          ranges = str(cf.sqref)
+          for rule in cf.rules:
+              if rule.formula == ['"ERROR"']:
+                  cf_ranges.append(ranges)
+      assert cf_ranges, "no ERROR conditional-formatting rule on CallStack"
+      assert any(rng.startswith(f"G{first_g}") for rng in cf_ranges), cf_ranges
+    PY
+
+    out, status = run_python(verify_script)
+    assert status.success?, "verify script failed: #{out}"
+  ensure
+    File.delete(source) if source && File.exist?(source)
+    FileUtils.rm_f(out_path)
+    File.delete(verify_script) if verify_script && File.exist?(verify_script)
+  end
+
   def test_step_jump_links_target_value_column
     source = write_source("if rand > 0\n  puts 1\nelse\n  puts 2\nend\n")
     raw_path = File.join(@tmp_dir, "test_step_jump_links_raw.xlsx")
