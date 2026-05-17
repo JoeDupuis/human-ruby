@@ -96,7 +96,7 @@ module Opcodes
         "Do nothing.\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
       when 1
         idx = reg_at(dest, 1).sub(/^R/, "")
-        "Append a row to the `stdout` sheet with the inspect-form of this value:\t=Editable_R#{idx}\t{{NAV_STDOUT_NEXT}}\nCopy the same value into #{dest}.\t\t{{NAV_REG:#{dest}}}"
+        "Append a row to the `stdout` sheet with the inspect-form of this value:\t=Editable_R#{idx}\t{{NAV_STDOUT_NEXT}}\nSet #{dest} to the same value.\t\t{{NAV_REG:#{dest}}}"
       else
         "Append #{n} rows to the `stdout` sheet (one per value in #{reg_at(dest, 1)}..#{reg_at(dest, n)} as inspect-form).\t\t{{NAV_STDOUT_NEXT}}\nPut those values as an array in #{dest}.\t\t{{NAV_REG:#{dest}}}"
       end
@@ -213,7 +213,7 @@ module Opcodes
       primitive = function ? "#{excel_op}(Editable_R#{di}, Editable_R#{ai})" \
                            : "Editable_R#{di} #{excel_op} Editable_R#{ai}"
       formula = "=IFERROR(#{override}, #{primitive})"
-      "Copy into #{dest}:\t#{formula}\t{{NAV_REG:#{dest}}}"
+      "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
     end
 
     def render_compare(dest:, sym:, excel_op:)
@@ -224,7 +224,7 @@ module Opcodes
       override = override_lookup(di, method_lit)
       primitive = "IF(Editable_R#{di} #{excel_op} Editable_R#{ai}, \"true\", \"false\")"
       formula = "=IFERROR(#{override}, #{primitive})"
-      "Copy into #{dest}:\t#{formula}\t{{NAV_REG:#{dest}}}"
+      "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
     end
 
     def override_lookup(dest_idx, method_lit)

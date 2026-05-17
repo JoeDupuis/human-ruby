@@ -14,9 +14,9 @@ module Opcodes
         if value_already_in_r0
           "1. Already in R0 (returning `self`)."
         elsif return_value
-          "1. Copy this into R0:\t#{return_value}\t{{NAV_REG:R0}}"
+          "1. Set R0 to:\t#{return_value}\t{{NAV_REG:R0}}"
         else
-          "1. Copy the return value into R0.\t\t{{NAV_REG:R0}}"
+          "1. Set R0 to the return value.\t\t{{NAV_REG:R0}}"
         end
 
       callstack_count = "COUNTA(CallStack_irep)"

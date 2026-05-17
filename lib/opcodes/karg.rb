@@ -15,7 +15,7 @@ module Opcodes
         line2 = "#{desc2}\t\t#{link2}"
         [line1, line2].join("\n")
       else
-        "Look up #{args[1]} in this frame's keyword-args dict. Copy its value into #{args[0]} and remove that entry from the dict.\t\t{{NAV_REG:#{args[0]}}}"
+        "Look up #{args[1]} in this frame's keyword-args dict. Set #{args[0]} to its value and remove that entry from the dict.\t\t{{NAV_REG:#{args[0]}}}"
       end
     end
   end

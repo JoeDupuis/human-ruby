@@ -28,11 +28,11 @@ class TestOpcodes < Minitest::Test
   end
 
   def test_move
-    assert_equal "Copy the value from R4 into R3:\t=Editable_R4\t{{NAV_REG:R3}}", render("MOVE", ["R3", "R4"])
+    assert_equal "Set R3 to:\t=Editable_R4\t{{NAV_REG:R3}}", render("MOVE", ["R3", "R4"])
   end
 
   def test_loadself
-    assert_equal "Copy the value from R0 (`self`) into R2:\t=Editable_R0\t{{NAV_REG:R2}}", render("LOADSELF", ["R2"])
+    assert_equal "Set R2 to:\t=Editable_R0\t{{NAV_REG:R2}}", render("LOADSELF", ["R2"])
   end
 
   def test_send_no_kwargs
@@ -205,7 +205,7 @@ class TestOpcodes < Minitest::Test
   def test_array_three_arg_form
     body = render("ARRAY", ["R3", "R5", "2"])
     assert_includes body, "R5 through R6"
-    assert_includes body, "Put it in R3"
+    assert_includes body, "Set R3 to that Array"
   end
 
   def test_hash_falls_back_to_descriptive_when_no_context
@@ -287,7 +287,7 @@ class TestOpcodes < Minitest::Test
 
   def test_return
     body = render("RETURN", ["R3"])
-    assert_includes body, "Copy this into R0"
+    assert_includes body, "Set R0 to:"
     assert_includes body, "Editable_R3"
     assert_includes body, "▶"
   end
@@ -307,7 +307,7 @@ class TestOpcodes < Minitest::Test
 
   def test_retnil
     body = render("RETNIL", [])
-    assert_includes body, "Copy this into R0"
+    assert_includes body, "Set R0 to:"
     assert_includes body, "nil"
   end
 

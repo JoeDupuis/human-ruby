@@ -10,9 +10,9 @@ module Opcodes
       step = step_number
 
       if step.nil?
-        return "Build an empty Hash. Put it in #{dest}.\t\t{{NAV_REG:#{dest}}}" if n.zero?
+        return "Build an empty Hash. Set #{dest} to that empty Hash.\t\t{{NAV_REG:#{dest}}}" if n.zero?
         last = reg_at(dest, n * 2 - 1)
-        return "Build a Hash with #{n} pair(s) read from #{dest} through #{last} (alternating key, value). Put it in #{dest}.\t\t{{NAV_REG:#{dest}}}"
+        return "Build a Hash with #{n} pair(s) read from #{dest} through #{last} (alternating key, value). Set #{dest} to that Hash.\t\t{{NAV_REG:#{dest}}}"
       end
 
       obj_id_expr = %{"hash_" & MAX(CallStack_frame_id) & "_" & #{step}}

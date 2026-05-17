@@ -6,13 +6,13 @@ module Opcodes
     def render
       if args.length == 2
         n = args[1].to_i
-        return "Build an Array containing the values from #{args[0]} (#{n} elements). Put it in #{args[0]}.\t\t{{NAV_REG:#{args[0]}}}" if n.zero?
+        return "Build an Array containing the values from #{args[0]} (#{n} elements). Set #{args[0]} to that Array.\t\t{{NAV_REG:#{args[0]}}}" if n.zero?
         last = reg_at(args[0], n - 1)
-        "Build an Array containing the values in #{args[0]} through #{last} (#{n} elements). Put it in #{args[0]}.\t\t{{NAV_REG:#{args[0]}}}"
+        "Build an Array containing the values in #{args[0]} through #{last} (#{n} elements). Set #{args[0]} to that Array.\t\t{{NAV_REG:#{args[0]}}}"
       else
         n = args[2].to_i
         last = reg_at(args[1], n - 1)
-        "Build an Array containing the values in #{args[1]} through #{last} (#{n} elements). Put it in #{args[0]}.\t\t{{NAV_REG:#{args[0]}}}"
+        "Build an Array containing the values in #{args[1]} through #{last} (#{n} elements). Set #{args[0]} to that Array.\t\t{{NAV_REG:#{args[0]}}}"
       end
     end
   end
