@@ -9,7 +9,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.utils import get_column_letter
-from openpyxl.formatting.rule import CellIsRule
+from openpyxl.formatting.rule import CellIsRule, FormulaRule
 
 
 YELLOW = PatternFill(start_color="FFD700", end_color="FFD700", fill_type="solid")
@@ -451,6 +451,95 @@ def classify_op_fill(desc):
     return OP_WRITE_FILL
 
 
+_IDEMPOTENT_STEP_RE = re.compile(
+    r"^(?P<prefix>\d+[a-z]?\.\s*)?(?P<verb>Set|Clear)\s+R(?P<n>\d+)\b"
+)
+# A "clear this cell — it must stay empty" step (currently only the SEND /
+# EXEC ritual's parked_at_step) whose destination is one fixed nav-token
+# cell rather than a register.
+_CLEAR_CELL_RE = re.compile(r"clear this cell", re.IGNORECASE)
+_STEP_LABEL_RE = re.compile(r"^(?:\d+[a-z]?\.\s*)?(?P<label>[^:]+?)\s*:")
+
+
+def _nav_token_cell_expr(raw_paste):
+    """If the step carries a nav token that points at one fixed cell, return
+    an Excel expression (no leading `=`) addressing it via INDIRECT, plus the
+    token. The dynamic CallStack/Heap row expressions are the same ones the
+    nav HYPERLINKs already use, so this stays a scalar — @-injection safe."""
+    for val in raw_paste or []:
+        cfg = NAV_TOKEN_CONFIG.get(val) if isinstance(val, str) else None
+        if cfg:
+            sheet, col, _label, row_expr = cfg
+            return f'INDIRECT("{sheet}!{col}" & {row_expr})', val
+    return None, None
+
+
+def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row):
+    """If this step is already a no-op when the user reaches it, return
+    `(cf_formula, flipped_desc)`; otherwise None.
+
+    `cf_formula` is an Excel boolean (no leading `=`) that is TRUE when the
+    destination already holds the wanted value (Set) / is already empty
+    (Clear). Conditional formatting paints the row purple (the nav/"continue"
+    tint) when it's TRUE.
+
+    `flipped_desc` is an `=IF(...)` that, on that same branch, renders a
+    "continue to next step ↓" sentence instead of the action — so the user
+    never has to evaluate the condition in their head (CLAUDE.md Rule 1).
+
+    Handles two destination shapes: simple register Set/Clear (the
+    `{{NAV_REG:Rn}}` link must agree with the description's register), and a
+    "clear this cell" step whose lone destination is a nav-token cell (the
+    ritual's `parked_at_step`). Heap/CallStack *writes* with heterogeneous
+    destinations are deliberately left alone."""
+    if not isinstance(desc, str):
+        return None
+    raw_paste = raw_paste or []
+    prefix_of = lambda s: ((s + " ") if s else "")
+
+    m = _IDEMPOTENT_STEP_RE.match(desc.strip())
+    if m and ("{{NAV_REG:R%s}}" % m.group("n")) in raw_paste:
+        n = int(m.group("n"))
+        if n >= len(register_rows):
+            return None
+        reg = f"${get_column_letter(REGISTER_EDITABLE_COL)}${register_rows[n]}"
+        val = f"${get_column_letter(value_col)}${row}"
+        pfx = prefix_of((m.group("prefix") or "").strip())
+        orig = desc.replace('"', '""')
+        if m.group("verb") == "Set":
+            cond = f"AND(NOT(ISBLANK({reg})),{reg}={val})"
+            done = f'"{pfx}`R{n}` already holds " & {val} & " — continue to next step ↓"'
+        else:
+            cond = f"ISBLANK({reg})"
+            done = f'"{pfx}`R{n}` is already empty — continue to next step ↓"'
+        return cond, f'=IF({cond},{done},"{orig}")'
+
+    if _CLEAR_CELL_RE.search(desc):
+        dest, _token = _nav_token_cell_expr(raw_paste)
+        if dest:
+            lm = _STEP_LABEL_RE.match(desc.strip())
+            label = lm.group("label").strip() if lm else "This cell"
+            pm = re.match(r"^(\d+[a-z]?\.\s*)", desc.strip())
+            pfx = prefix_of(pm.group(1).strip() if pm else "")
+            orig = desc.replace('"', '""')
+            cond = f"ISBLANK({dest})"
+            done = f'"{pfx}`{label}` is already empty — continue to next step ↓"'
+            return cond, f'=IF({cond},{done},"{orig}")'
+
+    return None
+
+
+def apply_idem_skip_cf(ws, row, body_col, notes_col, cf_formula):
+    """Paint the row's op-tinted cells (marker + Description..Notes) purple
+    at runtime when `cf_formula` is TRUE, overriding the static blue/red."""
+    bl = get_column_letter(body_col)
+    nl = get_column_letter(notes_col)
+    ws.conditional_formatting.add(
+        f"A{row} {bl}{row}:{nl}{row}",
+        FormulaRule(formula=[cf_formula], fill=OP_NAV_FILL, stopIfTrue=True),
+    )
+
+
 def step_value_cell(value):
     return value if value != "" else "x"
 
@@ -734,8 +823,11 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
             addr_label = f"{s['addr']:03d}"
 
         header_desc, header_value, header_paste = split_substep(header_line)
+        raw_header_paste = list(header_paste)
         header_value, header_paste = move_value_link_to_links_column(header_value, header_paste)
         header_op_fill = classify_op_fill(header_desc)
+        header_idem = idem_skip_for_row(header_desc, raw_header_paste, register_rows, value_col, row)
+        header_body = header_idem[1] if header_idem else header_desc
         style_cell(
             ws, row, 1, step_label,
             font=SMALL_FONT, fill=header_op_fill or GREY, border=THIN_BORDER, alignment=CENTER,
@@ -750,7 +842,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
                 font=OP_FONT, fill=GREY, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
         style_cell(
-            ws, row, body_col, header_desc,
+            ws, row, body_col, header_body,
             font=NORMAL_FONT, fill=header_op_fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
         )
         style_cell(
@@ -775,13 +867,18 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
                 font=NORMAL_FONT, fill=GREY if cell_val else None,
                 border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
+        if header_idem:
+            apply_idem_skip_cf(ws, row, body_col, notes_col, header_idem[0])
         ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(header_desc, body_col_chars) * 16 + 4)
         row += 1
 
         for sub in sub_lines:
             sub_desc, sub_value, sub_paste = split_substep(sub)
+            raw_sub_paste = list(sub_paste)
             sub_value, sub_paste = move_value_link_to_links_column(sub_value, sub_paste)
             sub_op_fill = classify_op_fill(sub_desc)
+            sub_idem = idem_skip_for_row(sub_desc, raw_sub_paste, register_rows, value_col, row)
+            sub_body = sub_idem[1] if sub_idem else sub_desc
             style_cell(ws, row, 1, "↳", font=SMALL_FONT, fill=sub_op_fill or GREY,
                        border=THIN_BORDER, alignment=CENTER)
             style_cell(ws, row, 2, "", font=ADDR_FONT, fill=GREY,
@@ -790,7 +887,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
                 style_cell(ws, row, 3, "", font=OP_FONT, fill=GREY,
                            border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
             style_cell(
-                ws, row, body_col, sub_desc,
+                ws, row, body_col, sub_body,
                 font=NORMAL_FONT, fill=sub_op_fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
             style_cell(
@@ -810,6 +907,8 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
                     font=NORMAL_FONT, fill=GREY if cell_val else None,
                     border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
                 )
+            if sub_idem:
+                apply_idem_skip_cf(ws, row, body_col, notes_col, sub_idem[0])
             ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(sub_desc, body_col_chars) * 16 + 4)
             row += 1
 

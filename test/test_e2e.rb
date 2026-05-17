@@ -110,6 +110,45 @@ class TestE2E < Minitest::Test
       "ENTER must not reference column F in default raw-ops mode (Notes lives there)")
   end
 
+  def test_set_and_clear_steps_flip_to_purple_skip_when_already_correct
+    output, status = Open3.capture2e("ruby", BIN, "compile", DEMO, "-o", @out_path)
+    assert status.success?, "CLI failed compiling talk_demo.rb: #{output}"
+
+    full_xml, status = Open3.capture2("unzip", "-p", @out_path)
+    assert status.success?
+
+    # `Set Rn to:` steps become a conditional description that renders the
+    # action OR a "continue to next step" sentence, guarded by NOT(ISBLANK)
+    # so a blank register is never mistaken for an already-zero one.
+    assert_includes full_xml, "IF(AND(NOT(ISBLANK(",
+      "Set steps should be rewritten to the idempotent-skip =IF formula"
+    # `Clear Rn.` steps flip on emptiness.
+    assert_includes full_xml, "is already empty &#8212; continue to next step",
+      "Clear steps should render the already-empty skip sentence"
+    assert_includes full_xml, 'already holds " &amp; ',
+      "Set skip sentence should splice the live value via concatenation"
+
+    # The runtime tint comes from an expression conditional-format rule, the
+    # same mechanism the IN SYNC / ERROR banners use.
+    cf_xml, status = Open3.capture2("unzip", "-p", @out_path, "xl/worksheets/sheet3.xml")
+    assert status.success?
+    assert_match(/<cfRule type="expression"[^>]*><formula>ISBLANK\(/, cf_xml,
+      "Clear steps need an ISBLANK expression rule on irep_main")
+    assert_match(/<cfRule type="expression"[^>]*><formula>AND\(NOT\(ISBLANK\(/, cf_xml,
+      "Set steps need an AND(NOT(ISBLANK(...)),...=...) expression rule on irep_main")
+
+    # The SEND/EXEC ritual's `parked_at_step: clear this cell` is also a
+    # clear, but its destination is the new CallStack row (not a register),
+    # so it skips on ISBLANK of that dynamic cell via INDIRECT.
+    assert_includes full_xml,
+      %q{`parked_at_step` is already empty &#8212; continue to next step},
+      "the ritual's parked_at_step clear should flip to a skip sentence"
+    assert_match(
+      %r{<cfRule type="expression"[^>]*><formula>ISBLANK\(INDIRECT\("CallStack!E"},
+      cf_xml,
+      "parked_at_step clear needs an ISBLANK(INDIRECT(CallStack!E...)) rule")
+  end
+
   def test_enter_argc_placeholder_resolves_in_no_raw_ops_mode
     output, status = Open3.capture2e("ruby", BIN, "compile", DEMO, "-o", @out_path, "--no-raw-ops")
     assert status.success?, "CLI failed: #{output}"
