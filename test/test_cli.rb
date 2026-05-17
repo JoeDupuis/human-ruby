@@ -370,7 +370,9 @@ class TestCLI < Minitest::Test
                   if ws.cell(row=r, column=c).value == "Notes":
                       hidden_col = c + 1
                       links_col = c + 2
+                      notes_letter = get_column_letter(c)
                       hidden_letter = get_column_letter(hidden_col)
+                      assert ws.column_dimensions[notes_letter].width >= 32, ws.column_dimensions[notes_letter].width
                       assert ws.column_dimensions[hidden_letter].hidden, hidden_letter
                       assert ws.cell(row=r, column=hidden_col).value is None
                       assert ws.cell(row=r, column=links_col).value == "Links"

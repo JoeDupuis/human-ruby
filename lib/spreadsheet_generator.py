@@ -135,6 +135,7 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
     sheet_name = safe_sheet_name(f"irep_{frame['name']}", taken_names)
     ws = wb.create_sheet(title=sheet_name)
     child_sheet_names = child_sheet_names or {}
+    notes_column_width = 32
 
     if show_raw_ops:
         ws.column_dimensions["A"].width = 16
@@ -142,7 +143,7 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         ws.column_dimensions["C"].width = 28
         ws.column_dimensions["D"].width = 70
         ws.column_dimensions["E"].width = 18
-        ws.column_dimensions["F"].width = 10
+        ws.column_dimensions["F"].width = notes_column_width
         ws.column_dimensions["G"].width = 6
         ws.column_dimensions["G"].hidden = True
         ws.column_dimensions["H"].width = 18
@@ -158,7 +159,7 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         ws.column_dimensions["B"].width = 32
         ws.column_dimensions["C"].width = 80
         ws.column_dimensions["D"].width = 18
-        ws.column_dimensions["E"].width = 10
+        ws.column_dimensions["E"].width = notes_column_width
         ws.column_dimensions["F"].width = 6
         ws.column_dimensions["F"].hidden = True
         ws.column_dimensions["G"].width = 18
