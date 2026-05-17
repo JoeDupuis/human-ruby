@@ -15,7 +15,8 @@ module Opcodes
         return "Build a Hash with #{n} pair(s) read from #{dest} through #{last} (alternating key, value). Put it in #{dest}.\t\t{{NAV_REG:#{dest}}}"
       end
 
-      obj_id = %{="hash_" & MAX(CallStack_frame_id) & "_" & #{step}}
+      obj_id_expr = %{"hash_" & MAX(CallStack_frame_id) & "_" & #{step}}
+      obj_id = %{=#{obj_id_expr}}
 
       if n.zero?
         return "Set #{dest} to:\t#{obj_id}\t{{NAV_REG:#{dest}}}"
@@ -23,16 +24,22 @@ module Opcodes
 
       last_reg = a + 2 * n - 1
       lines = []
+      step_num = 1
       n.times do |i|
         key_reg = a + 2 * i
         val_reg = a + 2 * i + 1
-        row_label = i.zero? ? "On ObjectHeap, first empty row" : "Next empty row"
-        lines << "#{row_label} — paste these 3 cells into columns A:C →\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{obj_id}\t=Editable_R#{key_reg}\t=Editable_R#{val_reg}"
+        header = i.zero? ? "On ObjectHeap, in the first empty row, set the following values:" : "On the next empty row of ObjectHeap, set the following values:"
+        lines << "#{step_num}. #{header}\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{obj_id}\t=Editable_R#{key_reg}\t=Editable_R#{val_reg}"
+        lines << "#{step_num}a. In column A (obj_id), type:\t#{obj_id}\t{{NAV_HEAP_NEXT_A}}"
+        lines << "#{step_num}b. In column B (key), type:\t=Editable_R#{key_reg}\t{{NAV_HEAP_LAST_B:#{obj_id_expr}}}"
+        lines << "#{step_num}c. In column C (value), type:\t=Editable_R#{val_reg}\t{{NAV_HEAP_LAST_C:#{obj_id_expr}}}"
+        step_num += 1
       end
       ((a + 1)..last_reg).each do |reg|
-        lines << "Clear R#{reg}.\t\t{{NAV_REG:R#{reg}}}"
+        lines << "#{step_num}. Clear R#{reg}.\t\t{{NAV_REG:R#{reg}}}"
+        step_num += 1
       end
-      lines << "Set #{dest} to:\t#{obj_id}\t{{NAV_REG:#{dest}}}"
+      lines << "#{step_num}. Set #{dest} to:\t#{obj_id}\t{{NAV_REG:#{dest}}}"
       lines.join("\n")
     end
   end

@@ -216,8 +216,16 @@ class TestOpcodes < Minitest::Test
 
   def test_hash_packs_pairs_to_object_heap_when_step_known
     body = render_with_context("HASH", ["R5", "2"], { display_num: 7 })
-    assert_includes body, "On ObjectHeap, first empty row"
-    assert_includes body, "Next empty row"
+    lines = body.lines.map(&:chomp)
+    assert_includes lines[0], "1. On ObjectHeap, in the first empty row, set the following values:"
+    assert_includes lines[1], "1a. In column A (obj_id), type:"
+    assert_includes lines[1], '"hash_" & MAX(CallStack_frame_id) & "_" & 7'
+    assert_includes body, "On ObjectHeap, in the first empty row, set the following values:"
+    assert_includes body, "On the next empty row of ObjectHeap, set the following values:"
+    assert_includes body, "{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}"
+    assert_includes body, "a. In column A (obj_id), type:"
+    assert_includes body, "b. In column B (key), type:"
+    assert_includes body, "c. In column C (value), type:"
     assert_includes body, '"hash_" & MAX(CallStack_frame_id) & "_" & 7'
     assert_includes body, "=Editable_R5"
     assert_includes body, "=Editable_R8"
