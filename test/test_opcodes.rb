@@ -187,6 +187,10 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "@lol"
     assert_includes body, "ObjectHeap"
     assert_includes body, "Editable_R3"
+    # No existing-row branch: the value cell must show the "x" placeholder,
+    # not a blank, so it reads like every other no-value step.
+    assert_includes body, %{"ObjectHeap"), "x")}
+    refute_includes body, %{"ObjectHeap"), "")}
   end
 
   def test_getiv

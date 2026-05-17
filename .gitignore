@@ -6,3 +6,4 @@ testprogram.*
 testprogram2.*
 todo.md
 ~$*
+.codex/config.toml

@@ -11,7 +11,7 @@ module Opcodes
 
       match = %{MATCH(Editable_R0 & "|#{key_lit}", ObjectHeap_lookup_key, 0)}
       existing_address = %{ADDRESS(ROW(INDEX(ObjectHeap_obj_id, #{match})), 3, 4, TRUE, "ObjectHeap")}
-      existing_or_blank = %{=IFERROR(#{existing_address}, "")}
+      existing_or_blank = %{=IFERROR(#{existing_address}, "x")}
       class_lookup = %{=IFERROR(INDEX(ObjectHeap_class, MATCH(Editable_R0, ObjectHeap_obj_id, 0)), "")}
 
       r0_value_cell = reg_value_or_hint("R0")
