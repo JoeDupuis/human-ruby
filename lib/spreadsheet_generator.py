@@ -487,11 +487,13 @@ def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row):
     "continue to next step ↓" sentence instead of the action — so the user
     never has to evaluate the condition in their head (CLAUDE.md Rule 1).
 
-    Handles two destination shapes: simple register Set/Clear (the
-    `{{NAV_REG:Rn}}` link must agree with the description's register), and a
+    Handles three destination shapes: simple register Set/Clear (the
+    `{{NAV_REG:Rn}}` link must agree with the description's register); a
     "clear this cell" step whose lone destination is a nav-token cell (the
-    ritual's `parked_at_step`). Heap/CallStack *writes* with heterogeneous
-    destinations are deliberately left alone."""
+    ritual's `parked_at_step` clear); and a set onto the active ▶ CallStack
+    row (`parked_at_step` / `return_into_reg`, via the `_CS_ACTIVE_ROW`
+    tokens). Heap and new-CallStack-row writes have a moving destination row
+    and are deliberately left alone."""
     if not isinstance(desc, str):
         return None
     raw_paste = raw_paste or []
@@ -524,6 +526,27 @@ def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row):
             orig = desc.replace('"', '""')
             cond = f"ISBLANK({dest})"
             done = f'"{pfx}`{label}` is already empty — continue to next step ↓"'
+            return cond, f'=IF({cond},{done},"{orig}")'
+
+    # Set onto the active ▶ CallStack row (parked_at_step / return_into_reg).
+    # That row is a stable single cell (MAX frame_id), unlike the moving
+    # new-row / heap-next destinations, so its idempotence is well-defined.
+    if "{{SELECT_VALUES}}" not in raw_paste:
+        for val in raw_paste:
+            cfg = NAV_TOKEN_CONFIG.get(val) if isinstance(val, str) else None
+            if not cfg or cfg[3] != _CS_ACTIVE_ROW:
+                continue
+            sheet, col, _label, row_expr = cfg
+            dest = f'INDIRECT("{sheet}!{col}" & {row_expr})'
+            vc = f"${get_column_letter(value_col)}${row}"
+            lm = _STEP_LABEL_RE.match(desc.strip())
+            label = lm.group("label").strip() if lm else "This cell"
+            label = re.sub(r"\s*\([^)]*\)\s*$", "", label)
+            pm = re.match(r"^(\d+[a-z]?\.\s*)", desc.strip())
+            pfx = prefix_of(pm.group(1).strip() if pm else "")
+            orig = desc.replace('"', '""')
+            cond = f"AND(NOT(ISBLANK({dest})),{dest}={vc})"
+            done = f'"{pfx}`{label}` already holds " & {vc} & " — continue to next step ↓"'
             return cond, f'=IF({cond},{done},"{orig}")'
 
     return None

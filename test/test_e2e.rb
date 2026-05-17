@@ -147,6 +147,20 @@ class TestE2E < Minitest::Test
       %r{<cfRule type="expression"[^>]*><formula>ISBLANK\(INDIRECT\("CallStack!E"},
       cf_xml,
       "parked_at_step clear needs an ISBLANK(INDIRECT(CallStack!E...)) rule")
+
+    # The ritual's `parked_at_step` / `return_into_reg` sets onto the active
+    # ▶ row are also idempotent: skip when that stable cell already holds the
+    # value (NOT(ISBLANK) guard + INDIRECT against the MAX(frame_id) row).
+    assert_includes full_xml,
+      %q{`parked_at_step` already holds },
+      "the active-row parked_at_step set should flip to a skip sentence"
+    assert_includes full_xml,
+      %q{`return_into_reg` already holds },
+      "the active-row return_into_reg set should flip to a skip sentence"
+    assert_match(
+      %r{<cfRule type="expression"[^>]*><formula>AND\(NOT\(ISBLANK\(INDIRECT\("CallStack!E" &amp; \(MATCH\(MAX\(CallStack_frame_id\)},
+      cf_xml,
+      "active-row parked_at_step set needs an AND(NOT(ISBLANK(INDIRECT(CallStack!E @ MAX frame_id))),…) rule")
   end
 
   def test_enter_argc_placeholder_resolves_in_no_raw_ops_mode
