@@ -595,6 +595,12 @@ def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row):
                 None,
             )
         if obj_expr is not None:
+            # WARNING: this offset assumes the group's "In column A/B/C[/D]"
+            # lines are emitted strictly consecutive in column order. If an
+            # opcode ever inserts a row between them, this reads the wrong
+            # key cell and the step skips when it shouldn't (silent state
+            # corruption, not a clean error). The emitters carry a matching
+            # warning; keep them and the e2e regression test in sync.
             key_cell = f"${vcl}${row + {'A': 1, 'B': 0, 'C': -1, 'D': -2}[col]}"
             match = (f'MATCH({obj_expr} & "|" & {key_cell}, '
                      f'ObjectHeap_lookup_key, 0)')

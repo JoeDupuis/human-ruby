@@ -20,6 +20,10 @@ module Opcodes
 
       step1_desc = %{=IFERROR("1. A row for #{key} on `self` already exists at " & #{existing_address} & " — jump to that cell and overwrite its value with " & #{src_expr} & ". Done.", "1. No existing row for #{key} on `self` — continue with the next sub-step ↓.")}
 
+      # idem_skip_for_row (lib/spreadsheet_generator.py) finds the col-B
+      # "key" cell by a fixed offset from each line's column letter — keep
+      # the "In column A/B/C[/D], type:" sub-steps strictly consecutive, in
+      # column order, or the heap idempotent-skip targets the wrong cell.
       <<~STEPS.strip
         #{step1_desc}\t#{existing_or_blank}
         2. On the next empty row of ObjectHeap, set the following values:\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{r0_value_cell}\t#{key}\t#{src_value_cell}\t#{class_lookup}

@@ -124,6 +124,10 @@ module Opcodes
       class_name_formula = %{=IFERROR(INDEX(ObjectHeap_value, MATCH(Editable_R#{a_n} & "|name", ObjectHeap_lookup_key, 0)), IFERROR(INDEX(ObjectHeap_class, MATCH(Editable_R#{a_n}, ObjectHeap_obj_id, 0)), ""))}
       next_obj_id_formula = %{="obj_" & (1 + MAX(ObjectHeap_obj_id_num))}
       current_max_obj_id_formula = %{="obj_" & MAX(ObjectHeap_obj_id_num)}
+      # idem_skip_for_row (lib/spreadsheet_generator.py) finds the col-B
+      # "key" cell by a fixed offset from each line's column letter — keep
+      # the "In column A/B/C/D, type:" sub-steps strictly consecutive, in
+      # column order, or the heap idempotent-skip targets the wrong cell.
       alloc_lines = [
         "1. On the next empty row of ObjectHeap, set the following values:\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{next_obj_id_formula}\t(role)\tinstance\t#{class_name_formula}",
         "1a. In column A (obj_id), type:\t#{next_obj_id_formula}\t{{NAV_HEAP_NEXT_A}}",

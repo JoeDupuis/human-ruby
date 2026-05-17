@@ -29,6 +29,10 @@ module Opcodes
         key_reg = a + 2 * i
         val_reg = a + 2 * i + 1
         header = i.zero? ? "On ObjectHeap, in the first empty row, set the following values:" : "On the next empty row of ObjectHeap, set the following values:"
+        # idem_skip_for_row (lib/spreadsheet_generator.py) finds the col-B
+        # "key" cell by a fixed offset from each line's column letter — keep
+        # the "In column A/B/C", type: sub-steps strictly consecutive, in
+        # column order, or the heap idempotent-skip targets the wrong cell.
         lines << "#{step_num}. #{header}\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{obj_id}\t=Editable_R#{key_reg}\t=Editable_R#{val_reg}"
         lines << "#{step_num}a. In column A (obj_id), type:\t#{obj_id}\t{{NAV_HEAP_NEXT_A}}"
         lines << "#{step_num}b. In column B (key), type:\t=Editable_R#{key_reg}\t{{NAV_HEAP_LAST_B:#{obj_id_expr}}}"

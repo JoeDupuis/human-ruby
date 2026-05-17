@@ -13,6 +13,10 @@ module Opcodes
 
       step2_desc = %{=IFERROR("2. `Object` is already on ObjectHeap as " & #{found_obj_id} & ". You're done with this opcode.", "2. `Object` is not on ObjectHeap yet — continue with the next sub-step ↓.")}
 
+      # idem_skip_for_row (lib/spreadsheet_generator.py) finds the col-B
+      # "key" cell by a fixed offset from each line's column letter — keep
+      # the "In column A/B/C[/D], type:" sub-steps strictly consecutive, in
+      # column order, or the heap idempotent-skip targets the wrong cell.
       <<~STEPS.strip
         1. Set #{dest} to:\t#{next_or_existing}\t{{NAV_REG:#{dest}}}
         #{step2_desc}
