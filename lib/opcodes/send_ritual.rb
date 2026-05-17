@@ -43,9 +43,7 @@ module Opcodes
       lines << "#{step}. parked_at_step: clear this cell — it must stay empty (this becomes the active frame).\t\t{{NAV_CS_NEXT_E}}"
       step += 1
       lines << "#{step}. return_into_reg:\t#{dest}\t{{NAV_CS_NEXT_F}}"
-      step += 1
 
-      lines << build_resume_step(receiver_kind, dest, method_sym, step_num: step)
       lines
     end
 
@@ -121,21 +119,6 @@ module Opcodes
         "=IFERROR(#{inner}, \"(method #{method_sym} not found on #{receiver} or its class)\")"
       else
         "(look up #{method_sym} on ObjectHeap)"
-      end
-    end
-
-    def build_resume_step(kind, dest, method_sym, step_num: 10)
-      pair = irep_lookup_inner(kind, dest, method_sym)
-      if pair
-        _receiver, inner = pair
-        sheet_lookup = "VLOOKUP(#{inner}, Registry_IREPs, 2, FALSE)"
-        entry_row = "VLOOKUP(#{inner} & \"|0\", Registry_StepRows, 2, FALSE)"
-        value_col = "VLOOKUP(#{inner}, Registry_IREPs, 6, FALSE)"
-        desc = %{=IFERROR("#{step_num}. Go to the " & #{sheet_lookup} & " sheet and follow its instructions from step 0. Click the link to jump to the sheet:", "#{step_num}. Add a row on ObjectHeap matching #{method_sym} on the receiver, then re-check this step.")}
-        link = %{=IFERROR(HYPERLINK("#'" & #{sheet_lookup} & "'!" & ADDRESS(#{entry_row}, #{value_col}, 4, TRUE), "→ " & #{sheet_lookup}), "(callee not on ObjectHeap yet)")}
-        "#{desc}\t#{link}"
-      else
-        "#{step_num}. On CallStack, click the new row's resume_link (column G) to jump to the callee. Begin at step 0 (frame entry)."
       end
     end
 

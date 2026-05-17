@@ -566,7 +566,8 @@ class TestCLI < Minitest::Test
 
       irep_links = [
           cell.value
-          for row in wb["irep_main"].iter_rows()
+          for sn in wb.sheetnames if sn.startswith("irep_")
+          for row in wb[sn].iter_rows()
           for cell in row
           if isinstance(cell.value, str) and "Registry_IREPs, 6" in cell.value
       ]

@@ -101,13 +101,18 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "parked_at_step (column E):"
   end
 
-  def test_send_resume_step_uses_dynamic_sheet_link
+  def test_send_ritual_has_no_explicit_callee_jump_substep
+    # The explicit "Go to the <callee> sheet and follow its instructions
+    # from step 0" sub-step was removed: it duplicated the back button
+    # (which targets the just-pushed active frame) and, sitting directly
+    # above the post-return "Refresh" step, misled the user into re-entering
+    # the callee after returning. Descent is now via the back button.
     body = render("SEND", ["R5", ":bar", "n=0"])
-    assert_includes body, "Go to the"
-    assert_includes body, "sheet and follow its instructions from step 0"
-    assert_includes body, "HYPERLINK"
-    assert_includes body, "Registry_IREPs"
+    refute_includes body, "sheet and follow its instructions from step 0"
     refute_includes body, "Click the new row's resume_link to jump"
+    last_line = body.lines.map(&:rstrip).reject(&:empty?).last
+    assert_includes last_line, "return_into_reg:"
+    assert_includes last_line, "{{NAV_CS_NEXT_F}}"
   end
 
   def test_send_packs_kwargs_to_object_heap_when_nk_positive
