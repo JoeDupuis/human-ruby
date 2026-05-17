@@ -255,6 +255,12 @@ def write_registers(ws, row, frame, total_cols, hide_debug=False):
 
     local_vars = frame.get("local_vars") or {}
     register_rows = []
+    # Per-row dirty marker lives in the already-hidden steps helper column
+    # (F when total_cols==4, G when total_cols==5). The register rows sit far
+    # above the steps table, so reusing that column here never collides.
+    dirty_col = total_cols + 2
+    init_letter = get_column_letter(REGISTER_INITIAL_COL)
+    edit_letter = get_column_letter(REGISTER_EDITABLE_COL)
     for i in range(frame["nregs"]):
         label = "self" if i == 0 else local_vars.get(str(i), "")
         reg_label = f"R{i}" if not label else f"R{i} ({label})"
@@ -274,9 +280,53 @@ def write_registers(ws, row, frame, total_cols, hide_debug=False):
             ws, row, REGISTER_EDITABLE_COL, "",
             font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
         )
+        # 1 when Editable diverges from Initial, 0 when they match (both empty
+        # counts as in-sync). Single-cell comparison avoids the
+        # (range_a = range_b) implicit-intersection trap.
+        ws.cell(row=row, column=dirty_col,
+                value=f"=IF({init_letter}{row}={edit_letter}{row}, 0, 1)")
         register_rows.append(row)
         row += 1
+
+    add_register_sync_panel(ws, register_rows, dirty_col)
     return row + 1, register_rows
+
+
+def add_register_sync_panel(ws, register_rows, dirty_col):
+    """Tall green/red IN SYNC panel beside the REGISTERS table, mirroring the
+    VMStack one: it validates the irep's Editable registers against the
+    VMStack-backed Initial column via the per-row dirty markers in dirty_col."""
+    if not register_rows:
+        return
+    first = register_rows[0]
+    last = register_rows[-1]
+    panel_col = REGISTER_EDITABLE_COL + 1  # column just right of Editable
+    dirty_letter = get_column_letter(dirty_col)
+    sync_formula = (
+        f'=IF(SUM(${dirty_letter}${first}:${dirty_letter}${last})=0, '
+        f'"✓ IN SYNC", "⚠ NOT IN SYNC")'
+    )
+    ws.merge_cells(start_row=first, start_column=panel_col,
+                   end_row=last, end_column=panel_col)
+    centered_top = Alignment(horizontal="center", vertical="top", wrap_text=True)
+    style_cell(
+        ws, first, panel_col, sync_formula,
+        font=Font(name="Arial", bold=True, size=14),
+        alignment=centered_top, border=THIN_BORDER,
+    )
+    panel_cell = f"{get_column_letter(panel_col)}{first}"
+    green_fill = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
+    red_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
+    green_font = Font(name="Arial", bold=True, size=14, color="006100")
+    red_font = Font(name="Arial", bold=True, size=14, color="9C0006")
+    ws.conditional_formatting.add(
+        panel_cell,
+        CellIsRule(operator="equal", formula=['"✓ IN SYNC"'], fill=green_fill, font=green_font),
+    )
+    ws.conditional_formatting.add(
+        panel_cell,
+        CellIsRule(operator="equal", formula=['"⚠ NOT IN SYNC"'], fill=red_fill, font=red_font),
+    )
 
 
 def write_indexed_table(ws, row, total_cols, title, header, rows):

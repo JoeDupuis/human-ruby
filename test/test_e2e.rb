@@ -121,4 +121,40 @@ class TestE2E < Minitest::Test
     assert_match(%r{MATCH\(MAX\(CallStack_frame_id\)-1[^<]+?'!F"}, full_xml,
       "ENTER's argc lookup should reference column F when --no-raw-ops shifts argc one column left")
   end
+
+  # The irep REGISTERS table carries its own IN SYNC panel — the same
+  # affordance as VMStack's, but validating Editable against the
+  # VMStack-backed Initial column instead of Returning. VMStack's panel sums
+  # the named range (SUM(VMStack_dirty)); the irep one sums a direct
+  # per-sheet dirty range (SUM($G$..) in raw-ops, $F$ in no-raw-ops), so the
+  # SUM($<col>$ shape is unique to the register panel.
+  def test_irep_registers_have_in_sync_panel
+    output, status = Open3.capture2e("ruby", BIN, "compile", DEMO, "-o", @out_path)
+    assert status.success?, "CLI failed compiling talk_demo.rb: #{output}"
+
+    full_xml, status = Open3.capture2("unzip", "-p", @out_path)
+    assert status.success?
+
+    assert_match(%r{IF\(SUM\(\$G\$\d+:\$G\$\d+\)=0, "[^"]*IN SYNC"},
+      full_xml,
+      "irep registers should have an IN SYNC panel summing the hidden " \
+      "dirty column G (default raw-ops mode)")
+    assert_match(%r{<f>IF\(C\d+=D\d+, 0, 1\)</f>}, full_xml,
+      "irep registers need per-row Initial-vs-Editable dirty markers")
+    assert_match(%r{<conditionalFormatting sqref="E\d+">}, full_xml,
+      "the register sync panel needs green/red conditional formatting")
+  end
+
+  def test_irep_registers_in_sync_panel_in_no_raw_ops_mode
+    output, status = Open3.capture2e("ruby", BIN, "compile", DEMO, "-o", @out_path, "--no-raw-ops")
+    assert status.success?, "CLI failed: #{output}"
+
+    full_xml, status = Open3.capture2("unzip", "-p", @out_path)
+    assert status.success?
+
+    assert_match(%r{IF\(SUM\(\$F\$\d+:\$F\$\d+\)=0, "[^"]*IN SYNC"},
+      full_xml,
+      "with --no-raw-ops the register dirty column shifts to the hidden " \
+      "column F, so the panel must sum $F$ instead of $G$")
+  end
 end
