@@ -349,7 +349,7 @@ class TestCLI < Minitest::Test
   end
 
   def test_compile_xlsx_names_steps_links_header_after_hidden_reference_column
-    source = write_source("puts 1 + 2")
+    source = write_source("def greet; end")
     raw_path = File.join(@tmp_dir, "test_steps_links_header_raw.xlsx")
     no_raw_path = File.join(@tmp_dir, "test_steps_links_header_no_raw.xlsx")
     verify_script = File.join(@tmp_dir, "verify_steps_links_header_#{object_id}.py")
@@ -374,11 +374,28 @@ class TestCLI < Minitest::Test
                       assert ws.column_dimensions[hidden_letter].hidden, hidden_letter
                       assert ws.cell(row=r, column=hidden_col).value is None
                       assert ws.cell(row=r, column=links_col).value == "Links"
-                      return
+                      return ws, links_col
           raise AssertionError("Notes header not found")
 
-      assert_links_header(#{raw_path.inspect})
-      assert_links_header(#{no_raw_path.inspect})
+      def assert_select_values_live_in_helper_columns(ws, links_col):
+          select_col = links_col + 1
+          goto_col = links_col + 2
+          found = False
+          for r in range(1, ws.max_row + 1):
+              link = ws.cell(row=r, column=links_col).value
+              select = ws.cell(row=r, column=select_col).value
+              goto = ws.cell(row=r, column=goto_col).value
+              if isinstance(select, str) and "→ select values" in select:
+                  found = True
+                  assert link is None
+                  assert isinstance(goto, str) and "HYPERLINK" in goto
+                  assert "→ select values" not in goto
+          assert found, "no select-values helper cell found"
+
+      raw_ws, raw_links_col = assert_links_header(#{raw_path.inspect})
+      no_raw_ws, no_raw_links_col = assert_links_header(#{no_raw_path.inspect})
+      assert_select_values_live_in_helper_columns(raw_ws, raw_links_col)
+      assert_select_values_live_in_helper_columns(no_raw_ws, no_raw_links_col)
     PY
 
     out, status = run_python(verify_script)

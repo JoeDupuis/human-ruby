@@ -473,6 +473,8 @@ def resolve_select_values_token(wb, ws, row, paste_cells, argc_col):
             continue
         if isinstance(val, str) and val.startswith("{{NAV_") and val.endswith("}}"):
             continue
+        if val == "" and first_idx is None:
+            continue
         if first_idx is None:
             first_idx = i
         if val != "":
@@ -493,6 +495,9 @@ def resolve_select_values_token(wb, ws, row, paste_cells, argc_col):
 
 def resolve_paste_placeholders(wb, ws, row, paste_cells, argc_col, register_rows=None):
     register_rows = register_rows or []
+    if "{{SELECT_VALUES}}" in paste_cells:
+        paste_cells = [""] + paste_cells
+
     out = []
     for val in paste_cells:
         if val == "{{SELECT_VALUES}}":
