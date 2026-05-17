@@ -16,6 +16,19 @@ YELLOW = PatternFill(start_color="FFD700", end_color="FFD700", fill_type="solid"
 GREY = PatternFill(start_color="D9D9D9", end_color="D9D9D9", fill_type="solid")
 WHITE = PatternFill(start_color="FFFFFF", end_color="FFFFFF", fill_type="solid")
 
+# Operation-type row tints. A sub-step is colored by the physical action it
+# asks the user to perform, regardless of which opcode emitted it. Applied to
+# the Description cell and the left #/↳ marker cell only — Value/paste cells
+# keep their yellow(editable)/grey(read-only) fills.
+OP_DELETE_FILL = PatternFill(start_color="F0B8B0", end_color="F0B8B0", fill_type="solid")
+OP_WRITE_FILL = PatternFill(start_color="D6E4F0", end_color="D6E4F0", fill_type="solid")
+OP_NAV_FILL = PatternFill(start_color="E2DAF0", end_color="E2DAF0", fill_type="solid")
+OP_JUMP_FILL = PatternFill(start_color="F4B183", end_color="F4B183", fill_type="solid")
+# One color for every "copy a gray formula-driven column into the yellow
+# editable column" step: VMStack Returning sync, frame-entry register paging,
+# and the post-call register refresh are all the same physical action.
+OP_SYNC_FILL = PatternFill(start_color="B7E3CE", end_color="B7E3CE", fill_type="solid")
+
 TITLE_FONT = Font(name="Arial", bold=True, size=18)
 HEADER_FONT = Font(name="Arial", bold=True, size=14)
 SECTION_FONT = Font(name="Arial", bold=True, size=12)
@@ -25,6 +38,7 @@ SMALL_FONT = Font(name="Arial", size=10)
 ITALIC_FONT = Font(name="Arial", italic=True, size=10)
 BACK_BUTTON_FONT = Font(name="Arial", bold=True, size=14, color="1F4E79", underline="single")
 BACK_BUTTON_FILL = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
+STEP_JUMP_LINK_FONT = Font(name="Arial", bold=True, size=11, color="7F3F00", underline="single")
 ADDR_FONT = Font(name="Courier New", size=9, color="666666")
 OP_FONT = Font(name="Courier New", size=10, color="555555")
 
@@ -337,6 +351,49 @@ def split_substep(line):
     return line, "", []
 
 
+_OP_DELETE_PAT = re.compile(
+    r"clear r\d|clear cells a, b, c of row|delete the row marked|"
+    r"clear this cell"
+)
+_OP_JUMP_PAT = re.compile(r"skip to step")
+_OP_NAV_PAT = re.compile(
+    r"skip to step|continue to step|continue executing at the instruction|"
+    r"continue with the next instruction|on the next empty row of objectheap|"
+    r"on objectheap, in the first empty row|"
+    r"switch to objectheap and find the first empty row|"
+    r"switch to callstack and set these on the row marked|"
+    r"switch back to callstack\. append a new row|"
+    r"sheet and follow its instructions|resume at frame entry|resume on step|"
+    r"resume on the caller's parked step|no caller|"
+    r"the program is finished\. stop executing|stop executing|argumenterror|"
+    r"raise it|overwrite its value|already on objectheap as|"
+    r"is not on objectheap yet|continue with the next sub-step|"
+    r"skip down to the last sub-step|click the link on the right to jump|"
+    r"begin at step 0|click the new row's resume_link|re-check this step"
+)
+_OP_NEUTRAL_PAT = re.compile(r"do nothing|already in r0 \(returning")
+
+
+def classify_op_fill(desc):
+    """Map a sub-step description (plain text or Excel formula) to its
+    operation-type tint. Default is a value write; only deletes, the two
+    column-syncs, and navigation/locate/decide rows are special-cased."""
+    if not desc:
+        return None
+    t = str(desc).lower()
+    if _OP_DELETE_PAT.search(t):
+        return OP_DELETE_FILL
+    if "copy the returning column" in t or "copy the initial column" in t:
+        return OP_SYNC_FILL
+    if _OP_JUMP_PAT.search(t):
+        return OP_JUMP_FILL
+    if _OP_NAV_PAT.search(t):
+        return OP_NAV_FILL
+    if _OP_NEUTRAL_PAT.search(t):
+        return None
+    return OP_WRITE_FILL
+
+
 def step_value_cell(value):
     return value if value != "" else "x"
 
@@ -423,6 +480,8 @@ def resolve_step_link_placeholders(ws, value_col, link_col, first_row, last_row,
                 cell.value = f"(no step {target_num})"
             else:
                 cell.value = f'=HYPERLINK("#\'{sheet_name}\'!{value_col_letter}{target_row}", "→ step {target_num}")'
+                cell.fill = OP_JUMP_FILL
+                cell.font = STEP_JUMP_LINK_FONT
             continue
 
         m2 = _STEP_LINK_IF_RE.match(v)
@@ -436,6 +495,8 @@ def resolve_step_link_placeholders(ws, value_col, link_col, first_row, last_row,
             if target_row is None or next_row is None:
                 cell.value = f"(no step {target_num})" if target_row is None else f"(no step {next_num})"
                 continue
+            cell.fill = OP_JUMP_FILL
+            cell.font = STEP_JUMP_LINK_FONT
             jump = f'HYPERLINK("#\'{sheet_name}\'!{value_col_letter}{target_row}", "→ step {target_num}")'
             cont = f'HYPERLINK("#\'{sheet_name}\'!{value_col_letter}{next_row}", "→ step {next_num} (continue)")'
             if kind == "truthy":
@@ -612,9 +673,12 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
         else:
             addr_label = f"{s['addr']:03d}"
 
+        header_desc, header_value, header_paste = split_substep(header_line)
+        header_value, header_paste = move_value_link_to_links_column(header_value, header_paste)
+        header_op_fill = classify_op_fill(header_desc)
         style_cell(
             ws, row, 1, step_label,
-            font=SMALL_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
+            font=SMALL_FONT, fill=header_op_fill or GREY, border=THIN_BORDER, alignment=CENTER,
         )
         style_cell(
             ws, row, 2, addr_label,
@@ -625,11 +689,9 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
                 ws, row, 3, "" if hide_debug else s["signature"],
                 font=OP_FONT, fill=GREY, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
-        header_desc, header_value, header_paste = split_substep(header_line)
-        header_value, header_paste = move_value_link_to_links_column(header_value, header_paste)
         style_cell(
             ws, row, body_col, header_desc,
-            font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+            font=NORMAL_FONT, fill=header_op_fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
         )
         style_cell(
             ws, row, value_col, step_value_cell(header_value),
@@ -657,7 +719,8 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
         for sub in sub_lines:
             sub_desc, sub_value, sub_paste = split_substep(sub)
             sub_value, sub_paste = move_value_link_to_links_column(sub_value, sub_paste)
-            style_cell(ws, row, 1, "↳", font=SMALL_FONT, fill=GREY,
+            sub_op_fill = classify_op_fill(sub_desc)
+            style_cell(ws, row, 1, "↳", font=SMALL_FONT, fill=sub_op_fill or GREY,
                        border=THIN_BORDER, alignment=CENTER)
             style_cell(ws, row, 2, "", font=ADDR_FONT, fill=GREY,
                        border=THIN_BORDER, alignment=CENTER)
@@ -666,7 +729,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
                            border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
             style_cell(
                 ws, row, body_col, sub_desc,
-                font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+                font=NORMAL_FONT, fill=sub_op_fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
             style_cell(
                 ws, row, value_col, step_value_cell(sub_value),

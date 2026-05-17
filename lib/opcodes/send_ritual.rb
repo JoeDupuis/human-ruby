@@ -40,7 +40,7 @@ module Opcodes
       step += 1
       lines << "#{step}. base_offset:\t=#{caller_base} + #{a}*8\t{{NAV_CS_NEXT_D}}"
       step += 1
-      lines << "#{step}. parked_at_step: leave empty (this becomes the active frame)"
+      lines << "#{step}. parked_at_step: clear this cell — it must stay empty (this becomes the active frame).\t\t{{NAV_CS_NEXT_E}}"
       step += 1
       lines << "#{step}. return_into_reg:\t#{dest}\t{{NAV_CS_NEXT_F}}"
       step += 1

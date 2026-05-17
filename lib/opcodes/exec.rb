@@ -35,7 +35,7 @@ module Opcodes
         4. frame_id:\t#{new_frame_id}\t{{NAV_CS_NEXT_B}}
         5. irep:\t#{child_label}\t{{NAV_CS_NEXT_C}}
         6. base_offset:\t#{new_base}\t{{NAV_CS_NEXT_D}}
-        7. parked_at_step: leave empty (this becomes the active frame)
+        7. parked_at_step: clear this cell — it must stay empty (this becomes the active frame).\t\t{{NAV_CS_NEXT_E}}
         8. return_into_reg:\t#{dest}\t{{NAV_CS_NEXT_F}}
         9. Click the link on the right to jump to the `#{child_label}` sheet. Begin at step 0 (frame entry).\t#{resume_link}
       STEPS
