@@ -474,6 +474,18 @@ def _nav_token_cell_expr(raw_paste):
     return None, None
 
 
+def _val_eq(a, b):
+    """Tolerant value equality for idempotence detection. Coerce both sides
+    to text and lower-case before comparing, so a register holding the
+    boolean FALSE/TRUE matches a value cell rendering the text
+    "false"/"true", and a number matches its text form. The codebase already
+    treats this boolean/text duality as real (see _falsy_test, jmpif/jmpnot
+    enumerating both `=FALSE` and `="false"`). Scalar only — `&""` and LOWER
+    keep it clear of the @-injection trap; Excel's `=` is already
+    case-insensitive for same-type text, so LOWER adds no new collisions."""
+    return f'LOWER({a}&"")=LOWER({b}&"")'
+
+
 def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row):
     """If this step is already a no-op when the user reaches it, return
     `(cf_formula, flipped_desc)`; otherwise None.
@@ -509,7 +521,7 @@ def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row):
         pfx = prefix_of((m.group("prefix") or "").strip())
         orig = desc.replace('"', '""')
         if m.group("verb") == "Set":
-            cond = f"AND(NOT(ISBLANK({reg})),{reg}={val})"
+            cond = f"AND(NOT(ISBLANK({reg})),{_val_eq(reg, val)})"
             done = f'"{pfx}`R{n}` already holds " & {val} & " — continue to next step ↓"'
         else:
             cond = f"ISBLANK({reg})"
@@ -545,7 +557,7 @@ def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row):
             pm = re.match(r"^(\d+[a-z]?\.\s*)", desc.strip())
             pfx = prefix_of(pm.group(1).strip() if pm else "")
             orig = desc.replace('"', '""')
-            cond = f"AND(NOT(ISBLANK({dest})),{dest}={vc})"
+            cond = f"AND(NOT(ISBLANK({dest})),{_val_eq(dest, vc)})"
             done = f'"{pfx}`{label}` already holds " & {vc} & " — continue to next step ↓"'
             return cond, f'=IF({cond},{done},"{orig}")'
 

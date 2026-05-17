@@ -127,6 +127,12 @@ class TestE2E < Minitest::Test
       "Clear steps should render the already-empty skip sentence"
     assert_includes full_xml, 'already holds " &amp; ',
       "Set skip sentence should splice the live value via concatenation"
+    # The "already correct" test must be type-tolerant: a register holding
+    # the boolean FALSE has to match a value cell rendering the text
+    # "false" (and 5 vs "5"). Brittle `reg=val` would miss those, so pin
+    # the LOWER(...&"")=LOWER(...&"") shape.
+    assert_match(/LOWER\(\$[A-Z]+\$\d+&amp;""\)=LOWER\(\$[A-Z]+\$\d+&amp;""\)/, full_xml,
+      "Set idempotence must compare values text-coerced (boolean/number duality)")
 
     # The runtime tint comes from an expression conditional-format rule, the
     # same mechanism the IN SYNC / ERROR banners use.
