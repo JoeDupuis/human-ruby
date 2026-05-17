@@ -198,6 +198,27 @@ class TestE2E < Minitest::Test
       %r{<formula>IFERROR\(LOWER\(INDEX\(ObjectHeap_value, MATCH\([^<]*ObjectHeap_lookup_key, 0\)\)&amp;""\)=LOWER\(},
       full_xml,
       "heap col C needs IFERROR(LOWER(INDEX(ObjectHeap_value, MATCH(...))&\"\")=LOWER(...))")
+
+    # SEND ritual's new-CallStack-row set sub-steps (frame_id / irep /
+    # base_offset / return_into_reg) anchor on the new frame's frame_id
+    # (MATCH against CallStack_frame_id) — stable, unique, no dupe edge.
+    assert_includes full_xml,
+      %q{frame_id already set on the new CallStack row},
+      "CallStack frame_id set should flip on row-exists"
+    assert_includes full_xml,
+      %q{irep already set on the new CallStack row},
+      "CallStack irep set should flip when the new row's irep matches"
+    assert_includes full_xml,
+      %q{return_into_reg already set on the new CallStack row},
+      "CallStack return_into_reg set should flip when it matches"
+    assert_match(
+      %r{<cfRule type="expression"[^>]*><formula>ISNUMBER\(MATCH\(\$[A-Z]+\$\d+, CallStack_frame_id, 0\)\)</formula>},
+      full_xml,
+      "frame_id set needs ISNUMBER(MATCH(<fid>, CallStack_frame_id, 0))")
+    assert_match(
+      %r{<formula>IFERROR\(LOWER\(INDEX\(CallStack_irep, MATCH\(\$[A-Z]+\$\d+, CallStack_frame_id, 0\)\)&amp;""\)=LOWER\(},
+      full_xml,
+      "irep set needs IFERROR(LOWER(INDEX(CallStack_irep, MATCH(<fid>,…))&\"\")=LOWER(…))")
   end
 
   def test_enter_argc_placeholder_resolves_in_no_raw_ops_mode

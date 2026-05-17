@@ -537,8 +537,36 @@ def heap_group_ctx(sub_lines, sub_first_row, value_col):
     return ctx
 
 
+_CS_NEWROW_RE = re.compile(
+    r"^(?:\d+[a-z]?\.\s*)?(frame_id|irep|base_offset|return_into_reg):"
+)
+
+
+def callstack_newrow_ctx(sub_lines, sub_first_row, value_col):
+    """Pre-scan a step's sub-lines and return `{sub_idx: fid_cell}` for the
+    SEND ritual's new-CallStack-row set sub-steps (`frame_id:`, `irep:`,
+    `base_offset:`, `return_into_reg:`). The new frame's row is identified
+    by its `frame_id` (caller_frame_id + 1 — stable, and frame_ids are
+    unique, so no dupe edge). The `frame_id:` line owns the group; the
+    sibling fields after it (until the next `frame_id:`) share its value
+    cell as the anchor."""
+    vcl = get_column_letter(value_col)
+    fid_cell = None
+    ctx = {}
+    for idx, sub in enumerate(sub_lines):
+        sdesc, _sv, _sp = split_substep(sub)
+        m = _CS_NEWROW_RE.match(sdesc.strip())
+        if not m:
+            continue
+        if m.group(1) == "frame_id":
+            fid_cell = f"${vcl}${sub_first_row + idx}"
+        if fid_cell is not None:
+            ctx[idx] = fid_cell
+    return ctx
+
+
 def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row,
-                      heap_ctx=None):
+                      heap_ctx=None, cs_ctx=None):
     """If this step is already a no-op when the user reaches it, return
     `(cf_formula, flipped_desc)`; otherwise None.
 
@@ -660,6 +688,39 @@ def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row,
             done = (f'"{pfx}column {col} ({label}) already holds " '
                     f'& {this_val} & " — continue to next step ↓"')
         return cond, f'=IF({cond},{done},"{orig}")'
+
+    # SEND ritual's new-CallStack-row set sub-steps. The new frame's row is
+    # found by its frame_id (stable `caller_frame_id + 1`; frame_ids are
+    # unique, so no dupe edge). `cs_ctx` is the shared frame_id value cell
+    # (from the group's `frame_id:` line). `frame_id:` flips once a row with
+    # that id exists; the others flip when that row's column already matches.
+    cm = re.match(
+        r"^(?P<pfx>\d+[a-z]?\.\s*)?"
+        r"(?P<field>frame_id|irep|base_offset|return_into_reg):",
+        desc.strip(),
+    )
+    if cm and cs_ctx:
+        field = cm.group("field")
+        need = {
+            "frame_id": "{{NAV_CS_NEXT_B}}", "irep": "{{NAV_CS_NEXT_C}}",
+            "base_offset": "{{NAV_CS_NEXT_D}}",
+            "return_into_reg": "{{NAV_CS_NEXT_F}}",
+        }[field]
+        if need in raw_paste:
+            vcl = get_column_letter(value_col)
+            this_val = f"${vcl}${row}"
+            match = f"MATCH({cs_ctx}, CallStack_frame_id, 0)"
+            pfx = prefix_of((cm.group("pfx") or "").strip())
+            orig = desc.replace('"', '""')
+            if field == "frame_id":
+                cond = f"ISNUMBER({match})"
+            else:
+                rng = {"irep": "CallStack_irep", "base_offset": "CallStack_base",
+                       "return_into_reg": "CallStack_return_into"}[field]
+                cond = f"IFERROR({_val_eq(f'INDEX({rng}, {match})', this_val)},FALSE)"
+            done = (f'"{pfx}{field} already set on the new CallStack row '
+                    f'— continue to next step ↓"')
+            return cond, f'=IF({cond},{done},"{orig}")'
 
     return None
 
@@ -1008,6 +1069,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
         row += 1
 
         heap_ctx_by_idx = heap_group_ctx(sub_lines, row, value_col)
+        cs_ctx_by_idx = callstack_newrow_ctx(sub_lines, row, value_col)
         for idx, sub in enumerate(sub_lines):
             sub_desc, sub_value, sub_paste = split_substep(sub)
             raw_sub_paste = list(sub_paste)
@@ -1016,6 +1078,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
             sub_idem = idem_skip_for_row(
                 sub_desc, raw_sub_paste, register_rows, value_col, row,
                 heap_ctx=heap_ctx_by_idx.get(idx),
+                cs_ctx=cs_ctx_by_idx.get(idx),
             )
             sub_body = sub_idem[1] if sub_idem else sub_desc
             style_cell(ws, row, 1, "↳", font=SMALL_FONT, fill=sub_op_fill or GREY,
