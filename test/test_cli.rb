@@ -369,12 +369,17 @@ class TestCLI < Minitest::Test
               for c in range(1, ws.max_column + 1):
                   if ws.cell(row=r, column=c).value == "Notes":
                       hidden_col = c + 1
-                      links_col = c + 2
+                      spacer_col = c + 2
+                      links_col = c + 3
                       notes_letter = get_column_letter(c)
                       hidden_letter = get_column_letter(hidden_col)
+                      spacer_letter = get_column_letter(spacer_col)
                       assert ws.column_dimensions[notes_letter].width >= 32, ws.column_dimensions[notes_letter].width
                       assert ws.column_dimensions[hidden_letter].hidden, hidden_letter
                       assert ws.cell(row=r, column=hidden_col).value is None
+                      assert not ws.column_dimensions[spacer_letter].hidden, spacer_letter
+                      spacer_fill = ws.cell(row=r, column=spacer_col).fill.fgColor.rgb
+                      assert isinstance(spacer_fill, str) and spacer_fill.endswith("000000"), spacer_fill
                       assert ws.cell(row=r, column=links_col).value == "Links"
                       return ws, links_col
           raise AssertionError("Notes header not found")
@@ -432,7 +437,7 @@ class TestCLI < Minitest::Test
       assert notes_col, "Notes header not found"
 
       desc_col = notes_col - 2
-      links_col = notes_col + 2
+      links_col = notes_col + 3
       formulas = {}
       for r in range(1, ws.max_row + 1):
           desc = ws.cell(row=r, column=desc_col).value
@@ -535,7 +540,7 @@ class TestCLI < Minitest::Test
           for r in range(1, ws.max_row + 1):
               for c in range(1, ws.max_column + 1):
                   if ws.cell(row=r, column=c).value == "Notes":
-                      return r, c - 1, c + 2
+                      return r, c - 1, c + 3
           raise AssertionError("STEPS Notes header not found")
 
       def step_link_formulas(path):
@@ -607,7 +612,7 @@ class TestCLI < Minitest::Test
           for r in range(1, ws.max_row + 1):
               for c in range(1, ws.max_column + 1):
                   if ws.cell(row=r, column=c).value == "Notes":
-                      return r, c - 1, c + 2
+                      return r, c - 1, c + 3
           raise AssertionError(f"STEPS Notes header not found in {ws.title}")
 
       object_heap_links = [

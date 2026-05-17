@@ -28,6 +28,9 @@ OP_JUMP_FILL = PatternFill(start_color="FFEB9C", end_color="FFEB9C", fill_type="
 # editable column" step: VMStack Returning sync, frame-entry register paging,
 # and the post-call register refresh are all the same physical action.
 OP_SYNC_FILL = PatternFill(start_color="B7E3CE", end_color="B7E3CE", fill_type="solid")
+# Solid-black divider column between Notes and the Links/helper columns, so
+# it's visually obvious the right-hand side is not meant to be edited.
+BLACK_FILL = PatternFill(start_color="000000", end_color="000000", fill_type="solid")
 
 TITLE_FONT = Font(name="Arial", bold=True, size=18)
 HEADER_FONT = Font(name="Arial", bold=True, size=14)
@@ -160,13 +163,15 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         ws.column_dimensions["F"].width = notes_column_width
         ws.column_dimensions["G"].width = 6
         ws.column_dimensions["G"].hidden = True
-        ws.column_dimensions["H"].width = 18
-        ws.column_dimensions["I"].width = 24
-        ws.column_dimensions["J"].width = 18
-        ws.column_dimensions["K"].width = 14
-        ws.column_dimensions["L"].width = 20
-        ws.column_dimensions["M"].width = 14
-        ws.column_dimensions["N"].width = 10
+        ws.column_dimensions["H"].width = 3
+        ws.column_dimensions["H"].hidden = False
+        ws.column_dimensions["I"].width = 18
+        ws.column_dimensions["J"].width = 24
+        ws.column_dimensions["K"].width = 18
+        ws.column_dimensions["L"].width = 14
+        ws.column_dimensions["M"].width = 20
+        ws.column_dimensions["N"].width = 14
+        ws.column_dimensions["O"].width = 10
         total_cols = 5
     else:
         ws.column_dimensions["A"].width = 18
@@ -176,13 +181,15 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         ws.column_dimensions["E"].width = notes_column_width
         ws.column_dimensions["F"].width = 6
         ws.column_dimensions["F"].hidden = True
-        ws.column_dimensions["G"].width = 18
-        ws.column_dimensions["H"].width = 24
-        ws.column_dimensions["I"].width = 18
-        ws.column_dimensions["J"].width = 14
-        ws.column_dimensions["K"].width = 20
-        ws.column_dimensions["L"].width = 14
-        ws.column_dimensions["M"].width = 10
+        ws.column_dimensions["G"].width = 3
+        ws.column_dimensions["G"].hidden = False
+        ws.column_dimensions["H"].width = 18
+        ws.column_dimensions["I"].width = 24
+        ws.column_dimensions["J"].width = 18
+        ws.column_dimensions["K"].width = 14
+        ws.column_dimensions["L"].width = 20
+        ws.column_dimensions["M"].width = 14
+        ws.column_dimensions["N"].width = 10
         total_cols = 4
 
     row = 1
@@ -557,7 +564,7 @@ def resolve_nav_token(val):
     return None
 
 
-def resolve_select_values_token(wb, ws, row, paste_cells, argc_col):
+def resolve_select_values_token(wb, ws, row, paste_cells, links_col):
     first_idx = None
     last_idx = None
     for i, val in enumerate(paste_cells):
@@ -575,8 +582,8 @@ def resolve_select_values_token(wb, ws, row, paste_cells, argc_col):
         return ""
     if last_idx is None:
         last_idx = first_idx
-    first_col = argc_col + 1 + first_idx
-    last_col = argc_col + 1 + last_idx
+    first_col = links_col + first_idx
+    last_col = links_col + last_idx
     first_letter = get_column_letter(first_col)
     last_letter = get_column_letter(last_col)
     name = f"sel_{safe_defined_name(ws.title)}_r{row}"
@@ -585,7 +592,7 @@ def resolve_select_values_token(wb, ws, row, paste_cells, argc_col):
     return f'=HYPERLINK("#{name}", "→ select values")'
 
 
-def resolve_paste_placeholders(wb, ws, row, paste_cells, argc_col, register_rows=None):
+def resolve_paste_placeholders(wb, ws, row, paste_cells, links_col, register_rows=None):
     register_rows = register_rows or []
     if "{{SELECT_VALUES}}" in paste_cells:
         paste_cells = [""] + paste_cells
@@ -593,7 +600,7 @@ def resolve_paste_placeholders(wb, ws, row, paste_cells, argc_col, register_rows
     out = []
     for val in paste_cells:
         if val == "{{SELECT_VALUES}}":
-            out.append(resolve_select_values_token(wb, ws, row, paste_cells, argc_col))
+            out.append(resolve_select_values_token(wb, ws, row, paste_cells, links_col))
         elif val == "{{NAV_INITIAL}}":
             sheet_safe = safe_defined_name(ws.title)
             out.append(f'=HYPERLINK("#nav_{sheet_safe}_initial", "→ select Initial cells")')
@@ -630,10 +637,13 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
         header = ["#", "Addr", "Description", "Value", "Notes"]
     if hide_debug:
         header = ["" if h in ("Addr", "Op") else h for h in header]
+    spacer_col = argc_col + 1
+    links_col = argc_col + 2
     row = write_section_header(ws, row, "STEPS", end_col=notes_col)
     write_table_header(ws, row, header)
+    style_cell(ws, row, spacer_col, "", fill=BLACK_FILL, border=THIN_BORDER)
     style_cell(
-        ws, row, argc_col + 1, "Links",
+        ws, row, links_col, "Links",
         font=HEADER_ROW_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
     )
     row += 1
@@ -701,16 +711,17 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
         style_cell(ws, row, notes_col, "",
                    font=NORMAL_FONT, fill=header_op_fill,
                    border=THIN_BORDER, alignment=CENTER)
+        style_cell(ws, row, spacer_col, "", fill=BLACK_FILL, border=THIN_BORDER)
         argc = extract_argc_from_signature(s.get("signature"))
         if argc is not None:
             ws.cell(row=row, column=argc_col, value=argc)
-        header_paste = resolve_paste_placeholders(ws.parent, ws, row, header_paste, argc_col, register_rows)
+        header_paste = resolve_paste_placeholders(ws.parent, ws, row, header_paste, links_col, register_rows)
         for i, paste_val in enumerate(header_paste):
             # i == 0 is the link column (nav / select-values button) — always
             # kept. i >= 1 are the helper columns; blank them under hide_debug.
             cell_val = "" if (hide_debug and i >= 1) else paste_val
             style_cell(
-                ws, row, argc_col + 1 + i, cell_val,
+                ws, row, links_col + i, cell_val,
                 font=NORMAL_FONT, fill=GREY if cell_val else None,
                 border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
@@ -740,18 +751,19 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
             style_cell(ws, row, notes_col, "",
                        font=NORMAL_FONT, fill=sub_op_fill,
                        border=THIN_BORDER, alignment=CENTER)
-            sub_paste = resolve_paste_placeholders(ws.parent, ws, row, sub_paste, argc_col, register_rows)
+            style_cell(ws, row, spacer_col, "", fill=BLACK_FILL, border=THIN_BORDER)
+            sub_paste = resolve_paste_placeholders(ws.parent, ws, row, sub_paste, links_col, register_rows)
             for i, paste_val in enumerate(sub_paste):
                 cell_val = "" if (hide_debug and i >= 1) else paste_val
                 style_cell(
-                    ws, row, argc_col + 1 + i, cell_val,
+                    ws, row, links_col + i, cell_val,
                     font=NORMAL_FONT, fill=GREY if cell_val else None,
                     border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
                 )
             ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(sub_desc, body_col_chars) * 16 + 4)
             row += 1
 
-    resolve_step_link_placeholders(ws, value_col, argc_col + 1, steps_first_row, row, step_header_rows)
+    resolve_step_link_placeholders(ws, value_col, links_col, steps_first_row, row, step_header_rows)
 
     steps_last_row = row - 1
     return steps_first_row, step_header_rows, row + 1, steps_last_row, notes_col, value_col
