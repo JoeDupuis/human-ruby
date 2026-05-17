@@ -406,4 +406,58 @@ class TestCLI < Minitest::Test
     FileUtils.rm_f(no_raw_path)
     File.delete(verify_script) if verify_script && File.exist?(verify_script)
   end
+
+  def test_callstack_new_frame_cell_links_stay_on_row_after_irep_is_set
+    source = write_source("def greet; 1; end\ngreet\n")
+    out_path = File.join(@tmp_dir, "test_callstack_new_frame_links.xlsx")
+    verify_script = File.join(@tmp_dir, "verify_callstack_new_frame_links_#{object_id}.py")
+
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path)
+    assert status.success?, "CLI failed: #{output}"
+
+    File.write(verify_script, <<~PY)
+      from openpyxl import load_workbook
+
+      ws = load_workbook(#{out_path.inspect}, data_only=False)["irep_main"]
+      notes_col = None
+      for r in range(1, ws.max_row + 1):
+          for c in range(1, ws.max_column + 1):
+              if ws.cell(row=r, column=c).value == "Notes":
+                  notes_col = c
+                  break
+          if notes_col:
+              break
+      assert notes_col, "Notes header not found"
+
+      desc_col = notes_col - 2
+      links_col = notes_col + 2
+      formulas = {}
+      for r in range(1, ws.max_row + 1):
+          desc = ws.cell(row=r, column=desc_col).value
+          if not isinstance(desc, str):
+              continue
+          for key in ("frame_id:", "irep:", "base_offset:", "return_into_reg:"):
+              if key in desc and "column" not in desc:
+                  formulas[key] = ws.cell(row=r, column=links_col).value
+
+      missing = [key for key in ("frame_id:", "irep:", "base_offset:", "return_into_reg:") if key not in formulas]
+      assert not missing, f"missing CallStack field rows: {missing}"
+
+      assert "CallStack_first_data_row)" in formulas["frame_id:"], formulas["frame_id:"]
+      assert "CallStack_first_data_row)" in formulas["irep:"], formulas["irep:"]
+      assert "CallStack_first_data_row - 1)" not in formulas["frame_id:"], formulas["frame_id:"]
+      assert "CallStack_first_data_row - 1)" not in formulas["irep:"], formulas["irep:"]
+      assert "CallStack_first_data_row - 1)" in formulas["base_offset:"], formulas["base_offset:"]
+      assert "CallStack_first_data_row - 1)" in formulas["return_into_reg:"], formulas["return_into_reg:"]
+      print("base_link=" + formulas["base_offset:"])
+      print("return_link=" + formulas["return_into_reg:"])
+    PY
+
+    out, status = run_python(verify_script)
+    assert status.success?, "verify script failed: #{out}"
+  ensure
+    File.delete(source) if source && File.exist?(source)
+    FileUtils.rm_f(out_path)
+    File.delete(verify_script) if verify_script && File.exist?(verify_script)
+  end
 end

@@ -419,6 +419,7 @@ def resolve_step_link_placeholders(ws, value_col, first_row, last_row, step_head
 
 _HEAP_NEXT_ROW = "(COUNTA(ObjectHeap_obj_id) + ObjectHeap_first_data_row)"
 _CS_NEXT_ROW = "(COUNTA(CallStack_irep) + CallStack_first_data_row)"
+_CS_NEW_FRAME_ROW_AFTER_IREP = "(COUNTA(CallStack_irep) + CallStack_first_data_row - 1)"
 _CS_ACTIVE_ROW = "(MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0) + CallStack_first_data_row - 1)"
 _STDOUT_NEXT_ROW = "(COUNTA(Stdout_data) + Stdout_first_data_row)"
 
@@ -431,9 +432,9 @@ NAV_TOKEN_CONFIG = {
     "{{NAV_CS_NEXT}}":     ("CallStack",  "B", "→ next CallStack row",  _CS_NEXT_ROW),
     "{{NAV_CS_NEXT_B}}":   ("CallStack",  "B", "→ next row, frame_id",  _CS_NEXT_ROW),
     "{{NAV_CS_NEXT_C}}":   ("CallStack",  "C", "→ next row, irep",      _CS_NEXT_ROW),
-    "{{NAV_CS_NEXT_D}}":   ("CallStack",  "D", "→ next row, base",      _CS_NEXT_ROW),
-    "{{NAV_CS_NEXT_E}}":   ("CallStack",  "E", "→ next row, parked",    _CS_NEXT_ROW),
-    "{{NAV_CS_NEXT_F}}":   ("CallStack",  "F", "→ next row, return_to", _CS_NEXT_ROW),
+    "{{NAV_CS_NEXT_D}}":   ("CallStack",  "D", "→ new row, base",       _CS_NEW_FRAME_ROW_AFTER_IREP),
+    "{{NAV_CS_NEXT_E}}":   ("CallStack",  "E", "→ new row, parked",     _CS_NEW_FRAME_ROW_AFTER_IREP),
+    "{{NAV_CS_NEXT_F}}":   ("CallStack",  "F", "→ new row, return_to",  _CS_NEW_FRAME_ROW_AFTER_IREP),
     "{{NAV_CS_PARKED}}":   ("CallStack",  "E", "→ parked_at_step (▶)",  _CS_ACTIVE_ROW),
     "{{NAV_CS_RETURN}}":   ("CallStack",  "F", "→ return_into_reg (▶)", _CS_ACTIVE_ROW),
     "{{NAV_STDOUT_NEXT}}": ("stdout",     "A", "→ next stdout row",     _STDOUT_NEXT_ROW),
