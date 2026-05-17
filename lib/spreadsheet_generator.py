@@ -695,11 +695,12 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
         )
         style_cell(
             ws, row, value_col, step_value_cell(header_value),
-            font=NORMAL_FONT, fill=GREY if header_value else None,
+            font=NORMAL_FONT, fill=header_op_fill or (GREY if header_value else None),
             border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
         )
         style_cell(ws, row, notes_col, "",
-                   font=NORMAL_FONT, border=THIN_BORDER, alignment=CENTER)
+                   font=NORMAL_FONT, fill=header_op_fill,
+                   border=THIN_BORDER, alignment=CENTER)
         argc = extract_argc_from_signature(s.get("signature"))
         if argc is not None:
             ws.cell(row=row, column=argc_col, value=argc)
@@ -733,11 +734,12 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
             )
             style_cell(
                 ws, row, value_col, step_value_cell(sub_value),
-                font=NORMAL_FONT, fill=GREY if sub_value else None,
+                font=NORMAL_FONT, fill=sub_op_fill or (GREY if sub_value else None),
                 border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
             style_cell(ws, row, notes_col, "",
-                       font=NORMAL_FONT, border=THIN_BORDER, alignment=CENTER)
+                       font=NORMAL_FONT, fill=sub_op_fill,
+                       border=THIN_BORDER, alignment=CENTER)
             sub_paste = resolve_paste_placeholders(ws.parent, ws, row, sub_paste, argc_col, register_rows)
             for i, paste_val in enumerate(sub_paste):
                 cell_val = "" if (hide_debug and i >= 1) else paste_val
@@ -882,15 +884,19 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
             f'=IF(AND(B{r}<>"", B{r}=MAX(CallStack_frame_id)), "▶", "")'
         )
 
+    # Columns 2–6 (frame_id, irep, base_offset, parked_at_step,
+    # return_into_reg) are user-editable, so every data row keeps them yellow
+    # — a regular paste preserves the yellow, a paste-by-value wipes it, so an
+    # accidental wrong paste is visible at a glance. Columns 1 (active) and 7
+    # (resume_link) are formula-driven and stay grey.
     seed = [(0, "main", 0, "", "")]
     for tup in seed:
         style_cell(ws, row, 1, active_formula(row), font=NORMAL_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=CENTER)
         for i, val in enumerate(tup):
-            fill = YELLOW if i in (0, 1, 2) else None
             style_cell(
                 ws, row, i + 2, val,
-                font=NORMAL_FONT, fill=fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+                font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
         style_cell(ws, row, 7, "", font=NORMAL_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
@@ -900,7 +906,7 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
         style_cell(ws, row, 1, active_formula(row), font=NORMAL_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=CENTER)
         for col in range(2, 7):
-            style_cell(ws, row, col, "", font=NORMAL_FONT,
+            style_cell(ws, row, col, "", font=NORMAL_FONT, fill=YELLOW,
                        border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         style_cell(ws, row, 7, "", font=NORMAL_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
