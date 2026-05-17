@@ -167,6 +167,26 @@ class TestE2E < Minitest::Test
       %r{<cfRule type="expression"[^>]*><formula>AND\(NOT\(ISBLANK\(INDIRECT\("CallStack!E" &amp; \(MATCH\(MAX\(CallStack_frame_id\)},
       cf_xml,
       "active-row parked_at_step set needs an AND(NOT(ISBLANK(INDIRECT(CallStack!E @ MAX frame_id))),…) rule")
+
+    # ObjectHeap "In column A/B/C/D" sub-steps anchor on the content-
+    # addressed ObjectHeap_lookup_key (obj_id|key), NOT the volatile COUNTA
+    # pointer, so they skip correctly even across HASH multi-pair rows. A/B
+    # flip on row-exists; C/D flip when that row's value/class already
+    # matches (type-tolerant).
+    assert_includes full_xml,
+      %q{this ObjectHeap row already exists &#8212; continue to next step},
+      "heap col A/B sub-steps should flip on row-exists"
+    assert_includes full_xml,
+      %q{column C (value) already holds },
+      "heap col C should flip with the live value spliced in"
+    assert_match(
+      %r{<cfRule type="expression"[^>]*><formula>ISNUMBER\(MATCH\([^<]*ObjectHeap_lookup_key, 0\)\)</formula>},
+      full_xml,
+      "heap col A/B need ISNUMBER(MATCH(obj|key, ObjectHeap_lookup_key, 0))")
+    assert_match(
+      %r{<formula>IFERROR\(LOWER\(INDEX\(ObjectHeap_value, MATCH\([^<]*ObjectHeap_lookup_key, 0\)\)&amp;""\)=LOWER\(},
+      full_xml,
+      "heap col C needs IFERROR(LOWER(INDEX(ObjectHeap_value, MATCH(...))&\"\")=LOWER(...))")
   end
 
   def test_enter_argc_placeholder_resolves_in_no_raw_ops_mode

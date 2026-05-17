@@ -499,13 +499,16 @@ def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row):
     "continue to next step ↓" sentence instead of the action — so the user
     never has to evaluate the condition in their head (CLAUDE.md Rule 1).
 
-    Handles three destination shapes: simple register Set/Clear (the
+    Handles four destination shapes: simple register Set/Clear (the
     `{{NAV_REG:Rn}}` link must agree with the description's register); a
     "clear this cell" step whose lone destination is a nav-token cell (the
-    ritual's `parked_at_step` clear); and a set onto the active ▶ CallStack
+    ritual's `parked_at_step` clear); a set onto the active ▶ CallStack
     row (`parked_at_step` / `return_into_reg`, via the `_CS_ACTIVE_ROW`
-    tokens). Heap and new-CallStack-row writes have a moving destination row
-    and are deliberately left alone."""
+    tokens); and the ObjectHeap "In column A/B/C/D" row-write sub-steps,
+    anchored on the content-addressed `ObjectHeap_lookup_key` (obj_id|key)
+    rather than the volatile COUNTA row pointer. The new-CallStack-row
+    writes still have a moving destination and are deliberately left
+    alone."""
     if not isinstance(desc, str):
         return None
     raw_paste = raw_paste or []
@@ -559,6 +562,55 @@ def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row):
             orig = desc.replace('"', '""')
             cond = f"AND(NOT(ISBLANK({dest})),{_val_eq(dest, vc)})"
             done = f'"{pfx}`{label}` already holds " & {vc} & " — continue to next step ↓"'
+            return cond, f'=IF({cond},{done},"{orig}")'
+
+    # ObjectHeap row-write sub-steps: "Xa. In column A (obj_id), type:" …
+    # "Xd. In column D (class), type:". The NEXT/LAST COUNTA pointer is
+    # volatile (it relocates the instant col A is typed) and HASH writes
+    # several rows under one obj_id, so a position-based check is unsafe.
+    # Anchor instead on the stable, content-addressed ObjectHeap_lookup_key
+    # (obj_id|key) — the exact single-criteria match SETIV's step 1 already
+    # uses, so it stays @-injection safe. Emitters always lay the group out
+    # consecutively in column order A,B,C[,D]; the key lives on the col-B
+    # row, reached by a fixed offset from this row's column letter. The one
+    # irreducible gap is a dupe-key hash literal ({a:1,a:2}) — identical
+    # obj_id|key, so pair 2 can't be told apart from pair 1; Ruby warns on
+    # those and they're vanishingly rare in talk material.
+    hm = re.match(
+        r"^(?P<pfx>\d+[a-z]?\.\s*)?In column (?P<col>[ABCD]) \((?P<label>[^)]+)\)",
+        desc.strip(),
+    )
+    if hm:
+        col = hm.group("col")
+        vcl = get_column_letter(value_col)
+        this_val = f"${vcl}${row}"
+        if col == "A":
+            obj_expr = this_val if "{{NAV_HEAP_NEXT_A}}" in raw_paste else None
+        else:
+            obj_expr = next(
+                (lm.group(2) for v in raw_paste
+                 if isinstance(v, str)
+                 for lm in [HEAP_LAST_RE.match(v)]
+                 if lm and lm.group(1) == col),
+                None,
+            )
+        if obj_expr is not None:
+            key_cell = f"${vcl}${row + {'A': 1, 'B': 0, 'C': -1, 'D': -2}[col]}"
+            match = (f'MATCH({obj_expr} & "|" & {key_cell}, '
+                     f'ObjectHeap_lookup_key, 0)')
+            pfx = prefix_of((hm.group("pfx") or "").strip())
+            label = hm.group("label").strip()
+            orig = desc.replace('"', '""')
+            if col in ("A", "B"):
+                cond = f"ISNUMBER({match})"
+                done = (f'"{pfx}this ObjectHeap row already exists '
+                        f'— continue to next step ↓"')
+            else:
+                heap_col = "ObjectHeap_value" if col == "C" else "ObjectHeap_class"
+                existing = f"INDEX({heap_col}, {match})"
+                cond = f"IFERROR({_val_eq(existing, this_val)},FALSE)"
+                done = (f'"{pfx}column {col} ({label}) already holds " '
+                        f'& {this_val} & " — continue to next step ↓"')
             return cond, f'=IF({cond},{done},"{orig}")'
 
     return None
