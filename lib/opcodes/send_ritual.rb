@@ -129,8 +129,10 @@ module Opcodes
       if pair
         _receiver, inner = pair
         sheet_lookup = "VLOOKUP(#{inner}, Registry_IREPs, 2, FALSE)"
+        entry_row = "VLOOKUP(#{inner} & \"|0\", Registry_StepRows, 2, FALSE)"
+        value_col = "VLOOKUP(#{inner}, Registry_IREPs, 6, FALSE)"
         desc = %{=IFERROR("#{step_num}. Go to the " & #{sheet_lookup} & " sheet and follow its instructions from step 0. Click the link to jump to the sheet:", "#{step_num}. Add a row on ObjectHeap matching #{method_sym} on the receiver, then re-check this step.")}
-        link = %{=IFERROR(HYPERLINK("#'" & #{sheet_lookup} & "'!A1", "→ " & #{sheet_lookup}), "(callee not on ObjectHeap yet)")}
+        link = %{=IFERROR(HYPERLINK("#'" & #{sheet_lookup} & "'!" & ADDRESS(#{entry_row}, #{value_col}, 4, TRUE), "→ " & #{sheet_lookup}), "(callee not on ObjectHeap yet)")}
         "#{desc}\t#{link}"
       else
         "#{step_num}. On CallStack, click the new row's resume_link (column G) to jump to the callee. Begin at step 0 (frame entry)."

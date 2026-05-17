@@ -191,7 +191,7 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
     row, pool_rows = write_pool(ws, row, frame, total_cols)
     row, _ = write_symbols(ws, row, frame, total_cols)
     row = write_children(ws, row, frame, total_cols, child_sheet_names)
-    steps_first_row, step_header_rows, row, steps_last_row, notes_col = write_steps(
+    steps_first_row, step_header_rows, row, steps_last_row, notes_col, value_col = write_steps(
         ws, row, frame, show_raw_ops, register_rows, hide_debug=hide_debug)
 
     if steps_first_row and steps_last_row and notes_col:
@@ -203,7 +203,7 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         nav_name = f"Latest_note_{safe}"
         define_workbook_name(
             wb, nav_name,
-            f"OFFSET('{sheet_quoted}'!$A$1, IFERROR({last_note_row} + 1, {steps_first_row}) - 1, 0, 1, 14)",
+            f"OFFSET('{sheet_quoted}'!$A$1, IFERROR({last_note_row} + 1, {steps_first_row}) - 1, {value_col - 1}, 1, 1)",
         )
         latest_link = (
             f'=IFERROR(HYPERLINK("#{nav_name}", "↩ jump to next un-noted step"), '
@@ -219,6 +219,7 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         "steps_first_row": steps_first_row,
         "steps_last_row": steps_last_row,
         "notes_col": notes_col,
+        "value_col": value_col,
         "step_header_rows": step_header_rows,
         "pool_rows": pool_rows,
         "hide_debug": hide_debug,
@@ -311,7 +312,13 @@ def write_children(ws, row, frame, total_cols, child_sheet_names):
             font=NORMAL_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
         )
         if sheet_target:
-            value = f'=HYPERLINK("#\'{sheet_target}\'!A1", "→ {label}")'
+            escaped_label = str(label).replace('"', '""')
+            value = (
+                f'=IFERROR(HYPERLINK("#\'{sheet_target}\'!" &'
+                f' ADDRESS(VLOOKUP("{escaped_label}" & "|0", Registry_StepRows, 2, FALSE),'
+                f' VLOOKUP("{escaped_label}", Registry_IREPs, 6, FALSE), 4, TRUE),'
+                f' "→ {label}"), "→ {label}")'
+            )
         else:
             value = label
         merge_into_value(ws, row, value_start=2, end_col=total_cols, value=value, font=NORMAL_FONT)
@@ -327,6 +334,10 @@ def split_substep(line):
         paste = parts[2:] if len(parts) > 2 else []
         return desc, value, paste
     return line, "", []
+
+
+def step_value_cell(value):
+    return value if value != "" else "x"
 
 
 _ARGC_NEQ = re.compile(r'\bn=(\d+)')
@@ -379,6 +390,7 @@ def _nil_test(reg_n):
 def resolve_step_link_placeholders(ws, value_col, first_row, last_row, step_header_rows):
     rows_by_num = {entry["num"]: entry["row"] for entry in step_header_rows}
     sheet_name = ws.title.replace("'", "''")
+    value_col_letter = get_column_letter(value_col)
     for r in range(first_row, last_row):
         cell = ws.cell(row=r, column=value_col)
         v = cell.value
@@ -392,7 +404,7 @@ def resolve_step_link_placeholders(ws, value_col, first_row, last_row, step_head
             if target_row is None:
                 cell.value = f"(no step {target_num})"
             else:
-                cell.value = f'=HYPERLINK("#\'{sheet_name}\'!A{target_row}:N{target_row}", "→ step {target_num}")'
+                cell.value = f'=HYPERLINK("#\'{sheet_name}\'!{value_col_letter}{target_row}", "→ step {target_num}")'
             continue
 
         m2 = _STEP_LINK_IF_RE.match(v)
@@ -406,8 +418,8 @@ def resolve_step_link_placeholders(ws, value_col, first_row, last_row, step_head
             if target_row is None or next_row is None:
                 cell.value = f"(no step {target_num})" if target_row is None else f"(no step {next_num})"
                 continue
-            jump = f'HYPERLINK("#\'{sheet_name}\'!A{target_row}:N{target_row}", "→ step {target_num}")'
-            cont = f'HYPERLINK("#\'{sheet_name}\'!A{next_row}:N{next_row}", "→ step {next_num} (continue)")'
+            jump = f'HYPERLINK("#\'{sheet_name}\'!{value_col_letter}{target_row}", "→ step {target_num}")'
+            cont = f'HYPERLINK("#\'{sheet_name}\'!{value_col_letter}{next_row}", "→ step {next_num} (continue)")'
             if kind == "truthy":
                 cell.value = f'=IF({_falsy_test(reg_n)}, {cont}, {jump})'
             elif kind == "falsy":
@@ -601,7 +613,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
             font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
         )
         style_cell(
-            ws, row, value_col, header_value,
+            ws, row, value_col, step_value_cell(header_value),
             font=NORMAL_FONT, fill=GREY if header_value else None,
             border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
         )
@@ -637,7 +649,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
                 font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
             style_cell(
-                ws, row, value_col, sub_value,
+                ws, row, value_col, step_value_cell(sub_value),
                 font=NORMAL_FONT, fill=GREY if sub_value else None,
                 border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
@@ -657,7 +669,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
     resolve_step_link_placeholders(ws, value_col, steps_first_row, row, step_header_rows)
 
     steps_last_row = row - 1
-    return steps_first_row, step_header_rows, row + 1, steps_last_row, notes_col
+    return steps_first_row, step_header_rows, row + 1, steps_last_row, notes_col, value_col
 
 
 def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
@@ -845,7 +857,7 @@ def build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list):
 
     style_cell(ws, row, 1, "IREPs", font=SECTION_FONT)
     row += 1
-    write_table_header(ws, row, ["irep_name", "sheet_name", "nregs", "steps_first_row", "notes_range"])
+    write_table_header(ws, row, ["irep_name", "sheet_name", "nregs", "steps_first_row", "notes_range", "value_col"])
     row += 1
     irep_table_first = row
     for meta in irep_meta_list:
@@ -864,6 +876,8 @@ def build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list):
             notes_range_str = f"'{sheet_quoted}'!${notes_letter}${meta['steps_first_row']}:${notes_letter}${meta['steps_last_row']}"
         style_cell(ws, row, 5, notes_range_str, font=ADDR_FONT,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, 6, meta["value_col"], font=NORMAL_FONT,
+                   border=THIN_BORDER, alignment=CENTER)
         row += 1
     irep_table_last = row - 1
     row += 1
@@ -929,7 +943,9 @@ def build_object_heap_sheet(wb, taken_names):
     def link_formula(r):
         return (
             f'=IF(AND(A{r}<>"", LEFT(B{r},1)=":"),'
-            f' HYPERLINK("#\'irep_" & C{r} & "\'!A1", "→ " & C{r}),'
+            f' IFERROR(HYPERLINK("#\'" & VLOOKUP(C{r}, Registry_IREPs, 2, FALSE) & "\'!" &'
+            f' ADDRESS(VLOOKUP(C{r} & "|0", Registry_StepRows, 2, FALSE),'
+            f' VLOOKUP(C{r}, Registry_IREPs, 6, FALSE), 4, TRUE), "→ " & C{r}), ""),'
             f' "")'
         )
 
@@ -1101,15 +1117,20 @@ def _active_frame_sheet_expr():
     return f"VLOOKUP({active_irep}, Registry_IREPs, 2, FALSE)"
 
 
+def _active_frame_value_col_expr():
+    active_irep = _active_frame_irep_expr()
+    return f"VLOOKUP({active_irep}, Registry_IREPs, 6, FALSE)"
+
+
 def define_nav_back_active_frame(wb):
     # OFFSET into the active frame's sheet at the target row, returning a
-    # 1×14 range so HYPERLINK to this name *selects* the whole row, not just
-    # a single cell. Width 14 covers every irep sheet's data columns (A:N).
+    # single cell in that sheet's Value column. The Value column shifts when
+    # raw opcode columns are hidden, so `_Registry` carries it per irep sheet.
     formula = (
         f'OFFSET('
         f'INDIRECT("\'" & {_active_frame_sheet_expr()} & "\'!A1"), '
         f'{_active_frame_target_row_expr()} - 1, '
-        f'0, 1, 14)'
+        f'{_active_frame_value_col_expr()} - 1, 1, 1)'
     )
     define_workbook_name(wb, "Nav_back_active_frame", formula)
 
@@ -1224,7 +1245,7 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
     reg_last = registry_meta["irep_table_last"]
     if reg_last >= reg_first:
         define_workbook_name(wb, "Registry_IREPs",
-                             f"{reg_sheet}!$A${reg_first}:$E${reg_last}")
+                             f"{reg_sheet}!$A${reg_first}:$F${reg_last}")
 
     sr_first = registry_meta.get("step_rows_first")
     sr_last = registry_meta.get("step_rows_last")
@@ -1343,12 +1364,13 @@ def define_callstack_row_nav_names(wb, callstack_meta):
         irep_ref = f"{cs_sheet}!$C${r}"
         parked_ref = f"{cs_sheet}!$E${r}"
         active_sheet_expr = f"VLOOKUP({irep_ref}, Registry_IREPs, 2, FALSE)"
+        value_col_expr = f"VLOOKUP({irep_ref}, Registry_IREPs, 6, FALSE)"
         entry_row = f'VLOOKUP({irep_ref} & "|0", Registry_StepRows, 2, FALSE)'
         parked_row = f'VLOOKUP({irep_ref} & "|" & {parked_ref}, Registry_StepRows, 2, FALSE)'
         target_row = f'IF({parked_ref}="", {entry_row}, {parked_row})'
         formula = (
             f'OFFSET(INDIRECT("\'" & {active_sheet_expr} & "\'!A1"), '
-            f'{target_row} - 1, 0, 1, 14)'
+            f'{target_row} - 1, {value_col_expr} - 1, 1, 1)'
         )
         define_workbook_name(wb, f"Nav_callstack_row{r}", formula)
 

@@ -460,4 +460,153 @@ class TestCLI < Minitest::Test
     FileUtils.rm_f(out_path)
     File.delete(verify_script) if verify_script && File.exist?(verify_script)
   end
+
+  def test_step_jump_links_target_value_column
+    source = write_source("if rand > 0\n  puts 1\nelse\n  puts 2\nend\n")
+    raw_path = File.join(@tmp_dir, "test_step_jump_links_raw.xlsx")
+    no_raw_path = File.join(@tmp_dir, "test_step_jump_links_no_raw.xlsx")
+    verify_script = File.join(@tmp_dir, "verify_step_jump_links_#{object_id}.py")
+
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", raw_path)
+    assert status.success?, "CLI failed: #{output}"
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", no_raw_path, "--no-raw-ops")
+    assert status.success?, "CLI failed: #{output}"
+
+    File.write(verify_script, <<~PY)
+      from openpyxl import load_workbook
+
+      def step_link_formulas(path):
+          ws = load_workbook(path, data_only=False)["irep_main"]
+          formulas = []
+          for row in ws.iter_rows():
+              for cell in row:
+                  value = cell.value
+                  if isinstance(value, str) and "HYPERLINK" in value and "→ step" in value:
+                      formulas.append(value)
+          assert formulas, f"no step jump hyperlinks found in {path}"
+          return formulas
+
+      raw = step_link_formulas(#{raw_path.inspect})
+      no_raw = step_link_formulas(#{no_raw_path.inspect})
+      assert any("#'irep_main'!E" in f for f in raw), raw
+      assert all("#'irep_main'!A" not in f for f in raw), raw
+      assert any("#'irep_main'!D" in f for f in no_raw), no_raw
+      assert all("#'irep_main'!A" not in f for f in no_raw), no_raw
+    PY
+
+    out, status = run_python(verify_script)
+    assert status.success?, "verify script failed: #{out}"
+  ensure
+    File.delete(source) if source && File.exist?(source)
+    FileUtils.rm_f(raw_path)
+    FileUtils.rm_f(no_raw_path)
+    File.delete(verify_script) if verify_script && File.exist?(verify_script)
+  end
+
+  def test_cross_sheet_resume_links_target_registered_value_column
+    source = write_source("def greet; 1; end\ngreet\n")
+    out_path = File.join(@tmp_dir, "test_cross_sheet_value_links.xlsx")
+    verify_script = File.join(@tmp_dir, "verify_cross_sheet_value_links_#{object_id}.py")
+
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path)
+    assert status.success?, "CLI failed: #{output}"
+
+    File.write(verify_script, <<~PY)
+      import xml.etree.ElementTree as ET
+      import zipfile
+      from openpyxl import load_workbook
+
+      with zipfile.ZipFile(#{out_path.inspect}) as zf:
+          xml = zf.read("xl/workbook.xml")
+      root = ET.fromstring(xml)
+      ns = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+      names = {
+          el.attrib["name"]: "".join(el.itertext())
+          for el in root.findall(".//x:definedName", ns)
+      }
+
+      assert "Registry_IREPs" in names and ":$F$" in names["Registry_IREPs"], names.get("Registry_IREPs")
+      assert "Registry_IREPs, 6" in names["Nav_back_active_frame"], names["Nav_back_active_frame"]
+      callstack_nav = [v for k, v in names.items() if k.startswith("Nav_callstack_row")]
+      assert callstack_nav, "no CallStack row nav names found"
+      assert all("Registry_IREPs, 6" in v for v in callstack_nav), callstack_nav
+
+      wb = load_workbook(#{out_path.inspect}, data_only=False)
+      object_heap_links = [
+          cell.value
+          for row in wb["ObjectHeap"].iter_rows()
+          for cell in row
+          if isinstance(cell.value, str) and "Registry_IREPs, 6" in cell.value
+      ]
+      assert object_heap_links, "ObjectHeap irep links should use Registry_IREPs column 6"
+
+      irep_links = [
+          cell.value
+          for row in wb["irep_main"].iter_rows()
+          for cell in row
+          if isinstance(cell.value, str) and "Registry_IREPs, 6" in cell.value
+      ]
+      assert irep_links, "irep sheet resume/child links should use Registry_IREPs column 6"
+    PY
+
+    out, status = run_python(verify_script)
+    assert status.success?, "verify script failed: #{out}"
+  ensure
+    File.delete(source) if source && File.exist?(source)
+    FileUtils.rm_f(out_path)
+    File.delete(verify_script) if verify_script && File.exist?(verify_script)
+  end
+
+  def test_empty_step_value_cells_use_x_placeholder
+    source = write_source("def greet; 1; end\ngreet\n")
+    raw_path = File.join(@tmp_dir, "test_step_value_x_raw.xlsx")
+    no_raw_path = File.join(@tmp_dir, "test_step_value_x_no_raw.xlsx")
+    verify_script = File.join(@tmp_dir, "verify_step_value_x_#{object_id}.py")
+
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", raw_path)
+    assert status.success?, "CLI failed: #{output}"
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", no_raw_path, "--no-raw-ops")
+    assert status.success?, "CLI failed: #{output}"
+
+    File.write(verify_script, <<~PY)
+      from openpyxl import load_workbook
+
+      def assert_step_values_filled(path):
+          ws = load_workbook(path, data_only=False)["irep_main"]
+          header_row = value_col = None
+          for r in range(1, ws.max_row + 1):
+              for c in range(1, ws.max_column + 1):
+                  if ws.cell(row=r, column=c).value == "Notes":
+                      header_row = r
+                      value_col = c - 1
+                      break
+              if header_row:
+                  break
+          assert header_row and value_col, "STEPS Value header not found"
+
+          checked = 0
+          saw_x = False
+          for r in range(header_row + 1, ws.max_row + 1):
+              marker = ws.cell(row=r, column=1).value
+              if marker in (None, ""):
+                  break
+              value = ws.cell(row=r, column=value_col).value
+              assert value not in (None, ""), f"empty Value cell at row {r}"
+              saw_x = saw_x or value == "x"
+              checked += 1
+          assert checked, "no step rows checked"
+          assert saw_x, "no x placeholder found"
+
+      assert_step_values_filled(#{raw_path.inspect})
+      assert_step_values_filled(#{no_raw_path.inspect})
+    PY
+
+    out, status = run_python(verify_script)
+    assert status.success?, "verify script failed: #{out}"
+  ensure
+    File.delete(source) if source && File.exist?(source)
+    FileUtils.rm_f(raw_path)
+    FileUtils.rm_f(no_raw_path)
+    File.delete(verify_script) if verify_script && File.exist?(verify_script)
+  end
 end

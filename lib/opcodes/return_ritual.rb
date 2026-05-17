@@ -28,13 +28,14 @@ module Opcodes
       caller_irep = "INDEX(CallStack_irep, #{caller_match})"
       caller_parked = "INDEX(CallStack_parked_at, #{caller_match})"
       sheet_lookup = "VLOOKUP(#{caller_irep}, Registry_IREPs, 2, FALSE)"
+      value_col = "VLOOKUP(#{caller_irep}, Registry_IREPs, 6, FALSE)"
       step_row_at = %(VLOOKUP(#{caller_irep} & "|" & #{caller_parked}, Registry_StepRows, 2, FALSE))
       entry_row_at = %(VLOOKUP(#{caller_irep} & "|0", Registry_StepRows, 2, FALSE))
       link_formula =
         "=IF(#{callstack_count} = 0, \"\"," \
         " IFERROR(IF(#{caller_parked}=\"\"," \
-        " HYPERLINK(\"#'\" & #{sheet_lookup} & \"'!\" & ADDRESS(#{entry_row_at}, 1, 4, TRUE), \"→ jump to frame entry\")," \
-        " HYPERLINK(\"#'\" & #{sheet_lookup} & \"'!\" & ADDRESS(#{step_row_at}, 1, 4, TRUE), \"→ jump to step\")), \"\"))"
+        " HYPERLINK(\"#'\" & #{sheet_lookup} & \"'!\" & ADDRESS(#{entry_row_at}, #{value_col}, 4, TRUE), \"→ jump to frame entry\")," \
+        " HYPERLINK(\"#'\" & #{sheet_lookup} & \"'!\" & ADDRESS(#{step_row_at}, #{value_col}, 4, TRUE), \"→ jump to step\")), \"\"))"
       desc_formula =
         "=IF(#{callstack_count} = 0, " \
         "\"4. No caller — the program ends here. Stop executing.\"," \

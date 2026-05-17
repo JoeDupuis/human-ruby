@@ -18,8 +18,12 @@ module Opcodes
       new_frame_id = "=#{caller_frame_id} + 1"
       new_base = "=#{caller_base} + #{a_n}*8"
 
-      sheet_name = "irep_#{child_label}"
-      resume_link = %{=HYPERLINK("#'#{sheet_name}'!A1", "→ #{sheet_name}")}
+      child_key = child_label.to_s.gsub('"', '""')
+      child_irep = %{"#{child_key}"}
+      sheet_lookup = %{VLOOKUP(#{child_irep}, Registry_IREPs, 2, FALSE)}
+      entry_row = %{VLOOKUP(#{child_irep} & "|0", Registry_StepRows, 2, FALSE)}
+      value_col = %{VLOOKUP(#{child_irep}, Registry_IREPs, 6, FALSE)}
+      resume_link = %{=IFERROR(HYPERLINK("#'" & #{sheet_lookup} & "'!" & ADDRESS(#{entry_row}, #{value_col}, 4, TRUE), "→ " & #{sheet_lookup}), "(child irep not found)")}
       vmstack_link = %{=HYPERLINK("#VMStack_returning", "→ select Returning cells")}
 
       <<~STEPS.strip
