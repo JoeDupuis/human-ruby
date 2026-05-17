@@ -23,7 +23,7 @@ WHITE = PatternFill(start_color="FFFFFF", end_color="FFFFFF", fill_type="solid")
 OP_DELETE_FILL = PatternFill(start_color="F0B8B0", end_color="F0B8B0", fill_type="solid")
 OP_WRITE_FILL = PatternFill(start_color="D6E4F0", end_color="D6E4F0", fill_type="solid")
 OP_NAV_FILL = PatternFill(start_color="E2DAF0", end_color="E2DAF0", fill_type="solid")
-OP_JUMP_FILL = PatternFill(start_color="F4B183", end_color="F4B183", fill_type="solid")
+OP_JUMP_FILL = PatternFill(start_color="FFEB9C", end_color="FFEB9C", fill_type="solid")
 # One color for every "copy a gray formula-driven column into the yellow
 # editable column" step: VMStack Returning sync, frame-entry register paging,
 # and the post-call register refresh are all the same physical action.
@@ -1218,14 +1218,20 @@ def define_nav_back_active_frame(wb):
     define_workbook_name(wb, "Nav_back_active_frame", formula)
 
 
+def define_nav_done(wb, done_sheet_name):
+    define_workbook_name(wb, "Nav_done", f"'{done_sheet_name}'!$A$1")
+
+
 def back_to_active_frame_link():
     # Pre-check CallStack emptiness — HYPERLINK doesn't error at formula
     # evaluation when its named-range target resolves to #N/A; it only fails
     # at click time. So IFERROR around HYPERLINK can't catch the
-    # last-frame-deleted case. Gate on COUNTA instead.
+    # last-frame-deleted case. Gate on COUNTA instead. When the stack is
+    # empty every frame has returned, so the link lands on the Done sheet.
     return (
-        '=IF(COUNTA(CallStack_irep)=0, "(no active frame)", '
-        'HYPERLINK("#Nav_back_active_frame", "↩ back to next step in active frame"))'
+        "=IF(COUNTA(CallStack_irep)=0, "
+        "HYPERLINK(\"#Nav_done\", \"🎉 You're done!\"), "
+        "HYPERLINK(\"#Nav_back_active_frame\", \"↩ back to next step in active frame\"))"
     )
 
 
@@ -1515,6 +1521,31 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth):
     return ws
 
 
+def build_done_sheet(wb, taken_names):
+    ws = wb.create_sheet(title=safe_sheet_name("Done", taken_names))
+    ws.sheet_view.showGridLines = False
+    ws.column_dimensions["A"].width = 120
+
+    ws.merge_cells("A2:A4")
+    style_cell(
+        ws, 2, 1, "🎉 You're done!",
+        font=Font(name="Arial", bold=True, size=54, color="2E7D32"),
+        alignment=CENTER,
+    )
+    for r in (2, 3, 4):
+        ws.row_dimensions[r].height = 56
+
+    ws.merge_cells("A6:A6")
+    style_cell(
+        ws, 6, 1,
+        "You just ran an entire Ruby program by hand, one step at a time. "
+        "There's nothing left to do — take a bow!",
+        font=NORMAL_FONT, alignment=WRAP_CENTER,
+    )
+    ws.row_dimensions[6].height = 32
+    return ws.title
+
+
 def main():
     data = json.load(sys.stdin)
     output_path = data["output_path"]
@@ -1558,11 +1589,13 @@ def main():
         build_symbol_pool_sheet(wb, taken_names, data["frames"])
 
     stdout_meta = build_stdout_sheet(wb, taken_names, data.get("inputs") or [])
+    done_sheet_name = build_done_sheet(wb, taken_names)
 
     define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta, stdout_meta)
     define_irep_editable_names(wb, irep_meta_list)
     define_irep_nav_names(wb, irep_meta_list)
     define_nav_back_active_frame(wb)
+    define_nav_done(wb, done_sheet_name)
     define_callstack_row_nav_names(wb, callstack_meta)
     wire_irep_formulas(wb, irep_meta_list)
     wire_vmstack_formulas(wb, vmstack_meta)

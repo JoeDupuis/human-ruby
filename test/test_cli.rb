@@ -498,7 +498,7 @@ class TestCLI < Minitest::Test
               if isinstance(link, str) and "HYPERLINK" in link and "→ step" in link:
                   assert value == "x", f"row {r} Value should be x, got {value!r}"
                   fill = ws.cell(row=r, column=links_col).fill.fgColor.rgb
-                  assert fill and fill.endswith("F4B183"), f"row {r} step link fill should be orange, got {fill!r}"
+                  assert fill and fill.endswith("FFEB9C"), f"row {r} step link fill should be yellow, got {fill!r}"
                   formulas.append(link)
           assert formulas, f"no step jump hyperlinks found in {path}"
           return formulas
