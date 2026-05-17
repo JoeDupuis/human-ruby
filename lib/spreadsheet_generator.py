@@ -340,6 +340,23 @@ def step_value_cell(value):
     return value if value != "" else "x"
 
 
+def value_is_navigation_link(value):
+    if not isinstance(value, str):
+        return False
+    stripped = value.strip()
+    if _STEP_LINK_RE.match(stripped) or _STEP_LINK_IF_RE.match(stripped):
+        return True
+    if stripped.startswith("{{NAV_") and stripped.endswith("}}"):
+        return True
+    return stripped.startswith("=") and "HYPERLINK(" in stripped
+
+
+def move_value_link_to_links_column(value, paste):
+    if value_is_navigation_link(value):
+        return "", [value] + paste
+    return value, paste
+
+
 _ARGC_NEQ = re.compile(r'\bn=(\d+)')
 _ARGC_ZERO_OP = re.compile(r'^(S?SEND[B]?0)\b')
 
@@ -387,12 +404,12 @@ def _nil_test(reg_n):
     return f'OR(ISBLANK(Editable_R{reg_n}), Editable_R{reg_n}="nil")'
 
 
-def resolve_step_link_placeholders(ws, value_col, first_row, last_row, step_header_rows):
+def resolve_step_link_placeholders(ws, value_col, link_col, first_row, last_row, step_header_rows):
     rows_by_num = {entry["num"]: entry["row"] for entry in step_header_rows}
     sheet_name = ws.title.replace("'", "''")
     value_col_letter = get_column_letter(value_col)
     for r in range(first_row, last_row):
-        cell = ws.cell(row=r, column=value_col)
+        cell = ws.cell(row=r, column=link_col)
         v = cell.value
         if not isinstance(v, str):
             continue
@@ -608,6 +625,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
                 font=OP_FONT, fill=GREY, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
         header_desc, header_value, header_paste = split_substep(header_line)
+        header_value, header_paste = move_value_link_to_links_column(header_value, header_paste)
         style_cell(
             ws, row, body_col, header_desc,
             font=NORMAL_FONT, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
@@ -637,6 +655,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
 
         for sub in sub_lines:
             sub_desc, sub_value, sub_paste = split_substep(sub)
+            sub_value, sub_paste = move_value_link_to_links_column(sub_value, sub_paste)
             style_cell(ws, row, 1, "↳", font=SMALL_FONT, fill=GREY,
                        border=THIN_BORDER, alignment=CENTER)
             style_cell(ws, row, 2, "", font=ADDR_FONT, fill=GREY,
@@ -666,7 +685,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
             ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(sub_desc, body_col_chars) * 16 + 4)
             row += 1
 
-    resolve_step_link_placeholders(ws, value_col, steps_first_row, row, step_header_rows)
+    resolve_step_link_placeholders(ws, value_col, argc_col + 1, steps_first_row, row, step_header_rows)
 
     steps_last_row = row - 1
     return steps_first_row, step_header_rows, row + 1, steps_last_row, notes_col, value_col

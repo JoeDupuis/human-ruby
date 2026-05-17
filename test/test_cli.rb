@@ -475,14 +475,27 @@ class TestCLI < Minitest::Test
     File.write(verify_script, <<~PY)
       from openpyxl import load_workbook
 
+      def steps_columns(ws):
+          for r in range(1, ws.max_row + 1):
+              for c in range(1, ws.max_column + 1):
+                  if ws.cell(row=r, column=c).value == "Notes":
+                      return r, c - 1, c + 2
+          raise AssertionError("STEPS Notes header not found")
+
       def step_link_formulas(path):
           ws = load_workbook(path, data_only=False)["irep_main"]
+          header_row, value_col, links_col = steps_columns(ws)
           formulas = []
-          for row in ws.iter_rows():
-              for cell in row:
-                  value = cell.value
-                  if isinstance(value, str) and "HYPERLINK" in value and "→ step" in value:
-                      formulas.append(value)
+          for r in range(header_row + 1, ws.max_row + 1):
+              marker = ws.cell(row=r, column=1).value
+              if marker in (None, ""):
+                  break
+              value = ws.cell(row=r, column=value_col).value
+              link = ws.cell(row=r, column=links_col).value
+              assert not (isinstance(value, str) and "HYPERLINK" in value and "→ step" in value), value
+              if isinstance(link, str) and "HYPERLINK" in link and "→ step" in link:
+                  assert value == "x", f"row {r} Value should be x, got {value!r}"
+                  formulas.append(link)
           assert formulas, f"no step jump hyperlinks found in {path}"
           return formulas
 
@@ -532,6 +545,13 @@ class TestCLI < Minitest::Test
       assert all("Registry_IREPs, 6" in v for v in callstack_nav), callstack_nav
 
       wb = load_workbook(#{out_path.inspect}, data_only=False)
+      def steps_columns(ws):
+          for r in range(1, ws.max_row + 1):
+              for c in range(1, ws.max_column + 1):
+                  if ws.cell(row=r, column=c).value == "Notes":
+                      return r, c - 1, c + 2
+          raise AssertionError(f"STEPS Notes header not found in {ws.title}")
+
       object_heap_links = [
           cell.value
           for row in wb["ObjectHeap"].iter_rows()
@@ -547,6 +567,21 @@ class TestCLI < Minitest::Test
           if isinstance(cell.value, str) and "Registry_IREPs, 6" in cell.value
       ]
       assert irep_links, "irep sheet resume/child links should use Registry_IREPs column 6"
+
+      for sheet_name in ("irep_main", "irep_greet"):
+          ws = wb[sheet_name]
+          header_row, value_col, links_col = steps_columns(ws)
+          for r in range(header_row + 1, ws.max_row + 1):
+              marker = ws.cell(row=r, column=1).value
+              if marker in (None, ""):
+                  break
+              value = ws.cell(row=r, column=value_col).value
+              link = ws.cell(row=r, column=links_col).value
+              assert not (isinstance(value, str) and "HYPERLINK" in value), (
+                  f"{sheet_name} row {r} has hyperlink in Value: {value}"
+              )
+              if isinstance(link, str) and "Registry_IREPs, 6" in link:
+                  assert value == "x", f"{sheet_name} row {r} Value should be x, got {value!r}"
     PY
 
     out, status = run_python(verify_script)
