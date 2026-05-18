@@ -482,21 +482,25 @@ class TestCLI < Minitest::Test
       wb = load_workbook(#{out_path.inspect}, data_only=False)
       ws = wb["CallStack"]
 
+      from openpyxl.utils import get_column_letter
       header_row = None
+      link_col = None
       for r in range(1, ws.max_row + 1):
           for c in range(1, ws.max_column + 1):
               if ws.cell(row=r, column=c).value == "resume_link":
                   header_row = r
+                  link_col = c
                   break
           if header_row:
               break
       assert header_row, "resume_link header not found"
+      link_letter = get_column_letter(link_col)
 
       g_formulas = [
-          ws.cell(row=r, column=7).value
+          ws.cell(row=r, column=link_col).value
           for r in range(header_row + 1, ws.max_row + 1)
-          if isinstance(ws.cell(row=r, column=7).value, str)
-          and "Nav_callstack_row" in ws.cell(row=r, column=7).value
+          if isinstance(ws.cell(row=r, column=link_col).value, str)
+          and "Nav_callstack_row" in ws.cell(row=r, column=link_col).value
       ]
       assert g_formulas, "no resume_link formulas found"
       for f in g_formulas:
@@ -511,7 +515,7 @@ class TestCLI < Minitest::Test
               if rule.formula == ['"ERROR"']:
                   cf_ranges.append(ranges)
       assert cf_ranges, "no ERROR conditional-formatting rule on CallStack"
-      assert any(rng.startswith(f"G{first_g}") for rng in cf_ranges), cf_ranges
+      assert any(rng.startswith(f"{link_letter}{first_g}") for rng in cf_ranges), cf_ranges
     PY
 
     out, status = run_python(verify_script)

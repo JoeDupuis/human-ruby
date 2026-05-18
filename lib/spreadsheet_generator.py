@@ -1255,15 +1255,15 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
 
 def build_callstack_sheet(wb, taken_names, max_stack_depth):
     ws = wb.create_sheet(title=safe_sheet_name("CallStack", taken_names))
-    widths = {"A": 10, "B": 12, "C": 28, "D": 16, "E": 18, "F": 18, "G": 28}
+    widths = {"A": 10, "B": 12, "C": 28, "D": 16, "E": 18, "F": 18, "G": 10, "H": 28}
     for col, w in widths.items():
         ws.column_dimensions[col].width = w
 
     row = 1
-    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=7)
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=8)
     style_cell(ws, row, 1, "CallStack", font=TITLE_FONT)
     row += 1
-    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=7)
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=8)
     style_cell(
         ws, row, 1,
         "Active frames. The row marked ▶ in column A is the active frame (the one with the largest frame_id). "
@@ -1272,12 +1272,13 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
     )
     ws.row_dimensions[row].height = 28
     row += 1
-    place_back_button(ws, row, end_col=7)
+    place_back_button(ws, row, end_col=8)
     row += 2
 
     write_table_header(
         ws, row,
-        ["active", "frame_id", "irep", "base_offset", "parked_at_step", "return_into_reg", "resume_link"],
+        ["active", "frame_id", "irep", "base_offset", "parked_at_step",
+         "return_into_reg", "ready", "resume_link"],
     )
     row += 1
     first_data_row = row
@@ -1288,10 +1289,19 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
         )
 
     # Columns 2–6 (frame_id, irep, base_offset, parked_at_step,
-    # return_into_reg) are user-editable, so every data row keeps them yellow
-    # — a regular paste preserves the yellow, a paste-by-value wipes it, so an
-    # accidental wrong paste is visible at a glance. Columns 1 (active) and 7
-    # (resume_link) are formula-driven and stay grey.
+    # return_into_reg) and 7 (`ready`) are user-editable, so every data row
+    # keeps them yellow — a regular paste preserves the yellow, a
+    # paste-by-value wipes it, so an accidental wrong paste is visible at a
+    # glance. Columns 1 (active) and 8 (resume_link) are formula-driven and
+    # stay grey.
+    #
+    # `ready` (col 7) sits *inside* the B:G block the RETURN ritual's
+    # "delete the ▶ row" selection clears, so popping a frame also clears
+    # its ready bit — a reused stack slot can't falsely look prepped.
+    # resume_link (col 8) is deliberately outside that selection so its
+    # formula survives a delete. Blank `ready` on a freshly pushed frame
+    # routes its first navigation to _prep; the seeded main frame starts
+    # ready (no stale notes exist at program start).
     seed = [(0, "main", 0, "", "")]
     for tup in seed:
         style_cell(ws, row, 1, active_formula(row), font=NORMAL_FONT, fill=GREY,
@@ -1301,7 +1311,9 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
                 ws, row, i + 2, val,
                 font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
-        style_cell(ws, row, 7, "", font=NORMAL_FONT, fill=GREY,
+        style_cell(ws, row, 7, "✓", font=NORMAL_FONT, fill=YELLOW,
+                   border=THIN_BORDER, alignment=CENTER)
+        style_cell(ws, row, 8, "", font=NORMAL_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         row += 1
 
@@ -1311,7 +1323,9 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
         for col in range(2, 7):
             style_cell(ws, row, col, "", font=NORMAL_FONT, fill=YELLOW,
                        border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-        style_cell(ws, row, 7, "", font=NORMAL_FONT, fill=GREY,
+        style_cell(ws, row, 7, "", font=NORMAL_FONT, fill=YELLOW,
+                   border=THIN_BORDER, alignment=CENTER)
+        style_cell(ws, row, 8, "", font=NORMAL_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         row += 1
     last_data_row = row - 1
@@ -1584,24 +1598,43 @@ def _active_frame_irep_expr():
     # column is dense because RETURN deletes the row). If that top row's F
     # is still blank the frame is mid-construction, so fall back one row to
     # the caller. MAX(.., 1) floors at the main frame.
+    return f"INDEX(CallStack_irep, {_active_frame_idx_expr()})"
+
+
+def _active_frame_idx_expr():
+    # Positional index (within the CallStack named ranges) of the topmost
+    # frame whose construction is COMPLETE — column F (return_into_reg) is
+    # the last field written by the push, so a blank F means mid-push and
+    # we fall back one row to the caller. MAX(.., 1) floors at main.
     top_idx = "COUNTA(CallStack_irep)"
     top_f = f"INDEX(CallStack_return_into, {top_idx})"
-    idx = f'IF({top_f}<>"", {top_idx}, MAX({top_idx} - 1, 1))'
-    return f"INDEX(CallStack_irep, {idx})"
+    return f'IF({top_f}<>"", {top_idx}, MAX({top_idx} - 1, 1))'
+
+
+def _active_frame_ready_expr():
+    return f"INDEX(CallStack_ready, {_active_frame_idx_expr()})"
 
 
 def _active_frame_target_row_expr():
     active_irep = _active_frame_irep_expr()
+    idx = _active_frame_idx_expr()
     notes_range = f"VLOOKUP({active_irep}, Registry_IREPs, 5, FALSE)"
     last_note_row = (
         f'LOOKUP(2, 1/(INDIRECT({notes_range})<>""), '
         f'ROW(INDIRECT({notes_range})))'
     )
     entry_row = f'VLOOKUP({active_irep} & "|0", Registry_StepRows, 2, FALSE)'
-    # Land on the row AFTER the latest noted step — i.e. the next un-noted
-    # line to execute. Falls back to step 0 (frame entry) when no notes
-    # have been written yet.
-    return f"IFERROR({last_note_row} + 1, {entry_row})"
+    parked = f"INDEX(CallStack_parked_at, {idx})"
+    parked_row = (f'VLOOKUP({active_irep} & "|" & {parked}, '
+                  f"Registry_StepRows, 2, FALSE)")
+    # Notes win once this activation has any (normal stepping). With no
+    # notes it's either a just-prepped fresh frame (parked blank → entry)
+    # or a frame that just got control back from a callee whose prep wiped
+    # the shared notes (parked set → that step).
+    return (
+        f"IFERROR({last_note_row} + 1, "
+        f'IF({parked}<>"", IFERROR({parked_row}, {entry_row}), {entry_row}))'
+    )
 
 
 def _active_frame_sheet_expr():
@@ -1618,12 +1651,15 @@ def define_nav_back_active_frame(wb):
     # OFFSET into the active frame's sheet at the target row, returning a
     # single cell in that sheet's Value column. The Value column shifts when
     # raw opcode columns are hidden, so `_Registry` carries it per irep sheet.
-    formula = (
+    offset = (
         f'OFFSET('
         f'INDIRECT("\'" & {_active_frame_sheet_expr()} & "\'!A1"), '
         f'{_active_frame_target_row_expr()} - 1, '
         f'{_active_frame_value_col_expr()} - 1, 1, 1)'
     )
+    # Not-ready frame → the _prep sheet (clear stale notes, set ready);
+    # ready frame → its real target row.
+    formula = f'IF({_active_frame_ready_expr()}="", Nav_prep_landing, {offset})'
     define_workbook_name(wb, "Nav_back_active_frame", formula)
 
 
@@ -1730,12 +1766,17 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
                          f"{cs_sheet}!$E${cs_first}:$E${cs_last}")
     define_workbook_name(wb, "CallStack_return_into",
                          f"{cs_sheet}!$F${cs_first}:$F${cs_last}")
+    define_workbook_name(wb, "CallStack_ready",
+                         f"{cs_sheet}!$G${cs_first}:$G${cs_last}")
     define_workbook_name(wb, "CallStack_first_data_row",
                          str(cs_first))
+    # B:G of the active row — frame_id..ready. Deleting the ▶ row therefore
+    # also clears `ready` so a reused stack slot can't look pre-prepped.
+    # resume_link (col H) stays outside so its per-row formula survives.
     define_workbook_name(
         wb, "CallStack_active_data_cells",
         f"OFFSET({cs_sheet}!$B${cs_first}, "
-        f"MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0) - 1, 0, 1, 5)"
+        f"MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0) - 1, 0, 1, 6)"
     )
 
     reg_sheet = quote_sheet(registry_meta["sheet_name"])
@@ -1876,15 +1917,18 @@ def define_callstack_row_nav_names(wb, callstack_meta):
     for r in range(callstack_meta["first_data_row"], callstack_meta["last_data_row"] + 1):
         irep_ref = f"{cs_sheet}!$C${r}"
         parked_ref = f"{cs_sheet}!$E${r}"
+        ready_ref = f"{cs_sheet}!$G${r}"
         active_sheet_expr = f"VLOOKUP({irep_ref}, Registry_IREPs, 2, FALSE)"
         value_col_expr = f"VLOOKUP({irep_ref}, Registry_IREPs, 6, FALSE)"
         entry_row = f'VLOOKUP({irep_ref} & "|0", Registry_StepRows, 2, FALSE)'
         parked_row = f'VLOOKUP({irep_ref} & "|" & {parked_ref}, Registry_StepRows, 2, FALSE)'
         target_row = f'IF({parked_ref}="", {entry_row}, {parked_row})'
-        formula = (
+        offset = (
             f'OFFSET(INDIRECT("\'" & {active_sheet_expr} & "\'!A1"), '
             f'{target_row} - 1, {value_col_expr} - 1, 1, 1)'
         )
+        # A frame not yet marked ready routes to _prep first.
+        formula = f'IF({ready_ref}="", Nav_prep_landing, {offset})'
         define_workbook_name(wb, f"Nav_callstack_row{r}", formula)
 
 
@@ -1904,10 +1948,10 @@ def wire_callstack_formulas(wb, callstack_meta):
             f' IF(E{r}="", "→ frame entry (" & C{r} & ")", "→ step " & E{r})), ""),'
             f' "ERROR"))'
         )
-        ws.cell(row=r, column=7).value = formula
+        ws.cell(row=r, column=8).value = formula
 
     ws.conditional_formatting.add(
-        f"G{first}:G{last}",
+        f"H{first}:H{last}",
         CellIsRule(
             operator="equal",
             formula=['"ERROR"'],
@@ -1985,6 +2029,116 @@ def build_done_sheet(wb, taken_names):
     return ws.title
 
 
+def build_prep_sheet(wb, taken_names):
+    """One shared sheet every freshly-pushed frame visits once before it
+    runs. A recursive irep shares a single sheet across many live frames;
+    its notes column can't track them, so on (re-)entry the stale notes of
+    the prior activation must be cleared. Doing that on the irep sheet
+    itself fights that sheet's own navigation (infinite loop); doing it
+    here, off to the side, with a per-frame `ready` bit on CallStack, is
+    linear and terminating: not ready → come here, clear notes, set ready,
+    leave; ready → never come back for that frame."""
+    title = safe_sheet_name("_prep", taken_names)
+    ws = wb.create_sheet(title=title)
+    ws.sheet_view.showGridLines = False
+    ws.column_dimensions["A"].width = 96
+    ws.column_dimensions["B"].width = 14
+    ws.column_dimensions["C"].width = 26
+
+    active_irep = _active_frame_irep_expr()
+    notes_range_expr = f"VLOOKUP({active_irep}, Registry_IREPs, 5, FALSE)"
+    notes_indirect = f"INDIRECT({notes_range_expr})"
+    notes_empty = (
+        f'NOT(ISNUMBER(LOOKUP(2, 1/({notes_indirect}<>""), '
+        f"ROW({notes_indirect}))))"
+    )
+    ready_set = f'{_active_frame_ready_expr()}<>""'
+    active_ready_cell = (
+        'INDIRECT("CallStack!G" & (MATCH(MAX(CallStack_frame_id), '
+        "CallStack_frame_id, 0) + CallStack_first_data_row - 1))"
+    )
+
+    define_workbook_name(wb, "Nav_prep_notes", notes_indirect)
+    define_workbook_name(wb, "Nav_prep_ready", active_ready_cell)
+
+    row = 1
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
+    style_cell(ws, row, 1, "Prep the sheet you're entering", font=TITLE_FONT)
+    row += 1
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
+    style_cell(
+        ws, row, 1,
+        "You're entering a frame for the first time. If this method is "
+        "already running further up the stack (recursion), its sheet still "
+        "shows that other call's notes — clear them, mark this frame ready, "
+        "then go run it. Do these in order.",
+        font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
+    )
+    ws.row_dimensions[row].height = 44
+    row += 1
+    write_table_header(ws, row, ["Step", "Value", "Link"])
+    row += 1
+
+    landing_row = row
+    p1 = (
+        f'=IF({notes_empty},'
+        f'"1. The sheet you are entering has no notes — continue ↓",'
+        f'"1. Select the Notes column of " & {active_irep} & '
+        f'" and press Delete (it shows another call\'s notes):")'
+    )
+    style_cell(ws, row, 1, p1, font=NORMAL_FONT, fill=OP_DELETE_FILL,
+               border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+    style_cell(ws, row, 2, "x", font=NORMAL_FONT, fill=OP_DELETE_FILL,
+               border=THIN_BORDER, alignment=CENTER)
+    style_cell(ws, row, 3,
+               '=IF(' + notes_empty + ', "", HYPERLINK("#Nav_prep_notes", '
+               '"→ select Notes to delete"))',
+               font=NORMAL_FONT, fill=OP_DELETE_FILL, border=THIN_BORDER,
+               alignment=WRAP_TOP_LEFT)
+    ws.conditional_formatting.add(
+        f"A{row}:C{row}",
+        FormulaRule(formula=[notes_empty], fill=OP_NAV_FILL, stopIfTrue=True),
+    )
+    ws.row_dimensions[row].height = 34
+    row += 1
+
+    p2 = (
+        f'=IF({ready_set},'
+        f'"2. This frame is already marked ready — continue ↓",'
+        f'"2. Put a checkmark in the active (▶) frame\'s ready cell on '
+        f'CallStack:")'
+    )
+    style_cell(ws, row, 1, p2, font=NORMAL_FONT, fill=OP_WRITE_FILL,
+               border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+    style_cell(ws, row, 2, "✓", font=NORMAL_FONT, fill=OP_WRITE_FILL,
+               border=THIN_BORDER, alignment=CENTER)
+    style_cell(ws, row, 3,
+               '=IF(' + ready_set + ', "", HYPERLINK("#Nav_prep_ready", '
+               '"→ ready cell (▶)"))',
+               font=NORMAL_FONT, fill=OP_WRITE_FILL, border=THIN_BORDER,
+               alignment=WRAP_TOP_LEFT)
+    ws.conditional_formatting.add(
+        f"A{row}:C{row}",
+        FormulaRule(formula=[ready_set], fill=OP_NAV_FILL, stopIfTrue=True),
+    )
+    ws.row_dimensions[row].height = 30
+    row += 1
+
+    style_cell(ws, row, 1, "3. Done — go run the frame:", font=NORMAL_FONT,
+               fill=OP_NAV_FILL, border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+    style_cell(ws, row, 2, "x", font=NORMAL_FONT, fill=OP_NAV_FILL,
+               border=THIN_BORDER, alignment=CENTER)
+    style_cell(ws, row, 3,
+               '=HYPERLINK("#Nav_back_active_frame", "→ go to the frame ▶")',
+               font=NORMAL_FONT, fill=OP_NAV_FILL, border=THIN_BORDER,
+               alignment=WRAP_TOP_LEFT)
+    ws.row_dimensions[row].height = 24
+
+    prep_q = quote_sheet(title)
+    define_workbook_name(wb, "Nav_prep_landing", f"{prep_q}!$A${landing_row}")
+    return {"sheet_name": title, "landing_row": landing_row}
+
+
 def main():
     data = json.load(sys.stdin)
     output_path = data["output_path"]
@@ -2029,6 +2183,7 @@ def main():
 
     stdout_meta = build_stdout_sheet(wb, taken_names, data.get("inputs") or [])
     done_sheet_name = build_done_sheet(wb, taken_names)
+    build_prep_sheet(wb, taken_names)
 
     define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta, stdout_meta)
     define_irep_editable_names(wb, irep_meta_list)
@@ -2059,7 +2214,7 @@ def restore_user_values(wb, source_path, irep_meta_list):
     targets = [
         ("VMStack",    [(5, 200, [3])]),
         ("ObjectHeap", [(5, 100, [1, 2, 3])]),
-        ("CallStack",  [(5, 100, [2, 3, 4, 5, 6])]),
+        ("CallStack",  [(5, 100, [2, 3, 4, 5, 6, 7])]),
         ("stdout",     [(4, 200, [1])]),
     ]
     for meta in irep_meta_list:

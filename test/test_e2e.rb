@@ -268,4 +268,68 @@ class TestE2E < Minitest::Test
       "with --no-raw-ops the register dirty column shifts to the hidden " \
       "column F, so the panel must sum $F$ instead of $G$")
   end
+
+  def test_recursion_prep_sheet_and_ready_gated_nav
+    src = File.join(@tmp_dir, "rec_e2e.rb")
+    out = File.join(@tmp_dir, "rec_e2e.xlsx")
+    File.write(src, <<~RUBY)
+      def factorial(n)
+        if n <= 1
+          1
+        else
+          n * factorial(n - 1)
+        end
+      end
+      puts factorial(5)
+    RUBY
+    begin
+      output, status = Open3.capture2e("ruby", BIN, "compile", src, "-o", out)
+      assert status.success?, "CLI failed compiling recursive program: #{output}"
+
+      workbook_xml, status = Open3.capture2("unzip", "-p", out, "xl/workbook.xml")
+      assert status.success?
+      full_xml, status = Open3.capture2("unzip", "-p", out)
+      assert status.success?
+
+      # Part A: irep registers anchor on the active frame, not first match.
+      assert_includes full_xml,
+        "INDEX(CallStack_base, IF(INDEX(CallStack_irep, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0))=",
+        "recursive irep registers must anchor on the active frame"
+
+      # _prep sheet exists.
+      assert_includes workbook_xml, %(name="_prep"), "workbook missing _prep sheet"
+
+      # Per-frame ready bit + prep nav targets are defined.
+      %w[CallStack_ready Nav_prep_landing Nav_prep_notes Nav_prep_ready].each do |name|
+        assert_match(/<definedName[^>]*name="#{Regexp.escape(name)}"/, workbook_xml,
+                     "workbook missing defined name #{name}")
+      end
+
+      # CallStack carries a `ready` column.
+      assert_includes full_xml, "<t>ready</t>", "CallStack must have a ready column"
+
+      # Back-link is ready-gated: not ready → _prep, else the frame.
+      nav_back = workbook_xml[/<definedName[^>]*name="Nav_back_active_frame"[^>]*>(.*?)<\/definedName>/m, 1]
+      refute_nil nav_back
+      assert_includes nav_back, "INDEX(CallStack_ready,",
+        "back-link must read the active frame's ready bit"
+      assert_includes nav_back, "Nav_prep_landing",
+        "back-link must route a not-ready frame to the prep sheet"
+
+      # Per-CallStack-row resume links are ready-gated too.
+      row_nav = workbook_xml.scan(/<definedName[^>]*name="Nav_callstack_row\d+"[^>]*>(.*?)<\/definedName>/m).flatten
+      refute_empty row_nav
+      assert(row_nav.all? { |v| v.include?("Nav_prep_landing") },
+        "every per-row resume link must route a not-ready frame to prep")
+
+      # Deleting the ▶ row must also clear `ready` (B:G = 6-wide selection),
+      # so a reused stack slot can't look pre-prepped.
+      adc = workbook_xml[/<definedName[^>]*name="CallStack_active_data_cells"[^>]*>(.*?)<\/definedName>/m, 1]
+      refute_nil adc
+      assert_includes adc, "0, 1, 6)", "active-row selection must span B:G (include ready)"
+    ensure
+      FileUtils.rm_f(src)
+      FileUtils.rm_f(out)
+    end
+  end
 end
