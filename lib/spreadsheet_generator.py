@@ -51,6 +51,13 @@ THIN_BORDER = Border(
     top=Side(style="thin"),
     bottom=Side(style="thin"),
 )
+# Thick gold border used by the recursion flush band's conditional format.
+# No other cell uses a colored/thick border, so "red fill + gold border"
+# reads as "mandatory, ignore what the notes column says" — distinct from a
+# routine delete (plain salmon fill) and from a purple skipped step.
+_GOLD_SIDE = Side(style="thick", color="FFC000")
+GOLD_BORDER = Border(left=_GOLD_SIDE, right=_GOLD_SIDE,
+                     top=_GOLD_SIDE, bottom=_GOLD_SIDE)
 WRAP_TOP = Alignment(wrap_text=True, vertical="top")
 WRAP_TOP_LEFT = Alignment(wrap_text=True, vertical="top", horizontal="left")
 CENTER = Alignment(horizontal="center", vertical="center")
@@ -205,7 +212,26 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
     style_cell(ws, row, 1, '=HYPERLINK("#CallStack!A1", "↑ jump to CallStack")', font=ITALIC_FONT)
     if total_cols >= 2:
         style_cell(ws, row, 2, '=HYPERLINK("#Overview!A1", "↑ Overview")', font=ITALIC_FONT)
-    row += 2
+    row += 1
+
+    # Flush flag (row 4): a per-sheet reset switch for recursion. When this
+    # irep has several live frames the single notes column can't track them
+    # all; on a fresh (re-)entry the flush band at the top of STEPS clears
+    # the notes for this activation. Setting this cell to 1 arms that band;
+    # the band clears the notes and then clears this cell again. The
+    # back-link reads it to route a flushing frame to the top.
+    safe = safe_defined_name(ws.title)
+    sheet_quoted = ws.title.replace("'", "''")
+    flush_flag_row = row
+    flush_flag_col = 2
+    style_cell(ws, row, 1, "flush flag →", font=ITALIC_FONT, alignment=WRAP_TOP_LEFT)
+    style_cell(ws, row, flush_flag_col, "", font=NORMAL_FONT, fill=YELLOW,
+               border=THIN_BORDER, alignment=CENTER)
+    flush_flag_ref = (
+        f"'{sheet_quoted}'!${get_column_letter(flush_flag_col)}${flush_flag_row}"
+    )
+    define_workbook_name(wb, f"Flush_{safe}", flush_flag_ref)
+    row += 1
 
     row, register_rows = write_registers(ws, row, frame, total_cols, hide_debug=hide_debug)
     latest_note_button_row = row
@@ -221,7 +247,7 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         sheet_quoted = ws.title.replace("'", "''")
         notes_range = f"'{sheet_quoted}'!${notes_letter}${steps_first_row}:${notes_letter}${steps_last_row}"
         last_note_row = f'LOOKUP(2, 1/({notes_range}<>""), ROW({notes_range}))'
-        safe = safe_defined_name(ws.title)
+        define_workbook_name(wb, f"Notes_{safe}", notes_range)
         nav_name = f"Latest_note_{safe}"
         define_workbook_name(
             wb, nav_name,
@@ -245,6 +271,10 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         "step_header_rows": step_header_rows,
         "pool_rows": pool_rows,
         "hide_debug": hide_debug,
+        "flush_flag_ref": flush_flag_ref,
+        "flush_flag_name": f"Flush_{safe}",
+        "notes_name": f"Notes_{safe}",
+        "safe": safe,
     }
 
 
@@ -958,6 +988,12 @@ def resolve_paste_placeholders(wb, ws, row, paste_cells, links_col, register_row
         elif val == "{{NAV_INITIAL}}":
             sheet_safe = safe_defined_name(ws.title)
             out.append(f'=HYPERLINK("#nav_{sheet_safe}_initial", "→ select Initial cells")')
+        elif val == "{{FLUSH:flaglink}}":
+            sheet_safe = safe_defined_name(ws.title)
+            out.append(f'=HYPERLINK("#Flush_{sheet_safe}", "→ flush flag")')
+        elif val == "{{FLUSH:noteslink}}":
+            sheet_safe = safe_defined_name(ws.title)
+            out.append(f'=HYPERLINK("#Notes_{sheet_safe}", "→ select Notes column")')
         else:
             m = NAV_REG_RE.match(val) if isinstance(val, str) else None
             if m:
@@ -1022,6 +1058,38 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
 
     sheet_safe = safe_defined_name(ws.title)
     initial_link = f'=HYPERLINK("#nav_{sheet_safe}_initial", "→ select Initial cells")'
+
+    # Recursion flush band — appended as sub-steps of frame entry. A
+    # recursive irep has many live frames sharing one notes column; on a
+    # fresh (re-)entry it still shows the previous activation's notes. This
+    # self-terminating 3-step state machine resets it. `flush_flag` is the
+    # row-4 switch (named `Flush_<sheet>`); `Notes_<sheet>` is this sheet's
+    # notes column over all steps.
+    FLAG = f"Flush_{sheet_safe}"
+    NOTES = f"Notes_{sheet_safe}"
+    # "Notes present" via the same <>""/LOOKUP(2,1/…) idiom Latest_note uses
+    # — COUNTA would over-count because every step's notes cell is written
+    # as "" (Excel counts "" as non-empty); this idiom only sees real notes
+    # and is @-injection-safe.
+    notes_present = f'ISNUMBER(LOOKUP(2,1/({NOTES}<>""),ROW({NOTES})))'
+    flush_set_skip = f"OR(NOT({notes_present}),NOT(ISBLANK({FLAG})))"
+    flush_clr_skip = f"ISBLANK({FLAG})"
+    flush_lines = [
+        (f'=IF({flush_set_skip},'
+         f'"0a. Notes are clean for this call — continue ↓",'
+         f'"0a. RECURSION RESET — stale notes from another call of this method '
+         f'are still showing. Set the flush flag to 1:")'
+         f'\t1\t{{{{FLUSH:flaglink}}}}\t{{{{FLUSH:set}}}}'),
+        (f'=IF({flush_clr_skip},'
+         f'"0b. Flush flag is clear — continue ↓",'
+         f'"0b. Select this entire Notes column and press Delete — do this '
+         f'even though the notes look done:")'
+         f'\t\t{{{{FLUSH:noteslink}}}}\t{{{{FLUSH:del}}}}'),
+        (f'=IF({flush_clr_skip},'
+         f'"0c. Flush flag is already clear — continue ↓",'
+         f'"0c. Clear the flush flag (delete the 1 you typed):")'
+         f'\t\t{{{{FLUSH:flaglink}}}}\t{{{{FLUSH:del}}}}'),
+    ]
     entry_step = {
         "num": 0,
         "addr": 0,
@@ -1029,7 +1097,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
         "body": (
             "Frame entry — page in this frame's registers. Copy the Initial column "
             "(gray, formula-driven) into the Editable column (yellow) for every "
-            f"register row.\t\t{initial_link}"
+            f"register row.\t\t{initial_link}\n" + "\n".join(flush_lines)
         ),
     }
     argc_col_letter = get_column_letter(argc_col)
@@ -1108,6 +1176,58 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
         cs_ctx_by_idx = callstack_newrow_ctx(sub_lines, row, value_col)
         for idx, sub in enumerate(sub_lines):
             sub_desc, sub_value, sub_paste = split_substep(sub)
+
+            # Recursion flush band sub-step. Its skip/active state is gated on
+            # the flush flag (not its own destination), so it bypasses the
+            # generic idempotent-skip path: purple when skipped, and a thick
+            # gold border ONLY when active so the user knows to act even
+            # though the notes column says this step is done.
+            flush_kind = ("set" if "{{FLUSH:set}}" in sub_paste
+                          else "del" if "{{FLUSH:del}}" in sub_paste else None)
+            if flush_kind:
+                skip_cond = flush_set_skip if flush_kind == "set" else flush_clr_skip
+                fill = OP_WRITE_FILL if flush_kind == "set" else OP_DELETE_FILL
+                link_paste = [p for p in sub_paste
+                              if p not in ("{{FLUSH:set}}", "{{FLUSH:del}}")]
+                style_cell(ws, row, 1, "↳", font=SMALL_FONT, fill=fill,
+                           border=THIN_BORDER, alignment=CENTER)
+                style_cell(ws, row, 2, "", font=ADDR_FONT, fill=GREY,
+                           border=THIN_BORDER, alignment=CENTER)
+                if show_raw_ops:
+                    style_cell(ws, row, 3, "", font=OP_FONT, fill=GREY,
+                               border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+                style_cell(ws, row, body_col, sub_desc, font=NORMAL_FONT,
+                           fill=fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+                style_cell(ws, row, value_col, step_value_cell(sub_value),
+                           font=NORMAL_FONT, fill=fill, border=THIN_BORDER,
+                           alignment=WRAP_TOP_LEFT)
+                style_cell(ws, row, notes_col, "", font=NORMAL_FONT, fill=fill,
+                           border=THIN_BORDER, alignment=CENTER)
+                style_cell(ws, row, spacer_col, "", fill=BLACK_FILL,
+                           border=THIN_BORDER)
+                resolved = resolve_paste_placeholders(
+                    ws.parent, ws, row, link_paste, links_col, register_rows)
+                for i, paste_val in enumerate(resolved):
+                    cell_val = "" if (hide_debug and i >= 1) else paste_val
+                    style_cell(ws, row, links_col + i, cell_val,
+                               font=NORMAL_FONT, fill=GREY if cell_val else None,
+                               border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+                # Purple (stopIfTrue) when skipped — reuses the idem-skip CF.
+                apply_idem_skip_cf(ws, row, body_col, notes_col, skip_cond)
+                # Gold border when active: only reached because the purple
+                # rule above did NOT stopIfTrue (skip_cond was FALSE).
+                bl = get_column_letter(body_col)
+                nl = get_column_letter(notes_col)
+                ws.conditional_formatting.add(
+                    f"A{row} {bl}{row}:{nl}{row}",
+                    FormulaRule(formula=[f"NOT({skip_cond})"],
+                                border=GOLD_BORDER, stopIfTrue=True),
+                )
+                idem_link_rows.append((row, skip_cond, len(resolved)))
+                ws.row_dimensions[row].height = max(20, 2 * 16 + 4)
+                row += 1
+                continue
+
             raw_sub_paste = list(sub_paste)
             sub_value, sub_paste = move_value_link_to_links_column(sub_value, sub_paste)
             sub_op_fill = classify_op_fill(sub_desc)
@@ -1349,7 +1469,7 @@ def build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list):
 
     style_cell(ws, row, 1, "IREPs", font=SECTION_FONT)
     row += 1
-    write_table_header(ws, row, ["irep_name", "sheet_name", "nregs", "steps_first_row", "notes_range", "value_col"])
+    write_table_header(ws, row, ["irep_name", "sheet_name", "nregs", "steps_first_row", "notes_range", "value_col", "flush_flag"])
     row += 1
     irep_table_first = row
     for meta in irep_meta_list:
@@ -1370,6 +1490,8 @@ def build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list):
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         style_cell(ws, row, 6, meta["value_col"], font=NORMAL_FONT,
                    border=THIN_BORDER, alignment=CENTER)
+        style_cell(ws, row, 7, meta.get("flush_flag_ref", ""), font=ADDR_FONT,
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         row += 1
     irep_table_last = row - 1
     row += 1
@@ -1584,24 +1706,46 @@ def _active_frame_irep_expr():
     # column is dense because RETURN deletes the row). If that top row's F
     # is still blank the frame is mid-construction, so fall back one row to
     # the caller. MAX(.., 1) floors at the main frame.
+    return f"INDEX(CallStack_irep, {_active_frame_idx_expr()})"
+
+
+def _active_frame_idx_expr():
+    # Positional index (within the CallStack named ranges) of the topmost
+    # frame whose construction is COMPLETE — see _active_frame_irep_expr for
+    # why column F (return_into_reg) is the "frame fully built" marker.
     top_idx = "COUNTA(CallStack_irep)"
     top_f = f"INDEX(CallStack_return_into, {top_idx})"
-    idx = f'IF({top_f}<>"", {top_idx}, MAX({top_idx} - 1, 1))'
-    return f"INDEX(CallStack_irep, {idx})"
+    return f'IF({top_f}<>"", {top_idx}, MAX({top_idx} - 1, 1))'
 
 
 def _active_frame_target_row_expr():
     active_irep = _active_frame_irep_expr()
+    idx = _active_frame_idx_expr()
     notes_range = f"VLOOKUP({active_irep}, Registry_IREPs, 5, FALSE)"
     last_note_row = (
         f'LOOKUP(2, 1/(INDIRECT({notes_range})<>""), '
         f'ROW(INDIRECT({notes_range})))'
     )
     entry_row = f'VLOOKUP({active_irep} & "|0", Registry_StepRows, 2, FALSE)'
-    # Land on the row AFTER the latest noted step — i.e. the next un-noted
-    # line to execute. Falls back to step 0 (frame entry) when no notes
-    # have been written yet.
-    return f"IFERROR({last_note_row} + 1, {entry_row})"
+    notes_target = f"IFERROR({last_note_row} + 1, {entry_row})"
+    # Active frame's flush flag (Registry col 7 = absolute ref to the
+    # row-4 switch on that sheet) and its parked step.
+    flag = f"INDIRECT(VLOOKUP({active_irep}, Registry_IREPs, 7, FALSE))"
+    parked = f"INDEX(CallStack_parked_at, {idx})"
+    parked_row = (f'VLOOKUP({active_irep} & "|" & {parked}, '
+                  f"Registry_StepRows, 2, FALSE)")
+    # Priority. A recursive sheet's notes column can't track several live
+    # activations, so the notes heuristic is only valid for the active,
+    # in-progress frame that hasn't sent yet:
+    #   1. flush flag set  → frame entry (top), where the flush band lives.
+    #   2. parked_at_step  → that step (a frame that just got control back
+    #      from a callee; survives even after a child wiped the notes).
+    #   3. else            → notes heuristic (row after the last noted step).
+    return (
+        f'IF({flag}<>"", {entry_row}, '
+        f'IF({parked}<>"", IFERROR({parked_row}, {notes_target}), '
+        f"{notes_target}))"
+    )
 
 
 def _active_frame_sheet_expr():
@@ -1743,7 +1887,7 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
     reg_last = registry_meta["irep_table_last"]
     if reg_last >= reg_first:
         define_workbook_name(wb, "Registry_IREPs",
-                             f"{reg_sheet}!$A${reg_first}:$F${reg_last}")
+                             f"{reg_sheet}!$A${reg_first}:$G${reg_last}")
 
     sr_first = registry_meta.get("step_rows_first")
     sr_last = registry_meta.get("step_rows_last")
