@@ -216,22 +216,12 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
     steps_first_row, step_header_rows, row, steps_last_row, notes_col, value_col = write_steps(
         ws, row, frame, show_raw_ops, register_rows, hide_debug=hide_debug)
 
-    if steps_first_row and steps_last_row and notes_col:
-        notes_letter = get_column_letter(notes_col)
-        sheet_quoted = ws.title.replace("'", "''")
-        notes_range = f"'{sheet_quoted}'!${notes_letter}${steps_first_row}:${notes_letter}${steps_last_row}"
-        last_note_row = f'LOOKUP(2, 1/({notes_range}<>""), ROW({notes_range}))'
-        safe = safe_defined_name(ws.title)
-        nav_name = f"Latest_note_{safe}"
-        define_workbook_name(
-            wb, nav_name,
-            f"OFFSET('{sheet_quoted}'!$A$1, IFERROR({last_note_row} + 1, {steps_first_row}) - 1, {value_col - 1}, 1, 1)",
-        )
-        latest_link = (
-            f'=IFERROR(HYPERLINK("#{nav_name}", "↩ jump to next un-noted step"), '
-            f'"(no notes yet)")'
-        )
-        place_link_button(ws, latest_note_button_row, end_col=total_cols, formula=latest_link)
+    # Every sheet's "back" affordance must behave identically: route through
+    # the ready-gated Nav_back_active_frame (not-ready frame → _prep, else
+    # the active frame's next step). A per-sheet notes-only jump here would
+    # ignore `ready` and loop a freshly-pushed recursive frame on its
+    # ancestor's stale notes.
+    place_back_button(ws, latest_note_button_row, end_col=total_cols)
 
     return {
         "sheet_name": sheet_name,
