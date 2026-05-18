@@ -16,6 +16,10 @@ For your own scratch files (test scripts, sample programs, debug artifacts) use 
 
 Runtime code (anything shipped in `lib/` or `bin/`) should use the system temp dir via `Tempfile.new` or `Dir.tmpdir`. The sandbox maps `TMPDIR` to a writable location, so this works fine in dev too.
 
+## Running tests
+
+Run the test suite **unsandboxed**. `test/test_cli.rb` drives the CLI through a real pseudo-terminal (`PTY.spawn`), and the sandbox blocks PTY allocation — sandboxed runs fail with `RuntimeError: can't get Master/Slave device`, which is an environment artifact, not a real failure. Run each file with `ruby -Itest -Ilib test/test_<name>.rb` (disable the sandbox), and treat a sandboxed `test_cli` error as inconclusive rather than a regression.
+
 ## Excel formula trap: implicit `@` injection
 
 openpyxl writes formulas in legacy mode without the dynamic-array flag. When Excel loads a workbook and sees a formula whose shape *could* return an array, it silently injects `@` (the implicit-intersection operator) in front of range references and named-range names, which collapses them to a single cell and breaks the formula. `IFERROR` swallows the error and you see a fallback string instead of a real value, which makes the bug very hard to diagnose.

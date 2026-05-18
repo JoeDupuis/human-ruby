@@ -21,6 +21,16 @@ module Opcodes
 
       lines = []
       step = start_step
+      if %i[self super].include?(receiver_kind)
+        # mruby's OP_SSEND/SSEND0/SSENDB/SUPER all run `regs[a] = regs[0]`
+        # before dispatching: the receiver slot R[a] (which the callee's R0
+        # aliases via base_offset) must be seeded with `self`. Without this
+        # step the callee frame's R0 holds whatever junk was in R[a], so any
+        # use of `self` inside the callee — ivars, self-sends, recursion —
+        # reads garbage.
+        lines << "#{step}. Set #{dest} to `self` (the receiver — copy R0):\t=Editable_R0\t{{NAV_REG:#{dest}}}"
+        step += 1
+      end
       lines << "#{step}. Switch to CallStack and set these on the row marked ▶:\t\t{{SELECT_VALUES}}\t{{NAV_CS_PARKED}}\t#{next_step}\t#{dest}"
       lines << "#{step}a. parked_at_step (column E):\t#{next_step}\t{{NAV_CS_PARKED}}"
       lines << "#{step}b. return_into_reg (column F):\t#{dest}\t{{NAV_CS_RETURN}}"

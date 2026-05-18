@@ -168,6 +168,36 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "ObjectHeap_lookup_key"
   end
 
+  def test_ssend_seeds_receiver_register_with_self
+    # mruby's OP_SSEND does `regs[a] = regs[0]` before the send; the callee's
+    # R0 aliases the caller's R[a], so the ritual must seed R[a] with self.
+    body = render("SSEND", ["R4", ":factorial", "n=1"])
+    first = body.lines.map(&:rstrip).reject(&:empty?).first
+    assert_equal "1. Set R4 to `self` (the receiver — copy R0):\t=Editable_R0\t{{NAV_REG:R4}}", first
+    # The CallStack push must now come after the receiver-seed step.
+    assert_includes body, "2. Switch to CallStack and set these on the row marked ▶:"
+  end
+
+  def test_ssend0_and_ssendb_and_super_seed_receiver_register
+    %w[SSEND0 SSENDB].each do |op|
+      args = op == "SSEND0" ? ["R4", ":foo"] : ["R4", ":foo", "n=1"]
+      body = render(op, args)
+      assert_includes body, "1. Set R4 to `self` (the receiver — copy R0):\t=Editable_R0\t{{NAV_REG:R4}}",
+                      "#{op} must seed R[a] with self"
+    end
+    body = render("SUPER", ["R4", "n=1"])
+    assert_includes body, "1. Set R4 to `self` (the receiver — copy R0):\t=Editable_R0\t{{NAV_REG:R4}}"
+  end
+
+  def test_explicit_send_does_not_seed_receiver_from_self
+    # SEND's receiver is already in R[a] from prior bytecode — mruby does NOT
+    # copy self, so the ritual must not add the seed step.
+    body = render("SEND", ["R4", ":foo", "n=1"])
+    refute_includes body, "to `self` (the receiver — copy R0)"
+    first = body.lines.map(&:rstrip).reject(&:empty?).first
+    assert_includes first, "1. Switch to CallStack"
+  end
+
   def test_string_renders_pool_formula_by_default
     assert_equal "Set R4 to:\t=Pool_L0\t{{NAV_REG:R4}}", render("STRING", ["R4", "L[0]"])
   end
