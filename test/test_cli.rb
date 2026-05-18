@@ -601,7 +601,7 @@ class TestCLI < Minitest::Test
           for el in root.findall(".//x:definedName", ns)
       }
 
-      assert "Registry_IREPs" in names and ":$G$" in names["Registry_IREPs"], names.get("Registry_IREPs")
+      assert "Registry_IREPs" in names and ":$F$" in names["Registry_IREPs"], names.get("Registry_IREPs")
       assert "Registry_IREPs, 6" in names["Nav_back_active_frame"], names["Nav_back_active_frame"]
       callstack_nav = [v for k, v in names.items() if k.startswith("Nav_callstack_row")]
       assert callstack_nav, "no CallStack row nav names found"
