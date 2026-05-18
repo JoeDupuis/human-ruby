@@ -63,11 +63,34 @@ class TestOpcodes < Minitest::Test
     assert_equal "", parts[1]
     assert_equal "{{SELECT_VALUES}}", parts[2]
     assert_equal "{{NAV_CS_NEXT}}", parts[3]
-    assert_match(/\AINDEX\(CallStack_frame_id/, parts[4].sub(/\A=/, ""))
+    # New frame anchors on the caller = the active (max-frame_id) row,
+    # not the first same-irep frame, so recursion descends correctly.
+    assert_match(/\AINDEX\(CallStack_frame_id, MATCH\(MAX\(CallStack_frame_id\)/, parts[4].sub(/\A=/, ""))
     assert_match(/\A=IFERROR/, parts[5])
-    assert_match(/\AINDEX\(CallStack_base/, parts[6].sub(/\A=/, ""))
+    assert_match(/\AINDEX\(CallStack_base, MATCH\(MAX\(CallStack_frame_id\)/, parts[6].sub(/\A=/, ""))
     assert_equal "", parts[7]
     assert_equal "R5", parts[8]
+  end
+
+  def test_recursive_send_anchors_new_frame_on_caller_row_above
+    # Regression: the push used MATCH(irep, CallStack_irep, 0) (first
+    # same-irep frame), so recursion could not descend past depth 2 and
+    # the deeper return never materialised (#VALUE! at the post-return op).
+    # The new frame must anchor on the caller = the row directly above.
+    %w[SSEND SEND SUPER].each do |op|
+      args = op == "SUPER" ? ["R4", "n=0"] : ["R4", ":factorial", "n=1"]
+      body = render(op, args)
+      fid = body.lines.find { |l| l.start_with?(/\d+\. frame_id:/) || l.include?("frame_id:") }
+      base = body.lines.find { |l| l.include?("base_offset:") }
+      refute_nil fid, "#{op}: no frame_id step"
+      refute_nil base, "#{op}: no base_offset step"
+      assert_includes fid, '=INDEX(CallStack_frame_id, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)) + 1',
+        "#{op}: frame_id must come from the active (caller) frame"
+      assert_includes base, '=INDEX(CallStack_base, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)) +',
+        "#{op}: base_offset must come from the active (caller) frame"
+      refute_includes body, 'MATCH("factorial", CallStack_irep, 0)',
+        "#{op}: must not first-match the irep for the new frame"
+    end
   end
 
   def test_frame_push_writes_return_into_reg_last

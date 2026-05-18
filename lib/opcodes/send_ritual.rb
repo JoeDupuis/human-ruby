@@ -12,10 +12,21 @@ module Opcodes
       next_step = step_number ? step_number + 1 : "(this step + 1)"
       a = a_index_for(dest)
       irep_lookup = build_irep_lookup(receiver_kind, dest, method_sym)
-      caller_irep = irep_name.to_s.gsub('"', '""')
-      caller_match = %(MATCH("#{caller_irep}", CallStack_irep, 0))
+      # The caller is the active frame. Under recursion the same irep has
+      # several live frames, so MATCH(irep, CallStack_irep, 0) (first match)
+      # anchored every push on the OUTERMOST frame — recursion could never
+      # descend past depth 2 and the deeper return value never landed
+      # (→ #VALUE! at the post-return op). The active/caller frame at push
+      # time (before the new row exists) is the max-frame_id row. These
+      # value cells live on the *irep* sheet — evaluating MAX there is
+      # correct and non-circular, and also feeds the idempotent-skip. The
+      # user enters the resulting number into the new CallStack row.
+      caller_match = "MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)"
       caller_frame_id = "INDEX(CallStack_frame_id, #{caller_match})"
       caller_base = "INDEX(CallStack_base, #{caller_match})"
+      cs_caller_frame_id = caller_frame_id
+      cs_caller_base = caller_base
+      irep_caller_frame_id = caller_frame_id
 
       arity_n, arity_nk = arg_phrase[:arity]
 
@@ -36,19 +47,19 @@ module Opcodes
       lines << "#{step}b. return_into_reg (column F):\t#{dest}\t{{NAV_CS_RETURN}}"
       step += 1
 
-      pack_lines, step = build_kwarg_pack_lines(step, dest, arity_n, arity_nk, "#{caller_frame_id} + 1")
+      pack_lines, step = build_kwarg_pack_lines(step, dest, arity_n, arity_nk, "#{irep_caller_frame_id} + 1")
       lines.concat(pack_lines)
 
       vmstack_link = %{=HYPERLINK("#VMStack_returning", "→ select Returning cells")}
       lines << "#{step}. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack. This commits your pending edits.\t\t#{vmstack_link}"
       step += 1
-      lines << "#{step}. Switch back to CallStack. Append a new row at the bottom with these values:\t\t{{SELECT_VALUES}}\t{{NAV_CS_NEXT}}\t=#{caller_frame_id} + 1\t#{irep_lookup}\t=#{caller_base} + #{a}*8\t\t#{dest}"
+      lines << "#{step}. Switch back to CallStack. Append a new row at the bottom with these values:\t\t{{SELECT_VALUES}}\t{{NAV_CS_NEXT}}\t=#{cs_caller_frame_id} + 1\t#{irep_lookup}\t=#{cs_caller_base} + #{a}*8\t\t#{dest}"
       step += 1
-      lines << "#{step}. frame_id:\t=#{caller_frame_id} + 1\t{{NAV_CS_NEXT_B}}"
+      lines << "#{step}. frame_id:\t=#{cs_caller_frame_id} + 1\t{{NAV_CS_NEXT_B}}"
       step += 1
       lines << "#{step}. irep:\t#{irep_lookup}\t{{NAV_CS_NEXT_C}}"
       step += 1
-      lines << "#{step}. base_offset:\t=#{caller_base} + #{a}*8\t{{NAV_CS_NEXT_D}}"
+      lines << "#{step}. base_offset:\t=#{cs_caller_base} + #{a}*8\t{{NAV_CS_NEXT_D}}"
       step += 1
       lines << "#{step}. parked_at_step: clear this cell — it must stay empty (this becomes the active frame).\t\t{{NAV_CS_NEXT_E}}"
       step += 1

@@ -10,8 +10,12 @@ module Opcodes
 
       child_label = child_irep_name(args[1]) || args[1].to_s
 
-      caller_irep = irep_name.to_s.gsub('"', '""')
-      caller_match = %{MATCH("#{caller_irep}", CallStack_irep, 0)}
+      # Anchor the new frame on the caller = the active (max-frame_id) row
+      # at push time. MATCH(irep, ..., 0) (first same-irep frame) broke
+      # recursion/repeat. These cells live on the irep sheet so MAX is
+      # non-circular here; the user enters the resulting number into the
+      # new CallStack row.
+      caller_match = "MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)"
       caller_frame_id = "INDEX(CallStack_frame_id, #{caller_match})"
       caller_base = "INDEX(CallStack_base, #{caller_match})"
 
