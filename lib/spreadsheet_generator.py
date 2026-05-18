@@ -610,6 +610,25 @@ def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row,
             done = f'"{pfx}`R{n}` is already empty — continue to next step ↓"'
         return cond, f'=IF({cond},{done},"{orig}")'
 
+    low = desc.lower()
+    if "copy the initial column" in low or "copy the returning column" in low:
+        pm = re.match(r"^(\d+[a-z]?\.\s*)", desc.strip())
+        pfx = prefix_of(pm.group(1).strip() if pm else "")
+        orig = desc.replace('"', '""')
+        if "copy the initial column" in low:
+            if not register_rows:
+                return None
+            dl = get_column_letter(value_col + 2)  # register dirty-marker col
+            first, last = register_rows[0], register_rows[-1]
+            cond = f"SUM(${dl}${first}:${dl}${last})=0"
+            done = (f'"{pfx}Registers already match the Initial column '
+                    f'— continue to next step ↓"')
+        else:
+            cond = "SUM(VMStack_dirty)=0"
+            done = (f'"{pfx}VMStack is already in sync '
+                    f'— continue to next step ↓"')
+        return cond, f'=IF({cond},{done},"{orig}")'
+
     if _CLEAR_CELL_RE.search(desc):
         dest, _token = _nav_token_cell_expr(raw_paste)
         if dest:
@@ -955,6 +974,21 @@ def resolve_paste_placeholders(wb, ws, row, paste_cells, links_col, register_row
     return out
 
 
+def hide_links_when_skipped(ws, row, first_col, ncols, cond):
+    """When the row's idempotent-skip `cond` is TRUE the body goes purple but
+    the Links column keeps its blue-looking hyperlink — a user on a roll could
+    misread the purple as actionable and click it. Wrap each populated link
+    cell in `=IF(cond,"",<orig>)` so there is nothing to click on a skip."""
+    for c in range(first_col, first_col + ncols):
+        cell = ws.cell(row=row, column=c)
+        v = cell.value
+        if v is None or v == "":
+            continue
+        inner = v[1:] if isinstance(v, str) and v.startswith("=") \
+            else '"' + str(v).replace('"', '""') + '"'
+        cell.value = f'=IF({cond},"",{inner})'
+
+
 def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
     if show_raw_ops:
         body_col = 4
@@ -984,6 +1018,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
     row += 1
     steps_first_row = row
     step_header_rows = []
+    idem_link_rows = []
 
     sheet_safe = safe_defined_name(ws.title)
     initial_link = f'=HYPERLINK("#nav_{sheet_safe}_initial", "→ select Initial cells")'
@@ -1065,6 +1100,7 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
             )
         if header_idem:
             apply_idem_skip_cf(ws, row, body_col, notes_col, header_idem[0])
+            idem_link_rows.append((row, header_idem[0], len(header_paste)))
         ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(header_desc, body_col_chars) * 16 + 4)
         row += 1
 
@@ -1111,10 +1147,14 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
                 )
             if sub_idem:
                 apply_idem_skip_cf(ws, row, body_col, notes_col, sub_idem[0])
+                idem_link_rows.append((row, sub_idem[0], len(sub_paste)))
             ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(sub_desc, body_col_chars) * 16 + 4)
             row += 1
 
     resolve_step_link_placeholders(ws, value_col, links_col, steps_first_row, row, step_header_rows)
+
+    for idem_row, idem_cond, idem_ncols in idem_link_rows:
+        hide_links_when_skipped(ws, idem_row, links_col, idem_ncols, idem_cond)
 
     steps_last_row = row - 1
     return steps_first_row, step_header_rows, row + 1, steps_last_row, notes_col, value_col
