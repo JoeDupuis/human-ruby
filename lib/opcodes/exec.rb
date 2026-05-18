@@ -10,17 +10,18 @@ module Opcodes
 
       child_label = child_irep_name(args[1]) || args[1].to_s
 
-      # Anchor the new frame on the caller = the active (max-frame_id) row
-      # at push time. MATCH(irep, ..., 0) (first same-irep frame) broke
-      # recursion/repeat. These cells live on the irep sheet so MAX is
-      # non-circular here; the user enters the resulting number into the
-      # new CallStack row.
-      caller_match = "MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)"
-      caller_frame_id = "INDEX(CallStack_frame_id, #{caller_match})"
-      caller_base = "INDEX(CallStack_base, #{caller_match})"
+      # Anchor on the caller = the deepest *ready* frame (every frame is
+      # marked ready via _prep before it runs, so the new frame is the
+      # only not-ready one). MAX over the hidden `CallStack_ready_fid`
+      # helper column yields the caller and stays correct after the new
+      # frame_id is typed — immune to step ordering, non-circular on the
+      # irep sheet, classic single-range MAX (no MAXIFS #NAME?, no
+      # array/@-injection). The user types the shown number.
+      caller_fid = "MAX(CallStack_ready_fid)"
+      caller_row = "MATCH(#{caller_fid}, CallStack_frame_id, 0)"
 
-      new_frame_id = "=#{caller_frame_id} + 1"
-      new_base = "=#{caller_base} + #{a_n}*8"
+      new_frame_id = "=#{caller_fid} + 1"
+      new_base = "=INDEX(CallStack_base, #{caller_row}) + #{a_n}*8"
 
       child_key = child_label.to_s.gsub('"', '""')
       child_irep = %{"#{child_key}"}
@@ -36,9 +37,9 @@ module Opcodes
         1b. return_into_reg (column F):\t#{dest}\t{{NAV_CS_RETURN}}
         2. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack. This commits your pending edits.\t\t#{vmstack_link}
         3. Switch back to CallStack. Append a new row at the bottom with these values:\t\t{{SELECT_VALUES}}\t{{NAV_CS_NEXT}}\t#{new_frame_id}\t#{child_label}\t#{new_base}\t\t#{dest}
-        4. frame_id:\t#{new_frame_id}\t{{NAV_CS_NEXT_B}}
+        4. frame_id (last ready frame + 1 — type this number):\t#{new_frame_id}\t{{NAV_CS_NEXT_B}}
         5. irep:\t#{child_label}\t{{NAV_CS_NEXT_C}}
-        6. base_offset:\t#{new_base}\t{{NAV_CS_NEXT_D}}
+        6. base_offset (last ready frame's base + #{a_n}*8 — type this number):\t#{new_base}\t{{NAV_CS_NEXT_D}}
         7. parked_at_step: clear this cell — it must stay empty (this becomes the active frame).\t\t{{NAV_CS_NEXT_E}}
         8. return_into_reg:\t#{dest}\t{{NAV_CS_NEXT_F}}
         9. Click the link on the right to jump to the `#{child_label}` sheet. Begin at step 0 (frame entry).\t#{resume_link}

@@ -703,33 +703,12 @@ def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row,
     # unique, so no dupe edge). `cs_ctx` is the shared frame_id value cell
     # (from the group's `frame_id:` line). `frame_id:` flips once a row with
     # that id exists; the others flip when that row's column already matches.
-    cm = re.match(
-        r"^(?P<pfx>\d+[a-z]?\.\s*)?"
-        r"(?P<field>frame_id|irep|base_offset|return_into_reg):",
-        desc.strip(),
-    )
-    if cm and cs_ctx:
-        field = cm.group("field")
-        need = {
-            "frame_id": "{{NAV_CS_NEXT_B}}", "irep": "{{NAV_CS_NEXT_C}}",
-            "base_offset": "{{NAV_CS_NEXT_D}}",
-            "return_into_reg": "{{NAV_CS_NEXT_F}}",
-        }[field]
-        if need in raw_paste:
-            vcl = get_column_letter(value_col)
-            this_val = f"${vcl}${row}"
-            match = f"MATCH({cs_ctx}, CallStack_frame_id, 0)"
-            pfx = prefix_of((cm.group("pfx") or "").strip())
-            orig = desc.replace('"', '""')
-            if field == "frame_id":
-                cond = f"ISNUMBER({match})"
-            else:
-                rng = {"irep": "CallStack_irep", "base_offset": "CallStack_base",
-                       "return_into_reg": "CallStack_return_into"}[field]
-                cond = f"IFERROR({_val_eq(f'INDEX({rng}, {match})', this_val)},FALSE)"
-            done = (f'"{pfx}{field} already set on the new CallStack row '
-                    f'— continue to next step ↓"')
-            return cond, f'=IF({cond},{done},"{orig}")'
+    # The SEND/EXEC ritual's new-CallStack-row writes (frame_id, irep,
+    # base_offset, return_into_reg) are intentionally NOT idempotent. Their
+    # value cells now use a relative "row above" anchor that is only
+    # correct when evaluated in the destination CallStack row, so a skip
+    # condition derived from them on the irep sheet would misfire. The
+    # destination is also a moving (next-empty) row. Leave them plain.
 
     return None
 
@@ -1245,9 +1224,15 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
 
 def build_callstack_sheet(wb, taken_names, max_stack_depth):
     ws = wb.create_sheet(title=safe_sheet_name("CallStack", taken_names))
-    widths = {"A": 10, "B": 12, "C": 28, "D": 16, "E": 18, "F": 18, "G": 10, "H": 28}
+    widths = {"A": 10, "B": 12, "C": 28, "D": 16, "E": 18, "F": 18, "G": 10,
+              "H": 28, "I": 10}
     for col, w in widths.items():
         ws.column_dimensions[col].width = w
+    # I = ready_fid: a hidden, formula-driven helper (frame_id of ready
+    # frames only) so `MAX(CallStack_ready_fid)` yields the caller at push
+    # time. Classic single-range MAX — no MAXIFS (#NAME? via openpyxl), no
+    # array/@-injection.
+    ws.column_dimensions["I"].hidden = True
 
     row = 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=8)
@@ -1268,7 +1253,7 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
     write_table_header(
         ws, row,
         ["active", "frame_id", "irep", "base_offset", "parked_at_step",
-         "return_into_reg", "ready", "resume_link"],
+         "return_into_reg", "ready", "resume_link", "ready_fid"],
     )
     row += 1
     first_data_row = row
@@ -1305,6 +1290,8 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
                    border=THIN_BORDER, alignment=CENTER)
         style_cell(ws, row, 8, "", font=NORMAL_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, 9, f'=IF(G{row}<>"", B{row}, "")', font=NORMAL_FONT,
+                   fill=GREY, border=THIN_BORDER, alignment=CENTER)
         row += 1
 
     for _ in range(max(max_stack_depth - 1, 0)):
@@ -1317,6 +1304,8 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
                    border=THIN_BORDER, alignment=CENTER)
         style_cell(ws, row, 8, "", font=NORMAL_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, 9, f'=IF(G{row}<>"", B{row}, "")', font=NORMAL_FONT,
+                   fill=GREY, border=THIN_BORDER, alignment=CENTER)
         row += 1
     last_data_row = row - 1
 
@@ -1758,6 +1747,8 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
                          f"{cs_sheet}!$F${cs_first}:$F${cs_last}")
     define_workbook_name(wb, "CallStack_ready",
                          f"{cs_sheet}!$G${cs_first}:$G${cs_last}")
+    define_workbook_name(wb, "CallStack_ready_fid",
+                         f"{cs_sheet}!$I${cs_first}:$I${cs_last}")
     define_workbook_name(wb, "CallStack_first_data_row",
                          str(cs_first))
     # B:G of the active row — frame_id..ready. Deleting the ▶ row therefore

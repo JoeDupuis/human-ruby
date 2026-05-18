@@ -63,31 +63,32 @@ class TestOpcodes < Minitest::Test
     assert_equal "", parts[1]
     assert_equal "{{SELECT_VALUES}}", parts[2]
     assert_equal "{{NAV_CS_NEXT}}", parts[3]
-    # New frame anchors on the caller = the active (max-frame_id) row,
-    # not the first same-irep frame, so recursion descends correctly.
-    assert_match(/\AINDEX\(CallStack_frame_id, MATCH\(MAX\(CallStack_frame_id\)/, parts[4].sub(/\A=/, ""))
+    # New frame anchors on the caller = the CallStack row directly above
+    # (relative via the new cell's ROW()), recursion-correct at any depth
+    # and non-circular.
+    assert_equal '=MAX(CallStack_ready_fid) + 1', parts[4]
     assert_match(/\A=IFERROR/, parts[5])
-    assert_match(/\AINDEX\(CallStack_base, MATCH\(MAX\(CallStack_frame_id\)/, parts[6].sub(/\A=/, ""))
+    assert_equal '=INDEX(CallStack_base, MATCH(MAX(CallStack_ready_fid), CallStack_frame_id, 0)) + 5*8', parts[6]
     assert_equal "", parts[7]
     assert_equal "R5", parts[8]
   end
 
   def test_recursive_send_anchors_new_frame_on_caller_row_above
-    # Regression: the push used MATCH(irep, CallStack_irep, 0) (first
-    # same-irep frame), so recursion could not descend past depth 2 and
-    # the deeper return never materialised (#VALUE! at the post-return op).
-    # The new frame must anchor on the caller = the row directly above.
+    # Regression: the push must anchor the new frame on the caller = the
+    # deepest *ready* frame (MAXIFS over CallStack_ready). Earlier anchors
+    # (first same-irep frame; MAX(frame_id); ROW()-relative) each broke
+    # under recursion or had a wrong/garbled preview.
     %w[SSEND SEND SUPER].each do |op|
       args = op == "SUPER" ? ["R4", "n=0"] : ["R4", ":factorial", "n=1"]
       body = render(op, args)
-      fid = body.lines.find { |l| l.start_with?(/\d+\. frame_id:/) || l.include?("frame_id:") }
-      base = body.lines.find { |l| l.include?("base_offset:") }
+      fid = body.lines.find { |l| l.include?("frame_id (last ready") }
+      base = body.lines.find { |l| l.include?("base_offset (last ready") }
       refute_nil fid, "#{op}: no frame_id step"
       refute_nil base, "#{op}: no base_offset step"
-      assert_includes fid, '=INDEX(CallStack_frame_id, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)) + 1',
-        "#{op}: frame_id must come from the active (caller) frame"
-      assert_includes base, '=INDEX(CallStack_base, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)) +',
-        "#{op}: base_offset must come from the active (caller) frame"
+      assert_includes fid, '=MAX(CallStack_ready_fid) + 1',
+        "#{op}: frame_id must be (deepest ready frame) + 1"
+      assert_includes base, '=INDEX(CallStack_base, MATCH(MAX(CallStack_ready_fid), CallStack_frame_id, 0)) +',
+        "#{op}: base_offset must anchor on the deepest ready frame"
       refute_includes body, 'MATCH("factorial", CallStack_irep, 0)',
         "#{op}: must not first-match the irep for the new frame"
     end
@@ -148,9 +149,8 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "b. In column B (key), type:"
     assert_includes body, "c. In column C (value), type:"
     refute_includes body, "pack the 2 keyword pairs"
-    # obj_id uses caller_frame_id + 1 (new CallStack row hasn't been appended yet at pack time)
-    assert_includes body, '"kwargs_" & (INDEX(CallStack_frame_id'
-    assert_includes body, "+ 1)"
+    # obj_id uses (deepest ready frame) + 1 = the new frame's id
+    assert_includes body, '"kwargs_" & (MAX(CallStack_ready_fid) + 1)'
     assert_includes body, "=Editable_R3"
     assert_includes body, "=Editable_R6"
     assert_includes body, "Clear R3."

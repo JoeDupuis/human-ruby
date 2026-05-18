@@ -12,21 +12,21 @@ module Opcodes
       next_step = step_number ? step_number + 1 : "(this step + 1)"
       a = a_index_for(dest)
       irep_lookup = build_irep_lookup(receiver_kind, dest, method_sym)
-      # The caller is the active frame. Under recursion the same irep has
-      # several live frames, so MATCH(irep, CallStack_irep, 0) (first match)
-      # anchored every push on the OUTERMOST frame — recursion could never
-      # descend past depth 2 and the deeper return value never landed
-      # (→ #VALUE! at the post-return op). The active/caller frame at push
-      # time (before the new row exists) is the max-frame_id row. These
-      # value cells live on the *irep* sheet — evaluating MAX there is
-      # correct and non-circular, and also feeds the idempotent-skip. The
-      # user enters the resulting number into the new CallStack row.
-      caller_match = "MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)"
-      caller_frame_id = "INDEX(CallStack_frame_id, #{caller_match})"
-      caller_base = "INDEX(CallStack_base, #{caller_match})"
-      cs_caller_frame_id = caller_frame_id
-      cs_caller_base = caller_base
-      irep_caller_frame_id = caller_frame_id
+      # New-frame anchor: the caller is the deepest *ready* frame. Every
+      # frame is marked ready (via the _prep sheet) before it runs, so at
+      # SEND time the caller is ready and the brand-new frame is the only
+      # not-ready one. `CallStack_ready_fid` is a hidden helper column
+      # (= frame_id where ready, else ""), so MAX over it yields the
+      # caller's frame_id and STAYS correct after the new frame_id is
+      # typed (the new frame isn't ready yet → excluded) — immune to step
+      # ordering. Non-circular on the irep sheet; classic single-range MAX
+      # (no MAXIFS — openpyxl omits the _xlfn. prefix → #NAME?; no
+      # array/@-injection). The user enters the shown number.
+      caller_fid = "MAX(CallStack_ready_fid)"
+      caller_row = "MATCH(#{caller_fid}, CallStack_frame_id, 0)"
+      cs_caller_frame_id = caller_fid
+      cs_caller_base = "INDEX(CallStack_base, #{caller_row})"
+      irep_caller_frame_id = caller_fid
 
       arity_n, arity_nk = arg_phrase[:arity]
 
@@ -55,11 +55,11 @@ module Opcodes
       step += 1
       lines << "#{step}. Switch back to CallStack. Append a new row at the bottom with these values:\t\t{{SELECT_VALUES}}\t{{NAV_CS_NEXT}}\t=#{cs_caller_frame_id} + 1\t#{irep_lookup}\t=#{cs_caller_base} + #{a}*8\t\t#{dest}"
       step += 1
-      lines << "#{step}. frame_id:\t=#{cs_caller_frame_id} + 1\t{{NAV_CS_NEXT_B}}"
+      lines << "#{step}. frame_id (last ready frame + 1 — type this number):\t=#{cs_caller_frame_id} + 1\t{{NAV_CS_NEXT_B}}"
       step += 1
       lines << "#{step}. irep:\t#{irep_lookup}\t{{NAV_CS_NEXT_C}}"
       step += 1
-      lines << "#{step}. base_offset:\t=#{cs_caller_base} + #{a}*8\t{{NAV_CS_NEXT_D}}"
+      lines << "#{step}. base_offset (last ready frame's base + #{a}*8 — type this number):\t=#{cs_caller_base} + #{a}*8\t{{NAV_CS_NEXT_D}}"
       step += 1
       lines << "#{step}. parked_at_step: clear this cell — it must stay empty (this becomes the active frame).\t\t{{NAV_CS_NEXT_E}}"
       step += 1

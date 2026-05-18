@@ -438,26 +438,34 @@ class TestCLI < Minitest::Test
 
       desc_col = notes_col - 2
       links_col = notes_col + 3
+      # (frame_id / base_offset step wording carries a "(caller's ...)"
+      # hint now; irep / return_into_reg keep the bare "field:" form.)
+      detectors = {
+          "frame_id": "frame_id (last ready",
+          "irep": "irep:",
+          "base_offset": "base_offset (last ready",
+          "return_into_reg": "return_into_reg:",
+      }
       formulas = {}
       for r in range(1, ws.max_row + 1):
           desc = ws.cell(row=r, column=desc_col).value
           if not isinstance(desc, str):
               continue
-          for key in ("frame_id:", "irep:", "base_offset:", "return_into_reg:"):
-              if key in desc and "column" not in desc:
+          for key, needle in detectors.items():
+              if needle in desc and "column" not in desc:
                   formulas[key] = ws.cell(row=r, column=links_col).value
 
-      missing = [key for key in ("frame_id:", "irep:", "base_offset:", "return_into_reg:") if key not in formulas]
+      missing = [k for k in detectors if k not in formulas]
       assert not missing, f"missing CallStack field rows: {missing}"
 
-      assert "CallStack_first_data_row)" in formulas["frame_id:"], formulas["frame_id:"]
-      assert "CallStack_first_data_row)" in formulas["irep:"], formulas["irep:"]
-      assert "CallStack_first_data_row - 1)" not in formulas["frame_id:"], formulas["frame_id:"]
-      assert "CallStack_first_data_row - 1)" not in formulas["irep:"], formulas["irep:"]
-      assert "CallStack_first_data_row - 1)" in formulas["base_offset:"], formulas["base_offset:"]
-      assert "CallStack_first_data_row - 1)" in formulas["return_into_reg:"], formulas["return_into_reg:"]
-      print("base_link=" + formulas["base_offset:"])
-      print("return_link=" + formulas["return_into_reg:"])
+      assert "CallStack_first_data_row)" in formulas["frame_id"], formulas["frame_id"]
+      assert "CallStack_first_data_row)" in formulas["irep"], formulas["irep"]
+      assert "CallStack_first_data_row - 1)" not in formulas["frame_id"], formulas["frame_id"]
+      assert "CallStack_first_data_row - 1)" not in formulas["irep"], formulas["irep"]
+      assert "CallStack_first_data_row - 1)" in formulas["base_offset"], formulas["base_offset"]
+      assert "CallStack_first_data_row - 1)" in formulas["return_into_reg"], formulas["return_into_reg"]
+      print("base_link=" + formulas["base_offset"])
+      print("return_link=" + formulas["return_into_reg"])
     PY
 
     out, status = run_python(verify_script)
