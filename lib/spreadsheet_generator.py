@@ -1814,8 +1814,23 @@ def wire_irep_formulas(wb, irep_meta_list):
         ws = wb[meta["sheet_name"]]
         irep_name = meta["irep_name"]
         irep_lit = irep_name.replace('"', '""')
+        # Recursion: an irep can have several live CallStack frames at once.
+        # MATCH(irep, 0) always returns the *first* (outermost) frame, so the
+        # sheet would be permanently pinned to it and a deeper call's return
+        # value would never surface (→ #VALUE! at the post-return op). Anchor
+        # on the *active* frame (max frame_id) whenever the active frame's
+        # irep IS this sheet's irep — that is exactly the recursion case and
+        # the only time you read/write these registers. Fall back to
+        # first-match when this irep isn't active (so a parked non-recursive
+        # frame's registers stay viewable on its own sheet).
+        active_match = "MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0)"
+        first_match = f'MATCH("{irep_lit}", CallStack_irep, 0)'
+        cs_idx = (
+            f'IF(INDEX(CallStack_irep, {active_match})="{irep_lit}",'
+            f' {active_match}, {first_match})'
+        )
         for k, row in enumerate(meta["register_rows"]):
-            base_expr = f'INDEX(CallStack_base, MATCH("{irep_lit}", CallStack_irep, 0))'
+            base_expr = f'INDEX(CallStack_base, {cs_idx})'
             address_formula = f'=IFERROR({base_expr} + {k}*8, "")'
             initial_formula = (
                 f'=IFERROR(INDEX(VMStack_editable, ({base_expr} + {k}*8) / 8 + 1), "")'
