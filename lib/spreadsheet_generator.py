@@ -732,7 +732,8 @@ def value_is_navigation_link(value):
     if not isinstance(value, str):
         return False
     stripped = value.strip()
-    if _STEP_LINK_RE.match(stripped) or _STEP_LINK_IF_RE.match(stripped):
+    if (_STEP_LINK_RE.match(stripped) or _STEP_LINK_IF_RE.match(stripped)
+            or _NOTES_CLEAR_RE.match(stripped)):
         return True
     if stripped.startswith("{{NAV_") and stripped.endswith("}}"):
         return True
@@ -777,6 +778,7 @@ def resolve_reg_cell_placeholders(text, register_rows):
 
 _STEP_LINK_RE = re.compile(r"^\s*\{\{STEP_LINK:(\d+)\}\}\s*$")
 _STEP_LINK_IF_RE = re.compile(r"^\s*\{\{STEP_LINK_IF:(\w+):R(\d+):(\d+):(\d+)\}\}\s*$")
+_NOTES_CLEAR_RE = re.compile(r"^\s*\{\{NOTES_CLEAR:(\d+):(\d+)\}\}\s*$")
 
 
 def _falsy_test(reg_n):
@@ -792,14 +794,38 @@ def _nil_test(reg_n):
     return f'OR(ISBLANK(Editable_R{reg_n}), Editable_R{reg_n}="nil")'
 
 
-def resolve_step_link_placeholders(ws, value_col, link_col, first_row, last_row, step_header_rows):
+def resolve_step_link_placeholders(ws, value_col, link_col, first_row, last_row,
+                                   step_header_rows, notes_col=None):
     rows_by_num = {entry["num"]: entry["row"] for entry in step_header_rows}
+    all_header_rows = sorted(entry["row"] for entry in step_header_rows)
     sheet_name = ws.title.replace("'", "''")
     value_col_letter = get_column_letter(value_col)
     for r in range(first_row, last_row):
         cell = ws.cell(row=r, column=link_col)
         v = cell.value
         if not isinstance(v, str):
+            continue
+
+        mnc = _NOTES_CLEAR_RE.match(v)
+        if mnc and notes_col is not None:
+            from_num = int(mnc.group(1))
+            to_num = int(mnc.group(2))
+            lo = rows_by_num.get(from_num)
+            to_hdr = rows_by_num.get(to_num)
+            if lo is None or to_hdr is None:
+                cell.value = "(notes range unresolved)"
+                continue
+            # Cover every row of step `to_num` (its sub-rows too): up to the
+            # row just before the next step header, else the steps block end.
+            after = [hr for hr in all_header_rows if hr > to_hdr]
+            hi = (after[0] - 1) if after else (last_row - 1)
+            nl = get_column_letter(notes_col)
+            cell.value = (
+                f'=HYPERLINK("#\'{sheet_name}\'!{nl}{lo}:{nl}{hi}", '
+                f'"→ clear Notes (steps {from_num}–{to_num})")'
+            )
+            cell.fill = OP_DELETE_FILL
+            cell.font = STEP_JUMP_LINK_FONT
             continue
 
         m = _STEP_LINK_RE.match(v)
@@ -1120,7 +1146,8 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
             ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(sub_desc, body_col_chars) * 16 + 4)
             row += 1
 
-    resolve_step_link_placeholders(ws, value_col, links_col, steps_first_row, row, step_header_rows)
+    resolve_step_link_placeholders(ws, value_col, links_col, steps_first_row, row,
+                                   step_header_rows, notes_col=notes_col)
 
     for idem_row, idem_cond, idem_ncols in idem_link_rows:
         hide_links_when_skipped(ws, idem_row, links_col, idem_ncols, idem_cond)
@@ -1391,7 +1418,7 @@ def build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list):
     }
 
 
-def build_object_heap_sheet(wb, taken_names):
+def build_object_heap_sheet(wb, taken_names, extra_seed=None):
     ws = wb.create_sheet(title=safe_sheet_name("ObjectHeap", taken_names))
     widths = {"A": 14, "B": 18, "C": 32, "D": 18, "E": 18, "F": 16, "G": 22, "H": 22, "I": 14}
     for col, w in widths.items():
@@ -1444,6 +1471,9 @@ def build_object_heap_sheet(wb, taken_names):
         return f'=IFERROR(--MID(A{r}, 5, 99), 0)'
 
     seed = [("obj_0", "(role)", "main", "Object")]
+    for row_vals in (extra_seed or []):
+        seed.append(tuple(row_vals))
+    seed_start = row
     for tup in seed:
         for i, val in enumerate(tup):
             if i == 2:
@@ -1478,7 +1508,7 @@ def build_object_heap_sheet(wb, taken_names):
         )
         row += 1
 
-    first_data_row = row - 1
+    first_data_row = seed_start
     for _ in range(20):
         class_formula = (
             f'=IFERROR(IF(A{row}="", "",'
@@ -2156,7 +2186,8 @@ def main():
     uses_heap = bool(scan.get("uses_object_heap")) or bool(data.get("object_heap_used"))
     object_heap_meta = None
     if uses_heap:
-        object_heap_meta = build_object_heap_sheet(wb, taken_names)
+        object_heap_meta = build_object_heap_sheet(
+            wb, taken_names, data.get("builtin_heap_seed"))
 
     has_symbols = any(frame.get("symbols") for frame in data["frames"])
     if has_symbols:

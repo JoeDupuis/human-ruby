@@ -12,7 +12,7 @@ module Opcodes
     def render
       arity = [0, 0]
       receiver_phrase = "the value in #{args[0]}"
-      primitive = primitive_phrase(args[1], dest: args[0], receiver_phrase: receiver_phrase, arity: arity)
+      primitive = primitive_phrase(args[1], dest: args[0], receiver_phrase: receiver_phrase, arity: arity, receiver_reg: args[0])
       return primitive if primitive
 
       method_sym = args[1]

@@ -3,6 +3,7 @@ require "open3"
 
 class BytecodeParser
   MRBC_PATH = File.join(File.expand_path("../..", __dir__), "mruby", "bin", "mrbc")
+  CORE_PATH = File.join(__dir__, "core_methods.rb")
 
   def initialize(source_path, optimize: false)
     @source_path = source_path
@@ -10,19 +11,50 @@ class BytecodeParser
   end
 
   def parse
-    output = compile
+    parse_source(@source_path)
+  end
+
+  # Compile lib/core_methods.rb and return { "each" => <irep node>, ... }
+  # for the requested method names — the real mruby bytecode for each
+  # core method body, ready to be grafted into the program as a frame.
+  def self.core_method_ireps(names, optimize: false)
+    return {} if names.empty?
+    tree = new(CORE_PATH, optimize: optimize).parse
+    found = {}
+    collect_method_ireps(tree, found)
+    names.each_with_object({}) do |name, acc|
+      node = found[name.to_s]
+      raise "core method #{name.inspect} not found in #{CORE_PATH}" unless node
+      acc[name.to_s] = node
+    end
+  end
+
+  def self.collect_method_ireps(node, acc)
+    return unless node
+    node[:instructions].each do |inst|
+      next unless %w[TDEF SDEF].include?(inst[:op])
+      sym = inst[:args][1].to_s.sub(/^:/, "")
+      idx = inst[:args].last.to_s =~ /^I\[(\d+)\]$/ ? $1.to_i : nil
+      child = idx && node[:children][idx]
+      acc[sym] = child if child && !sym.empty?
+    end
+    node[:children].each { |c| collect_method_ireps(c, acc) }
+  end
+
+  private
+
+  def parse_source(path)
+    output = compile(path)
     irep_texts = extract_irep_sections(output)
     ireps = irep_texts.map { |text| parse_irep(text) }
     build_tree(ireps)
   end
 
-  private
-
-  def compile
+  def compile(path = @source_path)
     tmpfile = Tempfile.new(["mruby_out", ".mrb"])
     args = [MRBC_PATH, "--verbose"]
     args << "--no-optimize" unless @optimize
-    args.push("-o", tmpfile.path, @source_path)
+    args.push("-o", tmpfile.path, path)
     output, _status = Open3.capture2e(*args)
     tmpfile.close
     tmpfile.unlink

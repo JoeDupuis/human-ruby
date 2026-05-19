@@ -22,6 +22,7 @@ class SpreadsheetBridge
       frames: data[:frames],
       scan: serialize_scan(data[:scan]),
       object_heap_used: data[:object_heap_used],
+      builtin_heap_seed: data[:builtin_heap_seed] || [],
       inputs: @inputs,
       show_raw_ops: @show_raw_ops,
       hide_debug: @hide_debug,

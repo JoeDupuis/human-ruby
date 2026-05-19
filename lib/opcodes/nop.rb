@@ -4,7 +4,7 @@ module Opcodes
     description "No operation. Skip and move on to the next instruction."
 
     def render
-      "Do nothing. Move to the next instruction."
+      "No operation — nothing to do here. Continue with the next instruction."
     end
   end
 end

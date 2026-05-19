@@ -1,10 +1,14 @@
+require_relative "arith_ops"
+
 module Opcodes
   class Gt < Opcode
+    include ArithOps
+
     handles "GT"
     description "Compare R[a] > R[a+1]. Replace R[a] with true or false."
 
     def render
-      "Compare the value in #{args[0]} to the value in #{reg_at(args[0], 1)}. Set #{args[0]} to true if #{args[0]} is greater than #{reg_at(args[0], 1)}, false otherwise.\t\t{{NAV_REG:#{args[0]}}}"
+      compare_line(dest: args[0], rhs_reg: reg_at(args[0], 1), sym: ">", excel_op: ">")
     end
   end
 end

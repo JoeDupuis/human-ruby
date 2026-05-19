@@ -1,5 +1,9 @@
+require_relative "arith_ops"
+
 module Opcodes
   module SendPrimitives
+    include ArithOps
+
     PRIMITIVES = {
       "puts" => :render_puts,
       "print" => :render_print,
@@ -26,8 +30,12 @@ module Opcodes
       ">=" => :render_ge
     }.freeze
 
+    # NOTE: `each` is deliberately NOT short-circuited. Array#each is real
+    # Ruby (mruby/mrblib/array.rb) — it is stitched in as a real irep and
+    # dispatched through the normal SEND ritual + BLKCALL, so the human
+    # steps the genuine `while`/`yield` loop. The others stay primitives
+    # until they get the same treatment.
     ITERATION_PRIMITIVES = {
-      "each" => :render_each,
       "map" => :render_map,
       "collect" => :render_map,
       "select" => :render_select,
@@ -38,12 +46,12 @@ module Opcodes
       "detect" => :render_find
     }.freeze
 
-    def primitive_phrase(sym, dest:, receiver_phrase:, arity:, with_block: false)
+    def primitive_phrase(sym, dest:, receiver_phrase:, arity:, receiver_reg: nil, with_block: false)
       key = sym.to_s.sub(/^:/, "")
       table = with_block ? ITERATION_PRIMITIVES : PRIMITIVES
       name = table[key]
       return nil unless name
-      __send__(name, dest: dest, receiver_phrase: receiver_phrase, arity: arity)
+      __send__(name, dest: dest, receiver_phrase: receiver_phrase, arity: arity, receiver_reg: receiver_reg)
     end
 
     private
@@ -144,14 +152,31 @@ module Opcodes
       (alloc_lines + send_lines).join("\n")
     end
 
-    def render_length(dest:, receiver_phrase:, **)
-      "Count the items in #{receiver_phrase} (characters for a String, elements for an Array, key/value pairs for a Hash). Put the count in #{dest}.\t\t{{NAV_REG:#{dest}}}"
+    # Array length lives in the heap `length` row for the receiver's obj_id.
+    # If the receiver isn't a heap object (e.g. an inline String), the
+    # MATCH fails and IFERROR falls back to LEN — character count. Scalar
+    # INDEX/MATCH over a named range: @-injection safe.
+    def render_length(dest:, receiver_reg:, **)
+      unless receiver_reg
+        return "Count the items in the receiver. Put the count in #{dest}.\t\t{{NAV_REG:#{dest}}}"
+      end
+      r = receiver_reg.sub(/^R/, "")
+      heap = %{INDEX(ObjectHeap_value, MATCH(Editable_R#{r} & "|length", ObjectHeap_lookup_key, 0))}
+      formula = %{=IFERROR(#{heap}, LEN(Editable_R#{r}))}
+      "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
     end
 
-    def render_aref(dest:, receiver_phrase:, arity:, **)
+    # `arr[i]` reads the heap element row keyed by the index. Out-of-heap
+    # receivers (inline String) fall back to a 1-char MID. Scalar lookup.
+    def render_aref(dest:, receiver_phrase:, arity:, receiver_reg: nil, **)
       n, _ = arity
-      case n
-      when 1
+      idx = reg_at(dest, 1).sub(/^R/, "")
+      if n == 1 && receiver_reg
+        r = receiver_reg.sub(/^R/, "")
+        heap = %{INDEX(ObjectHeap_value, MATCH(Editable_R#{r} & "|" & Editable_R#{idx}, ObjectHeap_lookup_key, 0))}
+        formula = %{=IFERROR(#{heap}, MID(Editable_R#{r}, Editable_R#{idx} + 1, 1))}
+        "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
+      elsif n == 1
         "Look up index/key #{reg_at(dest, 1)} in #{receiver_phrase}. Put the value in #{dest}.\t\t{{NAV_REG:#{dest}}}"
       else
         "Look up #{receiver_phrase} using the args in #{reg_at(dest, 1)}..#{reg_at(dest, n)}. Put the value in #{dest}.\t\t{{NAV_REG:#{dest}}}"
@@ -204,32 +229,15 @@ module Opcodes
     def render_gt(dest:, **kwargs); render_compare(dest: dest, sym: ">", excel_op: ">"); end
     def render_ge(dest:, **kwargs); render_compare(dest: dest, sym: ">=", excel_op: ">="); end
 
+    # The operator-method forms (SEND :+, :==, …) share the exact formula
+    # builders the ADD/EQ/… opcodes use — one source of truth in ArithOps.
     def render_arith(dest:, sym:, excel_op:, function: false)
-      arg_reg = reg_at(dest, 1)
-      di = dest.sub(/^R/, "")
-      ai = arg_reg.sub(/^R/, "")
-      method_lit = ":#{sym}"
-      override = override_lookup(di, method_lit)
-      primitive = function ? "#{excel_op}(Editable_R#{di}, Editable_R#{ai})" \
-                           : "Editable_R#{di} #{excel_op} Editable_R#{ai}"
-      formula = "=IFERROR(#{override}, #{primitive})"
-      "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
+      rhs = reg_at(dest, 1).sub(/^R/, "")
+      arith_line(dest: dest, rhs_expr: "Editable_R#{rhs}", sym: sym, excel_op: excel_op, function: function)
     end
 
     def render_compare(dest:, sym:, excel_op:)
-      arg_reg = reg_at(dest, 1)
-      di = dest.sub(/^R/, "")
-      ai = arg_reg.sub(/^R/, "")
-      method_lit = ":#{sym}"
-      override = override_lookup(di, method_lit)
-      primitive = "IF(Editable_R#{di} #{excel_op} Editable_R#{ai}, \"true\", \"false\")"
-      formula = "=IFERROR(#{override}, #{primitive})"
-      "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
-    end
-
-    def override_lookup(dest_idx, method_lit)
-      key_lit = method_lit.gsub('"', '""')
-      "INDEX(ObjectHeap_value, MATCH(Editable_R#{dest_idx} & \"|#{key_lit}\", ObjectHeap_lookup_key, 0))"
+      compare_line(dest: dest, rhs_reg: reg_at(dest, 1), sym: sym, excel_op: excel_op)
     end
 
     def render_find(dest:, receiver_phrase:, **)

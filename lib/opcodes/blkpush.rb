@@ -1,10 +1,20 @@
 module Opcodes
   class Blkpush < Opcode
     handles "BLKPUSH"
-    description "Read the current frame's incoming block argument (the `&block` slot) into R[a]. The encoded byte breaks down as `m1:r:m2:d:lv` and tells the VM where in the locals layout to find the block."
+    description "Read the current frame's incoming block argument (the `&block` slot) into R[a]. The encoded byte breaks down as `m1:r:m2:kd` plus a closure level `lv`; the VM reads `R[1 + m1+r+m2+kd]` of the frame at that level."
 
     def render
-      "Read this frame's incoming block (the `&block`-style argument, located via the layout `#{args[1]}` = m1:r:m2:d:lv). Set #{args[0]} to that block.\t\t{{NAV_REG:#{args[0]}}}"
+      dest = args[0]
+      parts = args[1].to_s.split(":").map(&:to_i)
+      offset = parts.sum
+      lv = (@inst[:comment].to_s[/-?\d+/] || "0").to_i
+
+      if lv.zero?
+        src = "R#{1 + offset}"
+        "Set #{dest} to (this frame's block argument, #{src}):\t=Editable_R#{1 + offset}\t{{NAV_REG:#{dest}}}"
+      else
+        "Set #{dest} to the block argument of the frame #{lv} closure level(s) out (the `&block`-style slot, located via the layout #{args[1]}).\t\t{{NAV_REG:#{dest}}}"
+      end
     end
   end
 end

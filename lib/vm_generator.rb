@@ -1,19 +1,31 @@
 require "set"
 require_relative "opcodes/base"
+require_relative "bytecode_parser"
 Dir[File.join(__dir__, "opcodes", "*.rb")].each { |f| require f unless f.end_with?("base.rb") }
 
 class VmGenerator
-  HEAP_OPS = %w[GETIV SETIV CLASS MODULE METHOD OCLASS SCLASS SDEF TDEF DEF KARG KEY_P KEYEND HASH HASHADD HASHCAT].freeze
+  HEAP_OPS = %w[GETIV SETIV CLASS MODULE METHOD OCLASS SCLASS SDEF TDEF DEF KARG KEY_P KEYEND HASH HASHADD HASHCAT BLOCK LAMBDA].freeze
   STRING_OPS = %w[STRING STRCAT].freeze
   ARRAY_OPS = %w[ARRAY ARYCAT ARYPUSH ARYSPLAT ASET AREF APOST].freeze
   HASH_OPS = %w[HASH HASHADD HASHCAT].freeze
   SEND_OPS = %w[SEND SENDB SSEND SSENDB SEND0 SSEND0 SENDB0 SSENDB0 SUPER].freeze
 
+  # Core mrblib methods we faithfully step into. method name => the
+  # built-in class that owns it (and the irep/frame name we give it,
+  # which equals the method name). Compiled from lib/core_methods.rb and
+  # grafted in as real frames; the owning class is pre-seeded on the
+  # ObjectHeap so the normal SEND class-chain lookup resolves it.
+  CORE_STEPPED = {
+    "each" => { owner: "Array", irep: "each" }
+  }.freeze
+
   def initialize(irep_tree)
     @irep = irep_tree
     @frames = []
     @frame_id_by_irep = {}
+    @builtin_heap_seed = []
     walk(@irep, name: "main")
+    stitch_core_methods
     @scan = scan_program
   end
 
@@ -21,11 +33,42 @@ class VmGenerator
     {
       frames: @frames,
       scan: @scan,
-      object_heap_used: @scan[:uses_object_heap]
+      object_heap_used: @scan[:uses_object_heap],
+      builtin_heap_seed: @builtin_heap_seed
     }
   end
 
   private
+
+  # Find SEND-family calls in the (already-walked) user frames whose
+  # method is a stepped core method, compile those core bodies, graft
+  # each as a top-level frame, and pre-seed its owning built-in class
+  # on the ObjectHeap.
+  def stitch_core_methods
+    needed = []
+    @frames.each do |frame|
+      frame[:steps].each do |s|
+        next unless SEND_OPS.include?(s[:op])
+        sym = s[:signature].to_s.split(/\s+/)[2].to_s.sub(/^:/, "")
+        needed << sym if CORE_STEPPED.key?(sym) && !needed.include?(sym)
+      end
+    end
+    return if needed.empty?
+
+    ireps = BytecodeParser.core_method_ireps(needed)
+    seeded_classes = Set.new
+    needed.each do |name|
+      info = CORE_STEPPED[name]
+      walk(ireps[name], name: info[:irep])
+      owner = info[:owner]
+      class_obj = "obj_#{owner}"
+      unless seeded_classes.include?(owner)
+        @builtin_heap_seed << [class_obj, "name", owner, "Class"]
+        seeded_classes << owner
+      end
+      @builtin_heap_seed << [class_obj, ":#{name}", info[:irep], "Class"]
+    end
+  end
 
   def scan_program
     ivars = Set.new
@@ -64,7 +107,7 @@ class VmGenerator
       class_names: classes,
       max_nregs: max_nregs,
       total_ireps: @frames.length,
-      uses_object_heap: uses_heap,
+      uses_object_heap: uses_heap || uses_arrays,
       uses_strings: uses_strings,
       uses_arrays: uses_arrays,
       uses_hashes: uses_hashes
@@ -134,7 +177,7 @@ class VmGenerator
       }
       display_num += 1
 
-      if frame_changing_send?(inst)
+      if frame_changing?(inst)
         dest = inst[:args] && inst[:args][0]
         steps << {
           num: display_num,
@@ -161,9 +204,14 @@ class VmGenerator
     instructions.each do |inst|
       map[inst[:addr]] = num
       num += 1
-      num += 1 if frame_changing_send?(inst)
+      num += 1 if frame_changing?(inst)
     end
     map
+  end
+
+  def frame_changing?(inst)
+    return true if inst[:op] == "BLKCALL"
+    frame_changing_send?(inst)
   end
 
   BLOCK_SEND_OPS = %w[SENDB SSENDB SENDB0 SSENDB0].freeze

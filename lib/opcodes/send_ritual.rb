@@ -111,6 +111,15 @@ module Opcodes
     def irep_lookup_inner(kind, dest, method_sym)
       reg_a = a_index_for(dest)
       key_lit = method_sym.to_s.gsub('"', '""')
+
+      # BLKCALL: R[a] holds a Proc obj_id; its irep lives in the Proc's
+      # heap `irep` row. No class-chain walk — a Proc dispatches straight
+      # to its own body.
+      if kind == :block
+        recv = "Editable_R#{reg_a}"
+        return [recv, %{INDEX(ObjectHeap_value, MATCH(#{recv} & "|irep", ObjectHeap_lookup_key, 0))}]
+      end
+
       receiver = case kind
                  when :self then "Editable_R0"
                  when :explicit then "Editable_R#{reg_a}"

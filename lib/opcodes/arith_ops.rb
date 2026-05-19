@@ -1,0 +1,32 @@
+module Opcodes
+  # Shared formula builders for the arithmetic / comparison opcodes and
+  # their method-call twins (SEND :+, :==, ...). mruby's OP_MATH tries the
+  # fast numeric path and otherwise dispatches to the operator method, so
+  # every result is `=IFERROR(<operator override on the heap>, <numeric/
+  # text primitive>)`. The value lands in the register's value cell — the
+  # human copies a computed result, never does mental arithmetic.
+  module ArithOps
+    def operator_override_expr(dest_idx, sym)
+      key = ":#{sym}".gsub('"', '""')
+      %{INDEX(ObjectHeap_value, MATCH(Editable_R#{dest_idx} & "|#{key}", ObjectHeap_lookup_key, 0))}
+    end
+
+    # rhs_expr is an Excel expression for the right operand: a register
+    # (`Editable_R5`) for ADD/SUB/..., or an inline literal for ADDI/SUBI.
+    def arith_line(dest:, rhs_expr:, sym:, excel_op:, function: false)
+      di = dest.sub(/^R/, "")
+      override = operator_override_expr(di, sym)
+      primitive = function ? "#{excel_op}(Editable_R#{di}, #{rhs_expr})" \
+                           : "Editable_R#{di} #{excel_op} #{rhs_expr}"
+      "Set #{dest} to:\t=IFERROR(#{override}, #{primitive})\t{{NAV_REG:#{dest}}}"
+    end
+
+    def compare_line(dest:, rhs_reg:, sym:, excel_op:)
+      di = dest.sub(/^R/, "")
+      ai = rhs_reg.sub(/^R/, "")
+      override = operator_override_expr(di, sym)
+      primitive = %{IF(Editable_R#{di} #{excel_op} Editable_R#{ai}, "true", "false")}
+      "Set #{dest} to:\t=IFERROR(#{override}, #{primitive})\t{{NAV_REG:#{dest}}}"
+    end
+  end
+end

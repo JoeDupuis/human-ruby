@@ -270,6 +270,35 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "Set R3 to that Array"
   end
 
+  def test_array_packs_to_object_heap_when_step_known
+    body = render_with_context("ARRAY", ["R1", "3"], { display_num: 4 })
+    lines = body.lines.map(&:chomp)
+    assert_includes lines[0], "1. On ObjectHeap, in the first empty row, set the following values:"
+    assert_includes lines[0], "{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}"
+    assert_includes lines[0], '"ary_" & MAX(CallStack_frame_id) & "_" & 4'
+    # length row
+    assert_includes body, "1b. In column B (key), type:\tlength"
+    assert_includes body, "1c. In column C (value), type:\t3"
+    assert_includes body, "1d. In column D (class), type:\tArray"
+    # element rows keyed 0,1,2 from R1,R2,R3
+    assert_includes body, "2b. In column B (key), type:\t0"
+    assert_includes body, "2c. In column C (value), type:\t=Editable_R1"
+    assert_includes body, "3c. In column C (value), type:\t=Editable_R2"
+    assert_includes body, "4c. In column C (value), type:\t=Editable_R3"
+    # elements past the dest are cleared, then the array obj_id lands in R1
+    assert_includes body, "Clear R2."
+    assert_includes body, "Clear R3."
+    assert_match(/Set R1 to \(the array's obj_id\):\t="ary_" & MAX\(CallStack_frame_id\) & "_" & 4\t\{\{NAV_REG:R1\}\}/, body)
+  end
+
+  def test_array_empty_when_step_known
+    body = render_with_context("ARRAY", ["R1", "0"], { display_num: 4 })
+    assert_includes body, "1b. In column B (key), type:\tlength"
+    assert_includes body, "1c. In column C (value), type:\t0"
+    refute_includes body, "Clear R"
+    assert_includes body, "Set R1 to (the array's obj_id):"
+  end
+
   def test_hash_falls_back_to_descriptive_when_no_context
     body = render("HASH", ["R5", "2"])
     assert_includes body, "2 pair"
@@ -315,6 +344,25 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "Skip to step 4"
     assert_includes body, "{{STEP_LINK:4}}"
     refute_includes body, "address 010"
+  end
+
+  def test_jmp_forward_is_single_line
+    body = render_with_context("JMP", ["050"],
+                               { addr_to_step_num: { 50 => 20 }, display_num: 10 })
+    assert_equal "Skip to step 20.\t{{STEP_LINK:20}}", body
+  end
+
+  def test_jmp_backward_emits_notes_clear_loop_ritual
+    # target step (11) < current step (25) => loop back-edge: clear this
+    # iteration's Notes before jumping, scoped to steps 11-25.
+    body = render_with_context("JMP", ["028"],
+                               { addr_to_step_num: { 28 => 11 }, display_num: 25 })
+    lines = body.split("\n")
+    # The clear-notes IS the step (header line) — no throwaway preamble.
+    assert_includes lines[0], "backward jump"
+    assert_includes lines[0], "clear the notes column for this iteration's steps (11–25)"
+    assert_includes lines[0], "{{NOTES_CLEAR:11:25}}"
+    assert_equal "Jump back to step 11.\t{{STEP_LINK:11}}", lines[1]
   end
 
   def test_jmpif
@@ -467,19 +515,27 @@ class TestOpcodes < Minitest::Test
 
   def test_send_length
     body = render("SEND0", ["R5", ":length"])
-    assert_includes body, "Count the items"
-    assert_includes body, "Put the count in R5"
+    assert_equal "Set R5 to:\t=IFERROR(INDEX(ObjectHeap_value, MATCH(Editable_R5 & \"|length\", ObjectHeap_lookup_key, 0)), LEN(Editable_R5))\t{{NAV_REG:R5}}", body
   end
 
   def test_send_size_aliases_length
     body = render("SEND0", ["R5", ":size"])
-    assert_includes body, "Count the items"
+    assert_includes body, %{MATCH(Editable_R5 & "|length", ObjectHeap_lookup_key, 0)}
+  end
+
+  def test_ssend0_length_uses_self_receiver
+    body = render("SSEND0", ["R5", ":length"])
+    assert_includes body, %{MATCH(Editable_R0 & "|length", ObjectHeap_lookup_key, 0)}
   end
 
   def test_send_aref
     body = render("SEND", ["R5", ":[]", "n=1"])
-    assert_includes body, "Look up index/key R6 in the value in R5"
-    assert_includes body, "Put the value in R5"
+    assert_equal "Set R5 to:\t=IFERROR(INDEX(ObjectHeap_value, MATCH(Editable_R5 & \"|\" & Editable_R6, ObjectHeap_lookup_key, 0)), MID(Editable_R5, Editable_R6 + 1, 1))\t{{NAV_REG:R5}}", body
+  end
+
+  def test_ssend_aref_uses_self_receiver
+    body = render("SSEND", ["R5", ":[]", "n=1"])
+    assert_includes body, %{MATCH(Editable_R0 & "|" & Editable_R6, ObjectHeap_lookup_key, 0)}
   end
 
   def test_send_aset
@@ -494,10 +550,41 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "push for Array, concat for String"
   end
 
-  def test_sendb_each
+  def test_sendb_each_is_a_real_send_ritual
+    # `each` is no longer short-circuited: it dispatches through the
+    # normal SEND ritual, resolving Array#each's irep via the heap
+    # class-chain lookup.
     body = render("SENDB", ["R5", ":each", "n=0"])
-    assert_includes body, "For each item in the value in R5"
-    assert_includes body, "run the block with that item"
+    refute_includes body, "For each item"
+    assert_includes body, "Switch to CallStack and set these on the row marked ▶:"
+    assert_includes body, %{MATCH(Editable_R5 & "|:each", ObjectHeap_lookup_key, 0)}
+    assert_includes body, %{MATCH("Class|name|" & INDEX(ObjectHeap_class, MATCH(Editable_R5, ObjectHeap_obj_id, 0))}
+  end
+
+  def test_block_allocates_proc_on_heap
+    body = render_with_context("BLOCK", ["R2", "I[0]"],
+                               { display_num: 5,
+                                 children: [{ idx: 0, label: "block_0" }] })
+    assert_includes body, '"proc_" & MAX(CallStack_frame_id) & "_" & 5'
+    assert_includes body, "1c. In column C (value), type:\tproc"
+    assert_includes body, "2b. In column B (key), type:\tirep"
+    assert_includes body, "2c. In column C (value), type:\tblock_0"
+    assert_includes body, "3b. In column B (key), type:\tself"
+    assert_includes body, "3c. In column C (value), type:\t=Editable_R0"
+    assert_includes body, "In column B (key), type:\tclosure_fid"
+    assert_includes body, "Set R2 to (the Proc's obj_id):"
+  end
+
+  def test_blkpush_reads_frame_block_arg
+    body = render("BLKPUSH", ["R4", "0:0:0:0"])
+    assert_equal "Set R4 to (this frame's block argument, R1):\t=Editable_R1\t{{NAV_REG:R4}}", body
+  end
+
+  def test_blkcall_pushes_proc_irep_frame
+    body = render_with_context("BLKCALL", ["R4", "1"], { display_num: 19 })
+    assert_includes body, "Switch to CallStack and set these on the row marked ▶:"
+    assert_includes body, %{=IFERROR(INDEX(ObjectHeap_value, MATCH(Editable_R4 & "|irep", ObjectHeap_lookup_key, 0))}
+    assert_includes body, "base_offset (last ready frame's base + 4*8"
   end
 
   def test_sendb_map
