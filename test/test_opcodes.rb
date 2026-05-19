@@ -367,6 +367,24 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "MAX(CallStack_frame_id)"
   end
 
+  def test_return_clears_caller_notes_before_resuming
+    # The shared irep notes can't track several activations. _prep clears
+    # them on entry; RETURN must clear them on the way out too, or the
+    # resuming caller's back-link reads the just-returned callee's leftover
+    # notes instead of its parked position (recursion gets stuck).
+    body = render("RETURN", ["R3"])
+    lines = body.lines.map(&:rstrip)
+    clear_idx = lines.index { |l| l.include?("Clear the notes column of the sheet you're returning to") }
+    resume_idx = lines.index { |l| l.include?("Resume on step") || l.include?("Resume at frame entry") }
+    refute_nil clear_idx, "RETURN must have a notes-clear step"
+    refute_nil resume_idx, "RETURN must have a resume step"
+    assert clear_idx < resume_idx, "notes must be cleared BEFORE the resume jump"
+    assert_includes body, 'HYPERLINK("#Nav_prep_notes", "→ select Notes to delete")'
+    # Resume step renumbered to 5 (clear-notes is 4).
+    assert_includes body, "5. Resume on step"
+    refute_includes body, "4. Resume on step"
+  end
+
   def test_retnil
     body = render("RETNIL", [])
     assert_includes body, "Set R0 to:"

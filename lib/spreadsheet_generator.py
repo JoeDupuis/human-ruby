@@ -400,7 +400,7 @@ def split_substep(line):
 
 _OP_DELETE_PAT = re.compile(
     r"clear r\d|clear cells a, b, c of row|delete the row marked|"
-    r"clear this cell"
+    r"clear this cell|clear the notes column"
 )
 _OP_JUMP_PAT = re.compile(r"skip to step")
 _OP_NAV_PAT = re.compile(
