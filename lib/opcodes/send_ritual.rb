@@ -42,9 +42,13 @@ module Opcodes
         lines << "#{step}. Set #{dest} to `self` (the receiver — copy R0):\t=Editable_R0\t{{NAV_REG:#{dest}}}"
         step += 1
       end
-      lines << "#{step}. Switch to CallStack and set these on the row marked ▶:\t\t{{SELECT_VALUES}}\t{{NAV_CS_PARKED}}\t#{next_step}\t#{dest}"
+      # Helper cells laid out to match the ▶ row's E (parked_at), F
+      # (proc_id, left blank — main has none), G (return_into) so a
+      # paste covers E:G without writing into F. Without the blank, the
+      # second helper landed in F (proc_id) instead of G (return_into).
+      lines << "#{step}. Switch to CallStack and set these on the row marked ▶:\t\t{{SELECT_VALUES}}\t{{NAV_CS_PARKED}}\t#{next_step}\t\t#{dest}"
       lines << "#{step}a. parked_at_step (column E):\t#{next_step}\t{{NAV_CS_PARKED}}"
-      lines << "#{step}b. return_into_reg (column F):\t#{dest}\t{{NAV_CS_RETURN}}"
+      lines << "#{step}b. return_into_reg (column G):\t#{dest}\t{{NAV_CS_RETURN}}"
       step += 1
 
       pack_lines, step = build_kwarg_pack_lines(step, dest, arity_n, arity_nk, "#{irep_caller_frame_id} + 1")
@@ -53,7 +57,21 @@ module Opcodes
       vmstack_link = %{=HYPERLINK("#VMStack_returning", "→ select Returning cells")}
       lines << "#{step}. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack. This commits your pending edits.\t\t#{vmstack_link}"
       step += 1
-      lines << "#{step}. Switch back to CallStack. Append a new row at the bottom with these values:\t\t{{SELECT_VALUES}}\t{{NAV_CS_NEXT}}\t=#{cs_caller_frame_id} + 1\t#{irep_lookup}\t=#{cs_caller_base} + #{a}*8\t\t#{dest}"
+      # Inline helper cells laid out to match CallStack columns B..G:
+      #   B frame_id | C irep | D base | E parked(blank) | F proc_id |
+      #   G return_into
+      # SELECT_VALUES will highlight the full B..G range so a single paste
+      # fills the new row in one shot. Qualify Editable_R<n> with the
+      # irep sheet name — sheet-scoped names don't resolve when the
+      # formula is pasted into CallStack.
+      qual_for_inline = qualified_editable_ref
+      cs_proc_id_inline =
+        if receiver_kind == :block || method_sym.to_s == ":call"
+          "=#{qual_for_inline.call(a)}"
+        else
+          ""
+        end
+      lines << "#{step}. Switch back to CallStack. Append a new row at the bottom with these values:\t\t{{SELECT_VALUES}}\t{{NAV_CS_NEXT}}\t=#{cs_caller_frame_id} + 1\t#{irep_lookup}\t=#{cs_caller_base} + #{a}*8\t\t#{cs_proc_id_inline}\t#{dest}"
       step += 1
       lines << "#{step}. frame_id (last ready frame + 1 — type this number):\t=#{cs_caller_frame_id} + 1\t{{NAV_CS_NEXT_B}}"
       step += 1
@@ -63,7 +81,29 @@ module Opcodes
       step += 1
       lines << "#{step}. parked_at_step: clear this cell — it must stay empty (this becomes the active frame).\t\t{{NAV_CS_NEXT_E}}"
       step += 1
-      lines << "#{step}. return_into_reg:\t#{dest}\t{{NAV_CS_NEXT_F}}"
+      # proc_id: for BLKCALL the receiver IS the proc. For SEND :call we
+      # also pass the receiver — Proc#call dispatches like BLKCALL, and
+      # the new frame's GETUPVAR/SETUPVAR need to know which Proc is
+      # running. For other method calls there's no Proc obj_id on heap;
+      # leave blank.
+      proc_call = method_sym.to_s == ":call"
+      proc_id_value =
+        if receiver_kind == :block || proc_call
+          "=#{qual_for_inline.call(a)}"
+        else
+          ""
+        end
+      proc_id_label =
+        if receiver_kind == :block
+          "proc_id (the receiver in #{dest} is the Proc being called):"
+        elsif proc_call
+          "proc_id (the receiver in #{dest} is the Proc — assumes it IS a Proc; leave blank if it's a regular object with a `call` method):"
+        else
+          "proc_id (leave blank — no Proc obj_id for method calls):"
+        end
+      lines << "#{step}. #{proc_id_label}\t#{proc_id_value}\t{{NAV_CS_NEXT_F}}"
+      step += 1
+      lines << "#{step}. return_into_reg:\t#{dest}\t{{NAV_CS_NEXT_G}}"
 
       lines
     end
@@ -111,18 +151,24 @@ module Opcodes
     def irep_lookup_inner(kind, dest, method_sym)
       reg_a = a_index_for(dest)
       key_lit = method_sym.to_s.gsub('"', '""')
+      # Qualify Editable_R<n> with the irep sheet name. Editable_R<n> is
+      # sheet-scoped, and this formula is pasted into helper cells that
+      # then get bulk-copied into the new CallStack row — without the
+      # sheet prefix the reference doesn't resolve on CallStack and the
+      # whole IFERROR chain falls through to the not-found string.
+      qual = qualified_editable_ref
 
       # BLKCALL: R[a] holds a Proc obj_id; its irep lives in the Proc's
       # heap `irep` row. No class-chain walk — a Proc dispatches straight
       # to its own body.
       if kind == :block
-        recv = "Editable_R#{reg_a}"
+        recv = qual.call(reg_a)
         return [recv, %{INDEX(ObjectHeap_value, MATCH(#{recv} & "|irep", ObjectHeap_lookup_key, 0))}]
       end
 
       receiver = case kind
-                 when :self then "Editable_R0"
-                 when :explicit then "Editable_R#{reg_a}"
+                 when :self then qual.call(0)
+                 when :explicit then qual.call(reg_a)
                  end
       return nil unless receiver
 
@@ -139,6 +185,16 @@ module Opcodes
       via_class = "INDEX(ObjectHeap_value, MATCH(#{class_obj_id} & \"|#{key_lit}\", ObjectHeap_lookup_key, 0))"
 
       combined = "IFERROR(#{direct}, #{via_class})"
+
+      # Proc#call: `foo.call` compiles to a plain SEND :call, not BLKCALL.
+      # Procs have no `:call` method row on heap, so the lookups above
+      # fail. If the receiver is a Proc (has an `|irep` row), use that
+      # irep directly — same dispatch as BLKCALL.
+      if method_sym.to_s == ":call"
+        proc_irep = "INDEX(ObjectHeap_value, MATCH(#{receiver} & \"|irep\", ObjectHeap_lookup_key, 0))"
+        combined = "IFERROR(#{proc_irep}, #{combined})"
+      end
+
       [receiver, combined]
     end
 

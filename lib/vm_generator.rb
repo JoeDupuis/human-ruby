@@ -119,15 +119,44 @@ class VmGenerator
     frame_id = @frames.length
     @frame_id_by_irep[irep.object_id] = frame_id
 
-    @frames << build_frame(irep, name, frame_id)
+    # Resolve child names with global uniqueness BEFORE building this
+    # frame, so build_frame's children list and the recursive walk both
+    # use the same disambiguated names. Two child lambdas at idx 0 of
+    # their respective parents would both get "lambda_0" — colliding in
+    # the Registry and on ObjectHeap. The ~N suffix added here is what
+    # makes VLOOKUP("lambda_0~2", Registry_IREPs, ...) find the inner
+    # body instead of falling back to the outer.
+    child_labels = irep[:children].map.with_index do |_, idx|
+      unique_child_name(irep, idx, name)
+    end
+
+    @frames << build_frame(irep, name, frame_id, child_labels)
 
     irep[:children].each_with_index do |child, idx|
-      child_name = child_name_for(irep, idx, name)
-      walk(child, name: child_name)
+      walk(child, name: child_labels[idx])
     end
   end
 
-  def build_frame(irep, name, frame_id)
+  def unique_child_name(parent_irep, idx, parent_name)
+    raw = child_name_for(parent_irep, idx, parent_name)
+    @seen_irep_names ||= {}
+    if @seen_irep_names.key?(raw)
+      @seen_irep_names[raw] += 1
+      # Use a double underscore — `~` is what Excel's safe_sheet_name
+      # uses for duplicate-sheet auto-disambiguation, but `~` inside
+      # HYPERLINK URLs (`#'sheet'!cell`) and INDIRECT-built references
+      # has surfaced "Reference isn't valid" errors in some Excel
+      # builds. `__` is plain-ASCII safe everywhere.
+      "#{raw}__#{@seen_irep_names[raw]}"
+    else
+      @seen_irep_names[raw] = 1
+      raw
+    end
+  end
+
+  def build_frame(irep, name, frame_id, child_labels = nil)
+    child_labels ||= irep[:children].map.with_index { |_, idx| child_name_for(irep, idx, name) }
+    captured_slots = compute_captured_slots(irep)
     {
       id: frame_id,
       name: name,
@@ -136,13 +165,34 @@ class VmGenerator
       local_vars: irep[:local_vars],
       pool: irep[:pools],
       symbols: irep[:symbols] || [],
-      steps: build_steps(irep, irep_name: name),
-      children: irep[:children].map.with_index { |_, idx| { idx: idx, label: child_name_for(irep, idx, name) } }
+      captured_slots: captured_slots,
+      steps: build_steps(irep, irep_name: name, captured_slots: captured_slots, child_labels: child_labels),
+      children: child_labels.map.with_index { |label, idx| { idx: idx, label: label } }
     }
   end
 
-  def build_steps(irep, irep_name:)
-    children = irep[:children].map.with_index { |_, idx| { idx: idx, label: child_name_for(irep, idx, irep_name) } }
+  # Slots in this irep's locals that are referenced by direct-child
+  # closures via GETUPVAR/SETUPVAR at depth=0. These are the slots whose
+  # values must be snapshotted into an env on ObjectHeap at this frame's
+  # RETURN (so the captured Procs can keep reading/writing them after
+  # the frame is gone). MVP: depth=0 from direct children only.
+  def compute_captured_slots(parent_irep)
+    slots = []
+    parent_irep[:children].each do |child|
+      child[:instructions].each do |inst|
+        next unless ["GETUPVAR", "SETUPVAR"].include?(inst[:op])
+        depth = inst[:args][2].to_i
+        next unless depth.zero?
+        slot = inst[:args][1].to_i
+        slots << slot unless slots.include?(slot)
+      end
+    end
+    slots.sort
+  end
+
+  def build_steps(irep, irep_name:, captured_slots: [], child_labels: nil)
+    child_labels ||= irep[:children].map.with_index { |_, idx| child_name_for(irep, idx, irep_name) }
+    children = child_labels.map.with_index { |label, idx| { idx: idx, label: label } }
     addr_to_step_num = build_addr_to_step_num(irep[:instructions])
     steps = []
     display_num = 1
@@ -158,6 +208,7 @@ class VmGenerator
           children: children,
           addr_to_step_num: addr_to_step_num,
           pool: irep[:pools],
+          captured_slots: captured_slots,
           scan: nil
         }
         handler = handler_class.new(inst, context)

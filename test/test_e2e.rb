@@ -265,6 +265,166 @@ class TestE2E < Minitest::Test
       "column F, so the panel must sum $F$ instead of $G$")
   end
 
+  def test_irep_names_are_globally_unique_in_registry
+    # Multiple child lambdas at index 0 of their respective parents
+    # would all be named "lambda_0" without disambiguation, colliding
+    # in the Registry. VLOOKUP("lambda_0", Registry_IREPs, ...) would
+    # then return the first-registered sheet and SEND :call would
+    # dispatch to the wrong body — making nested closures (like
+    # closure_counter / test_closure_env) impossible to step through.
+    src = File.join(@tmp_dir, "nested_lambdas.rb")
+    out = File.join(@tmp_dir, "nested_lambdas.xlsx")
+    File.write(src, <<~RUBY)
+      make = -> {
+        x = 42
+        -> { x }
+      }
+      puts make.call.call
+    RUBY
+    begin
+      output, status = Open3.capture2e("ruby", BIN, "compile", src, "-o", out)
+      assert status.success?, output
+
+      script = File.join(@tmp_dir, "check_unique_ireps.py")
+      File.write(script, <<~PY)
+        from openpyxl import load_workbook
+        wb = load_workbook(#{out.inspect}, data_only=False)
+        reg = wb["_Registry"]
+        names = []
+        for r in range(1, reg.max_row + 1):
+            name = reg.cell(row=r, column=1).value
+            sheet = reg.cell(row=r, column=2).value
+            if name and sheet and isinstance(sheet, str) and sheet.startswith("irep_"):
+                names.append(name)
+        dups = [n for n in set(names) if names.count(n) > 1]
+        assert not dups, f"Registry has duplicate irep names: {dups} (all: {names})"
+        # Specifically check the nested-lambda case: outer and inner both
+        # at idx 0 of their parents.
+        assert "lambda_0" in names, "expected outer lambda named lambda_0"
+        assert "lambda_0__2" in names, "expected inner lambda named lambda_0__2 (disambiguated)"
+        print("OK", names)
+      PY
+      out_check, st = Open3.capture2e("python3", script)
+      unless st.success?
+        out_check, st = Open3.capture2e("nix-shell", "-p", "python3Packages.openpyxl",
+                                         "--run", "python3 #{script}")
+      end
+      assert st.success?, "registry check failed: #{out_check}"
+    ensure
+      FileUtils.rm_f(src)
+      FileUtils.rm_f(out)
+      FileUtils.rm_f(File.join(@tmp_dir, "check_unique_ireps.py"))
+    end
+  end
+
+  def test_new_frame_nav_does_not_target_callers_row
+    # SEND ritual's new-row sub-step navs (parked, proc_id, return_into)
+    # must target the new row, NOT the caller's row, even before the user
+    # has typed irep on the new row. Previously the row-expr was
+    # COUNTA(irep)+first-1, which resolved to the *caller's* row when
+    # irep was absent — silently typing the new-frame data on top of the
+    # caller and never creating the new frame.
+    src = File.join(@tmp_dir, "nav_new_row.rb")
+    out = File.join(@tmp_dir, "nav_new_row.xlsx")
+    File.write(src, "def f; end\nf\n")
+    begin
+      output, status = Open3.capture2e("ruby", BIN, "compile", src, "-o", out)
+      assert status.success?, output
+
+      script = File.join(@tmp_dir, "check_nav_new_row.py")
+      File.write(script, <<~PY)
+        from openpyxl import load_workbook
+        wb = load_workbook(#{out.inspect}, data_only=False)
+        bad = "COUNTA(CallStack_irep) + CallStack_first_data_row - 1"
+        good = "MATCH(MAX(CallStack_ready_fid) + 1, CallStack_frame_id, 0)"
+        found = False
+        for sheet in wb.sheetnames:
+            if not sheet.startswith("irep_"): continue
+            ws = wb[sheet]
+            for row in ws.iter_rows(values_only=True):
+                for v in row:
+                    if isinstance(v, str) and "→ new row, proc_id" in v:
+                        found = True
+                        assert bad not in v, "still using buggy caller-targeting formula"
+                        assert good in v, "expected MATCH-anchored row expr, got: " + v[:200]
+        assert found, "no '→ new row, proc_id' link found in any irep_* sheet"
+        print("OK")
+      PY
+      check_out, st = Open3.capture2e("python3", script)
+      unless st.success?
+        check_out, st = Open3.capture2e("nix-shell", "-p", "python3Packages.openpyxl", "--run", "python3 #{script}")
+      end
+      assert st.success?, "check failed: #{check_out}"
+    ensure
+      FileUtils.rm_f(src)
+      FileUtils.rm_f(out)
+      FileUtils.rm_f(File.join(@tmp_dir, "check_nav_new_row.py"))
+    end
+  end
+
+  def test_heavy_return_snapshot_check_row_tinted_nav_purple
+    # The heavy-RETURN check step ("N Proc(s) captured this frame —
+    # snapshot below" / "No Proc captured — skip the next sub-step rows")
+    # is a decide/skip step, not a value write. It must use OP_NAV_FILL
+    # (#E2DAF0 purple), not the default OP_WRITE_FILL (blue).
+    src = File.join(@tmp_dir, "snapshot_color.rb")
+    out = File.join(@tmp_dir, "snapshot_color.xlsx")
+    File.write(src, <<~RUBY)
+      make = -> {
+        x = 42
+        -> { x }
+      }
+      f = make.call
+      puts f.call
+    RUBY
+    begin
+      output, status = Open3.capture2e("ruby", BIN, "compile", src, "-o", out)
+      assert status.success?, "CLI failed: #{output}"
+
+      check_script = File.join(@tmp_dir, "check_snapshot_color.py")
+      File.write(check_script, <<~PY)
+        from openpyxl import load_workbook
+        wb = load_workbook(#{out.inspect})
+        # The outer lambda's body is the irep that contains the inner LAMBDA,
+        # so its RETURN gets the heavy snapshot path.
+        found = None
+        for sheet in wb.sheetnames:
+            if not sheet.startswith("irep_"):
+                continue
+            ws = wb[sheet]
+            for r in range(1, ws.max_row + 1):
+                for c in range(1, ws.max_column + 1):
+                    v = ws.cell(row=r, column=c).value
+                    if isinstance(v, str) and "captured this frame" in v:
+                        # Body column is column 4 in this layout.
+                        fill = ws.cell(row=r, column=4).fill.fgColor.rgb
+                        found = (sheet, r, fill)
+                        break
+                if found:
+                    break
+            if found:
+                break
+        assert found, "snapshot check row not found in any irep_* sheet"
+        sheet, r, fill = found
+        assert fill and fill.upper().endswith("E2DAF0"), \\
+            f"snapshot check at {sheet}!body row {r} has fill {fill!r}, expected E2DAF0 (NAV purple)"
+        print("OK", sheet, r, fill)
+      PY
+      out_check, st = Open3.capture2e("python3", check_script)
+      unless st.success?
+        out_check, st = Open3.capture2e(
+          "nix-shell", "-p", "python3Packages.openpyxl",
+          "--run", "python3 #{check_script}"
+        )
+      end
+      assert st.success?, "snapshot-color check failed: #{out_check}"
+    ensure
+      FileUtils.rm_f(src)
+      FileUtils.rm_f(out)
+      FileUtils.rm_f(File.join(@tmp_dir, "check_snapshot_color.py"))
+    end
+  end
+
   def test_recursion_prep_sheet_and_ready_gated_nav
     src = File.join(@tmp_dir, "rec_e2e.rb")
     out = File.join(@tmp_dir, "rec_e2e.xlsx")
@@ -318,11 +478,12 @@ class TestE2E < Minitest::Test
       assert(row_nav.all? { |v| v.include?("Nav_prep_landing") },
         "every per-row resume link must route a not-ready frame to prep")
 
-      # Deleting the ▶ row must also clear `ready` (B:G = 6-wide selection),
-      # so a reused stack slot can't look pre-prepped.
+      # Deleting the ▶ row must also clear `ready` and `proc_id` (B:H = 7-wide
+      # selection), so a reused stack slot can't look pre-prepped or carry a
+      # stale proc reference.
       adc = workbook_xml[/<definedName[^>]*name="CallStack_active_data_cells"[^>]*>(.*?)<\/definedName>/m, 1]
       refute_nil adc
-      assert_includes adc, "0, 1, 6)", "active-row selection must span B:G (include ready)"
+      assert_includes adc, "0, 1, 7)", "active-row selection must span B:H (include ready and proc_id)"
     ensure
       FileUtils.rm_f(src)
       FileUtils.rm_f(out)

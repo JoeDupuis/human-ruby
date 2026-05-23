@@ -62,6 +62,26 @@ module Opcodes
       @context[:children] || []
     end
 
+    def captured_slots
+      @context[:captured_slots] || []
+    end
+
+    # Returns a lambda that produces a reference to Editable_R<n> that is
+    # safe to embed in a formula which may be pasted to another sheet.
+    # Editable_R<n> is sheet-scoped to its irep sheet — without a sheet
+    # qualifier the reference doesn't resolve cross-sheet. Falls back to
+    # the un-qualified form when irep_name is unknown (e.g. unit tests
+    # that don't pass a context).
+    def qualified_editable_ref
+      name = irep_name.to_s
+      if name.empty?
+        ->(reg) { "Editable_R#{reg}" }
+      else
+        sheet_q = "'irep_#{name.gsub("'", "''")}'"
+        ->(reg) { "#{sheet_q}!Editable_R#{reg}" }
+      end
+    end
+
     def pool
       @context[:pool] || []
     end

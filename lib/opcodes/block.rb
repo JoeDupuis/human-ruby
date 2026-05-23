@@ -1,7 +1,7 @@
 module Opcodes
   class Block < Opcode
     handles "BLOCK"
-    description "Create a Proc with block semantics (loose arity, `return` is a non-local return through the enclosing method) from the irep at index `b`. Captures the current frame as its closure. The Proc lives on the ObjectHeap: it records which irep to run, the captured `self`, and the closure frame id."
+    description "Create a Proc with block semantics (loose arity, `return` is a non-local return through the enclosing method) from the irep at index `b`. Captures the current frame as its closure: records the parent proc (`upper`) and the frame_id whose locals will be snapshotted at that frame's RETURN."
 
     def render
       dest = args[0]
@@ -14,12 +14,15 @@ module Opcodes
 
       obj_id_expr = %{"proc_" & MAX(CallStack_frame_id) & "_" & #{step}}
       obj_id = %{=#{obj_id_expr}}
+      active_proc_id = %{INDEX(CallStack_proc_id, MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0))}
+      qual = qualified_editable_ref
 
       rows = [
         ["(role)", "proc"],
         ["irep", label],
-        ["self", "=Editable_R0"],
-        ["closure_fid", "=MAX(CallStack_frame_id)"]
+        ["self", "=#{qual.call(0)}"],
+        ["upper", "=#{active_proc_id}"],
+        ["closure_frame_id", "=MAX(CallStack_frame_id)"]
       ]
 
       lines = []

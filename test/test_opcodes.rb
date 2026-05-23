@@ -53,13 +53,14 @@ class TestOpcodes < Minitest::Test
     assert_equal "{{NAV_CS_PARKED}}", parts[2]
   end
 
-  def test_send_ritual_callstack_append_step_appends_5_paste_cells
+  def test_send_ritual_callstack_append_step_appends_6_paste_cells
     body = render("SEND", ["R5", ":foo", "n=0"])
     append_line = body.lines.find { |l| l.include?("Switch back to CallStack") }
     refute_nil append_line
     parts = append_line.chomp.split("\t")
-    # desc, value(empty), SELECT_VALUES, NAV_CS_NEXT, frame_id, irep, base_offset, parked(empty), return_into_reg
-    assert_equal 9, parts.length
+    # desc, value(empty), SELECT_VALUES, NAV_CS_NEXT,
+    # frame_id, irep, base_offset, parked(empty), proc_id(empty), return_into_reg
+    assert_equal 10, parts.length
     assert_equal "", parts[1]
     assert_equal "{{SELECT_VALUES}}", parts[2]
     assert_equal "{{NAV_CS_NEXT}}", parts[3]
@@ -69,8 +70,9 @@ class TestOpcodes < Minitest::Test
     assert_equal '=MAX(CallStack_ready_fid) + 1', parts[4]
     assert_match(/\A=IFERROR/, parts[5])
     assert_equal '=INDEX(CallStack_base, MATCH(MAX(CallStack_ready_fid), CallStack_frame_id, 0)) + 5*8', parts[6]
-    assert_equal "", parts[7]
-    assert_equal "R5", parts[8]
+    assert_equal "", parts[7]   # E parked
+    assert_equal "", parts[8]   # F proc_id (blank for plain method call)
+    assert_equal "R5", parts[9] # G return_into_reg
   end
 
   def test_recursive_send_anchors_new_frame_on_caller_row_above
@@ -104,11 +106,12 @@ class TestOpcodes < Minitest::Test
       field_lines = body.lines.select { |l| l.match?(cs_field_token) }
       refute_empty field_lines, "#{op}: no CallStack new-frame field writes found"
       last = field_lines.last
-      assert_includes last, "{{NAV_CS_NEXT_F}}",
-        "#{op}: return_into_reg (column F) must be the LAST CallStack field " \
+      assert_includes last, "{{NAV_CS_NEXT_G}}",
+        "#{op}: return_into_reg (column G) must be the LAST CallStack field " \
         "written when pushing a frame. _active_frame_irep_expr() in " \
-        "spreadsheet_generator.py treats column F as the 'frame fully built' " \
-        "marker; reordering the push steps silently breaks the back-link."
+        "spreadsheet_generator.py treats CallStack_return_into as the " \
+        "'frame fully built' marker; reordering the push steps silently " \
+        "breaks the back-link."
       assert_includes last, "return_into_reg:"
     end
   end
@@ -136,7 +139,7 @@ class TestOpcodes < Minitest::Test
     refute_includes body, "Click the new row's resume_link to jump"
     last_line = body.lines.map(&:rstrip).reject(&:empty?).last
     assert_includes last_line, "return_into_reg:"
-    assert_includes last_line, "{{NAV_CS_NEXT_F}}"
+    assert_includes last_line, "{{NAV_CS_NEXT_G}}"
   end
 
   def test_send_packs_kwargs_to_object_heap_when_nk_positive
@@ -571,8 +574,90 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "2c. In column C (value), type:\tblock_0"
     assert_includes body, "3b. In column B (key), type:\tself"
     assert_includes body, "3c. In column C (value), type:\t=Editable_R0"
-    assert_includes body, "In column B (key), type:\tclosure_fid"
+    assert_includes body, "In column B (key), type:\tupper"
+    assert_includes body, "In column B (key), type:\tclosure_frame_id"
     assert_includes body, "Set R2 to (the Proc's obj_id):"
+  end
+
+  def test_send_ritual_helper_formulas_use_sheet_qualified_editable_refs
+    # The "Append a new row" line (sub-step 3) and the individual irep /
+    # proc_id sub-steps reference Editable_R<a>. Editable_R<n> is
+    # sheet-scoped to the irep sheet; if pasted to CallStack (which is
+    # the destination) the reference doesn't resolve and the cell falls
+    # through to #NAME?. Qualify with the irep sheet name so paste-as-
+    # formula works.
+    body = render_with_context("SEND0", ["R3", ":call"], { irep_name: "main" })
+    refute_match(/MATCH\(Editable_R3 &/, body,
+      "irep lookup must qualify Editable_R3 with the irep sheet name to be paste-safe")
+    assert_match(%r{MATCH\('irep_main'!Editable_R3 &}, body,
+      "irep lookup should use 'irep_<name>'!Editable_R3 (paste-safe)")
+  end
+
+  def test_send_ritual_active_row_bulk_paste_leaves_proc_id_blank
+    # The "Switch to CallStack and set these on the row marked ▶" line
+    # has a SELECT_VALUES bulk paste covering the parked_at_step +
+    # return_into_reg pair on the caller's active row. After the column
+    # reorder these are at E and G (not adjacent — F is proc_id). The
+    # helpers must include a blank between them so a paste covers E:G
+    # without overwriting F (proc_id) with return_into.
+    body = render("SEND", ["R5", ":foo", "n=0"])
+    active_row_line = body.lines.find { |l| l.include?("Switch to CallStack and set these on the row marked ▶") }
+    refute_nil active_row_line
+    parts = active_row_line.chomp.split("\t")
+    # desc, value(empty), SELECT_VALUES, NAV_CS_PARKED, parked_value, blank(F=proc_id), return_into_value
+    assert_equal 7, parts.length,
+      "active-row helper should have 7 parts (incl blank F so E:G paste skips proc_id), got: #{parts.inspect}"
+    assert_equal "{{SELECT_VALUES}}", parts[2]
+    assert_equal "{{NAV_CS_PARKED}}", parts[3]
+    assert_equal "", parts[5], "helper at F (proc_id) must be blank so paste doesn't overwrite it"
+    assert_equal "R5", parts[6], "return_into helper must be at position 6 (column G)"
+  end
+
+  def test_send_ritual_labels_match_current_column_layout
+    # After the column reorder, return_into_reg moved from column F to G.
+    # The user-facing labels in sub-step 1b must match the actual column
+    # the NAV link targets, or the user reads "(column F)" and types into
+    # the proc_id cell instead of the return_into cell.
+    %w[SEND EXEC].each do |op|
+      args = op == "SEND" ? ["R5", ":foo", "n=0"] : ["R2", "Foo"]
+      body = render(op, args)
+      refute_match(/return_into_reg \(column F\)/, body,
+        "#{op}: return_into_reg label should not say column F (it's column G now)")
+      assert_match(/return_into_reg \(column G\)/, body,
+        "#{op}: return_into_reg label should say column G")
+    end
+  end
+
+  def test_send_ritual_writes_callstack_fields_in_column_order
+    # The SEND ritual's new-frame sub-steps must hit CallStack columns in
+    # left-to-right order, so the human types straight across the row
+    # without skipping back over a column. The expected sequence is:
+    #   B frame_id -> C irep -> D base_offset -> E parked_at_step
+    #   -> F proc_id -> G return_into_reg
+    body = render("SEND", ["R5", ":foo", "n=0"])
+    cs_field_re = /\{\{NAV_CS_NEXT_([A-Z])\}\}/
+    cols = body.lines.flat_map { |l| l.scan(cs_field_re).map(&:first) }
+    expected = %w[B C D E F G]
+    assert_equal expected, cols,
+      "SEND ritual should write columns in left-to-right order #{expected.inspect}, got #{cols.inspect}"
+  end
+
+  def test_send_call_dispatches_to_proc_irep
+    # `f.call` (where f is a Proc) compiles to SEND0 / SEND :call — a
+    # standard SEND, NOT BLKCALL. The SEND ritual must recognize `:call`
+    # as a Proc dispatch and look the irep up on the receiver's `|irep`
+    # row, not via the class chain (Procs have no `:call` method row on
+    # heap). It must also set the new frame's proc_id to the receiver
+    # so GETUPVAR inside the proc can find which Proc is running.
+    body = render("SEND0", ["R3", ":call"])
+    # The irep lookup should consult the receiver's |irep row.
+    assert_match(/Editable_R3 & "\|irep"/, body,
+      "SEND :call should look up irep on the receiver's heap row (Proc dispatch)")
+    # The proc_id sub-step should set proc_id to the receiver, not leave it blank.
+    proc_id_lines = body.lines.grep(/proc_id/)
+    refute_empty proc_id_lines, "expected a proc_id sub-step in SEND :call output"
+    assert(proc_id_lines.any? { |l| l.include?("=Editable_R3") },
+      "SEND :call's proc_id should be the receiver Editable_R3, got: #{proc_id_lines.join}")
   end
 
   def test_blkpush_reads_frame_block_arg

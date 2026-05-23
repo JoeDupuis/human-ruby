@@ -203,6 +203,72 @@ class TestCLI < Minitest::Test
     FileUtils.rm_f(out_path)
   end
 
+  def test_keep_values_preserves_objectheap_class_column
+    # ObjectHeap column D (class) auto-fills via VLOOKUP from earlier
+    # rows of the same obj_id, but the FIRST row of each obj_id requires
+    # the human to type the class literally (e.g. "Proc", "Class"). On
+    # --keep-values regen, that literal must survive — otherwise the
+    # VLOOKUP cascades to "" for every row of that obj_id, and the
+    # idempotent-skip detection re-renders sub-step "Xd" as an unmet
+    # write instead of a purple skip.
+    # Use a program that creates an ObjectHeap (a class triggers it).
+    source = write_source("class A; end\nA")
+    out_path = File.join(@tmp_dir, "test_keep_class_col.xlsx")
+    edit_script = File.join(@tmp_dir, "edit_class_#{object_id}.py")
+    verify_script = File.join(@tmp_dir, "verify_class_#{object_id}.py")
+
+    Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path)
+    assert_valid_xlsx(out_path)
+
+    File.write(edit_script, <<~PY)
+      from openpyxl import load_workbook
+      wb = load_workbook(#{out_path.inspect})
+      ws = wb["ObjectHeap"]
+      # Find the first EMPTY data row (col A blank below the header)
+      # and write a Proc row there.
+      data_start = None
+      for r in range(1, ws.max_row + 1):
+          if ws.cell(row=r, column=2).value == "key":
+              data_start = r + 1; break
+      assert data_start, "ObjectHeap data start not found"
+      target = None
+      for r in range(data_start, ws.max_row + 1):
+          if not ws.cell(row=r, column=1).value:
+              target = r; break
+      assert target, "no empty ObjectHeap row found"
+      ws.cell(row=target, column=1, value="proc_test_99")
+      ws.cell(row=target, column=2, value="(role)")
+      ws.cell(row=target, column=3, value="lambda")
+      ws.cell(row=target, column=4, value="Proc")
+      wb.save(#{out_path.inspect})
+    PY
+    out, status = run_python(edit_script)
+    assert status.success?, "edit script failed: #{out}"
+
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path, "--keep-values")
+    assert status.success?, "regen failed: #{output}"
+
+    File.write(verify_script, <<~PY)
+      from openpyxl import load_workbook
+      wb = load_workbook(#{out_path.inspect})
+      ws = wb["ObjectHeap"]
+      for r in range(1, ws.max_row + 1):
+          if ws.cell(row=r, column=1).value == "proc_test_99":
+              print("class_col=" + repr(ws.cell(row=r, column=4).value))
+              break
+      else:
+          print("ROW_NOT_FOUND")
+    PY
+    out, status = run_python(verify_script)
+    assert status.success?, "verify script failed: #{out}"
+    assert_includes out, "class_col='Proc'",
+      "user-typed 'Proc' in ObjectHeap class column should survive --keep-values"
+  ensure
+    File.delete(source) if source && File.exist?(source)
+    [edit_script, verify_script].each { |p| File.delete(p) if p && File.exist?(p) }
+    FileUtils.rm_f(out_path)
+  end
+
   def run_python(script)
     out, status = Open3.capture2e("python3", script)
     return [out, status] if status.success?

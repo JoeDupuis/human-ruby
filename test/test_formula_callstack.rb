@@ -1,4 +1,5 @@
 require_relative "formula_eval/harness"
+require "tmpdir"
 
 class TestFormulaCallStack < FormulaEvalTest
   SRC = <<~RUBY.freeze
@@ -13,14 +14,16 @@ class TestFormulaCallStack < FormulaEvalTest
   RUBY
 
   # CallStack data columns (first_data_row = 6):
-  #   B frame_id | C irep | D base | E parked | F return_into | G ready
+  #   B frame_id | C irep | D base | E parked | F proc_id | G return_into |
+  #   H ready
   # A simulated mid-recursion stack: main(ready) -> factorial#2(ready)
   # -> factorial#3 half-pushed (NOT ready, deeper frame_id).
   STACK = {
-    "CallStack!B6" => 1, "CallStack!C6" => "main",      "CallStack!D6" => 0,  "CallStack!G6" => "✓",
-    "CallStack!B7" => 2, "CallStack!C7" => "factorial", "CallStack!D7" => 16, "CallStack!G7" => "✓",
-    "CallStack!B8" => 3, "CallStack!C8" => "factorial", "CallStack!D8" => 48, # G8 blank => NOT ready
+    "CallStack!B6" => 1, "CallStack!C6" => "main",      "CallStack!D6" => 0,  "CallStack!H6" => "✓",
+    "CallStack!B7" => 2, "CallStack!C7" => "factorial", "CallStack!D7" => 16, "CallStack!H7" => "✓",
+    "CallStack!B8" => 3, "CallStack!C8" => "factorial", "CallStack!D8" => 48, # H8 blank => NOT ready
   }.freeze
+
 
   def test_recursive_push_frame_id_anchors_on_deepest_ready_frame
     r = evaluate(

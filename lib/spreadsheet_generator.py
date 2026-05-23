@@ -416,7 +416,8 @@ _OP_NAV_PAT = re.compile(
     r"raise it|overwrite its value|already on objectheap as|"
     r"is not on objectheap yet|continue with the next sub-step|"
     r"skip down to the last sub-step|click the link on the right to jump|"
-    r"begin at step 0|click the new row's resume_link|re-check this step"
+    r"begin at step 0|click the new row's resume_link|re-check this step|"
+    r"captured this frame|continue at sub-step|continue with sub-step"
 )
 _OP_NEUTRAL_PAT = re.compile(r"do nothing|already in r0 \(returning")
 
@@ -866,7 +867,22 @@ def resolve_step_link_placeholders(ws, value_col, link_col, first_row, last_row,
 
 _HEAP_NEXT_ROW = "(COUNTA(ObjectHeap_obj_id) + ObjectHeap_first_data_row)"
 _CS_NEXT_ROW = "(COUNTA(CallStack_irep) + CallStack_first_data_row)"
-_CS_NEW_FRAME_ROW_AFTER_IREP = "(COUNTA(CallStack_irep) + CallStack_first_data_row - 1)"
+# The SEND ritual fills the new row's columns in order frame_id, irep,
+# base, parked, proc_id, return_into. The latter sub-steps (parked, proc_id,
+# return_into) need a row-expr that targets the new row REGARDLESS of
+# whether irep has been typed yet — otherwise a user who hasn't yet
+# pasted irep gets navigated to the caller's row and types the new-frame
+# data on top of it, silently destroying the push.
+#
+# Anchor on the new frame's expected frame_id (= MAX(ready) + 1). After
+# sub-step 4 (frame_id) is filled, MATCH finds it on the new row. Before
+# that, fall back to the next-empty row via COUNTA(frame_id).
+_CS_NEW_FRAME_ROW_AFTER_IREP = (
+    "IFERROR("
+    "MATCH(MAX(CallStack_ready_fid) + 1, CallStack_frame_id, 0) "
+    "+ CallStack_first_data_row - 1, "
+    "COUNTA(CallStack_frame_id) + CallStack_first_data_row)"
+)
 _CS_ACTIVE_ROW = "(MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0) + CallStack_first_data_row - 1)"
 _STDOUT_NEXT_ROW = "(COUNTA(Stdout_data) + Stdout_first_data_row)"
 
@@ -881,9 +897,10 @@ NAV_TOKEN_CONFIG = {
     "{{NAV_CS_NEXT_C}}":   ("CallStack",  "C", "→ next row, irep",      _CS_NEXT_ROW),
     "{{NAV_CS_NEXT_D}}":   ("CallStack",  "D", "→ new row, base",       _CS_NEW_FRAME_ROW_AFTER_IREP),
     "{{NAV_CS_NEXT_E}}":   ("CallStack",  "E", "→ new row, parked",     _CS_NEW_FRAME_ROW_AFTER_IREP),
-    "{{NAV_CS_NEXT_F}}":   ("CallStack",  "F", "→ new row, return_to",  _CS_NEW_FRAME_ROW_AFTER_IREP),
+    "{{NAV_CS_NEXT_F}}":   ("CallStack",  "F", "→ new row, proc_id",    _CS_NEW_FRAME_ROW_AFTER_IREP),
+    "{{NAV_CS_NEXT_G}}":   ("CallStack",  "G", "→ new row, return_to",  _CS_NEW_FRAME_ROW_AFTER_IREP),
     "{{NAV_CS_PARKED}}":   ("CallStack",  "E", "→ parked_at_step (▶)",  _CS_ACTIVE_ROW),
-    "{{NAV_CS_RETURN}}":   ("CallStack",  "F", "→ return_into_reg (▶)", _CS_ACTIVE_ROW),
+    "{{NAV_CS_RETURN}}":   ("CallStack",  "G", "→ return_into_reg (▶)", _CS_ACTIVE_ROW),
     "{{NAV_STDOUT_NEXT}}": ("stdout",     "A", "→ next stdout row",     _STDOUT_NEXT_ROW),
 }
 
@@ -1252,20 +1269,20 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
 def build_callstack_sheet(wb, taken_names, max_stack_depth):
     ws = wb.create_sheet(title=safe_sheet_name("CallStack", taken_names))
     widths = {"A": 10, "B": 12, "C": 28, "D": 16, "E": 18, "F": 18, "G": 10,
-              "H": 28, "I": 10}
+              "H": 18, "I": 28, "J": 10}
     for col, w in widths.items():
         ws.column_dimensions[col].width = w
-    # I = ready_fid: a hidden, formula-driven helper (frame_id of ready
+    # J = ready_fid: a hidden, formula-driven helper (frame_id of ready
     # frames only) so `MAX(CallStack_ready_fid)` yields the caller at push
     # time. Classic single-range MAX — no MAXIFS (#NAME? via openpyxl), no
     # array/@-injection.
-    ws.column_dimensions["I"].hidden = True
+    ws.column_dimensions["J"].hidden = True
 
     row = 1
-    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=8)
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=9)
     style_cell(ws, row, 1, "CallStack", font=TITLE_FONT)
     row += 1
-    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=8)
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=9)
     style_cell(
         ws, row, 1,
         "Active frames. The row marked ▶ in column A is the active frame (the one with the largest frame_id). "
@@ -1274,13 +1291,17 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
     )
     ws.row_dimensions[row].height = 28
     row += 1
-    place_back_button(ws, row, end_col=8)
+    place_back_button(ws, row, end_col=9)
     row += 2
 
+    # Column order matches the SEND-ritual write order so the human types
+    # straight across the row without jumping back over `ready`:
+    #   B frame_id | C irep | D base | E parked | F proc_id |
+    #   G return_into_reg | H ready | I resume_link | J ready_fid (hidden)
     write_table_header(
         ws, row,
         ["active", "frame_id", "irep", "base_offset", "parked_at_step",
-         "return_into_reg", "ready", "resume_link", "ready_fid"],
+         "proc_id", "return_into_reg", "ready", "resume_link", "ready_fid"],
     )
     row += 1
     first_data_row = row
@@ -1304,7 +1325,10 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
     # formula survives a delete. Blank `ready` on a freshly pushed frame
     # routes its first navigation to _prep; the seeded main frame starts
     # ready (no stale notes exist at program start).
-    seed = [(0, "main", 0, "", "")]
+    # Seed values map to columns 2..7 (B frame_id, C irep, D base,
+    # E parked, F proc_id, G return_into_reg). The seeded main frame
+    # has no proc and nothing to return to, so F and G are blank.
+    seed = [(0, "main", 0, "", "", "")]
     for tup in seed:
         style_cell(ws, row, 1, active_formula(row), font=NORMAL_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=CENTER)
@@ -1313,25 +1337,32 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
                 ws, row, i + 2, val,
                 font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
-        style_cell(ws, row, 7, "✓", font=NORMAL_FONT, fill=YELLOW,
+        # H ready (✓ for main — starts ready)
+        style_cell(ws, row, 8, "✓", font=NORMAL_FONT, fill=YELLOW,
                    border=THIN_BORDER, alignment=CENTER)
-        style_cell(ws, row, 8, "", font=NORMAL_FONT, fill=GREY,
+        # I resume_link (formula-driven, set later)
+        style_cell(ws, row, 9, "", font=NORMAL_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-        style_cell(ws, row, 9, f'=IF(G{row}<>"", B{row}, "")', font=NORMAL_FONT,
+        # J ready_fid (hidden helper)
+        style_cell(ws, row, 10, f'=IF(H{row}<>"", B{row}, "")', font=NORMAL_FONT,
                    fill=GREY, border=THIN_BORDER, alignment=CENTER)
         row += 1
 
     for _ in range(max(max_stack_depth - 1, 0)):
         style_cell(ws, row, 1, active_formula(row), font=NORMAL_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=CENTER)
-        for col in range(2, 7):
+        # B..G: user-editable yellow (frame_id, irep, base, parked, proc_id, return_into)
+        for col in range(2, 8):
             style_cell(ws, row, col, "", font=NORMAL_FONT, fill=YELLOW,
                        border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-        style_cell(ws, row, 7, "", font=NORMAL_FONT, fill=YELLOW,
+        # H ready (blank yellow — set during _prep before frame runs)
+        style_cell(ws, row, 8, "", font=NORMAL_FONT, fill=YELLOW,
                    border=THIN_BORDER, alignment=CENTER)
-        style_cell(ws, row, 8, "", font=NORMAL_FONT, fill=GREY,
+        # I resume_link (formula-driven, grey)
+        style_cell(ws, row, 9, "", font=NORMAL_FONT, fill=GREY,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-        style_cell(ws, row, 9, f'=IF(G{row}<>"", B{row}, "")', font=NORMAL_FONT,
+        # J ready_fid (hidden helper; references H = ready)
+        style_cell(ws, row, 10, f'=IF(H{row}<>"", B{row}, "")', font=NORMAL_FONT,
                    fill=GREY, border=THIN_BORDER, alignment=CENTER)
         row += 1
     last_data_row = row - 1
@@ -1598,23 +1629,24 @@ def _active_frame_irep_expr():
     #
     # A frame is pushed in this fixed order (send_ritual.rb / exec.rb):
     #   frame_id -> irep -> base_offset -> (parked_at_step left blank)
-    #   -> return_into_reg
-    # so column F (return_into_reg) is the last field written and is the
-    # only reliable "frame fully built" marker. We can't just count F: the
-    # SEND ritual also writes the *caller's* own F before the new row
-    # exists, so a raw COUNTA(F) over-counts. Instead, look at the top irep
+    #   -> proc_id -> return_into_reg
+    # so column G (return_into_reg) is the last field written and is the
+    # only reliable "frame fully built" marker. We can't just count G: the
+    # SEND ritual also writes the *caller's* own G before the new row
+    # exists, so a raw COUNTA(G) over-counts. Instead, look at the top irep
     # row (COUNTA(CallStack_irep) — irep is set early in the push, and the
-    # column is dense because RETURN deletes the row). If that top row's F
-    # is still blank the frame is mid-construction, so fall back one row to
-    # the caller. MAX(.., 1) floors at the main frame.
+    # column is dense because RETURN deletes the row). If that top row's
+    # return_into is still blank the frame is mid-construction, so fall
+    # back one row to the caller. MAX(.., 1) floors at the main frame.
     return f"INDEX(CallStack_irep, {_active_frame_idx_expr()})"
 
 
 def _active_frame_idx_expr():
     # Positional index (within the CallStack named ranges) of the topmost
-    # frame whose construction is COMPLETE — column F (return_into_reg) is
-    # the last field written by the push, so a blank F means mid-push and
-    # we fall back one row to the caller. MAX(.., 1) floors at main.
+    # frame whose construction is COMPLETE — column G (return_into_reg)
+    # is the last field written by the push, so a blank return_into means
+    # mid-push and we fall back one row to the caller. MAX(.., 1) floors
+    # at main.
     top_idx = "COUNTA(CallStack_irep)"
     top_f = f"INDEX(CallStack_return_into, {top_idx})"
     return f'IF({top_f}<>"", {top_idx}, MAX({top_idx} - 1, 1))'
@@ -1773,21 +1805,24 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
                          f"{cs_sheet}!$D${cs_first}:$D${cs_last}")
     define_workbook_name(wb, "CallStack_parked_at",
                          f"{cs_sheet}!$E${cs_first}:$E${cs_last}")
-    define_workbook_name(wb, "CallStack_return_into",
+    define_workbook_name(wb, "CallStack_proc_id",
                          f"{cs_sheet}!$F${cs_first}:$F${cs_last}")
-    define_workbook_name(wb, "CallStack_ready",
+    define_workbook_name(wb, "CallStack_return_into",
                          f"{cs_sheet}!$G${cs_first}:$G${cs_last}")
+    define_workbook_name(wb, "CallStack_ready",
+                         f"{cs_sheet}!$H${cs_first}:$H${cs_last}")
     define_workbook_name(wb, "CallStack_ready_fid",
-                         f"{cs_sheet}!$I${cs_first}:$I${cs_last}")
+                         f"{cs_sheet}!$J${cs_first}:$J${cs_last}")
     define_workbook_name(wb, "CallStack_first_data_row",
                          str(cs_first))
-    # B:G of the active row — frame_id..ready. Deleting the ▶ row therefore
-    # also clears `ready` so a reused stack slot can't look pre-prepped.
-    # resume_link (col H) stays outside so its per-row formula survives.
+    # B:H of the active row — frame_id..proc_id. Deleting the ▶ row therefore
+    # also clears `ready` and `proc_id` so a reused stack slot can't look
+    # pre-prepped or carry a stale proc. resume_link (col I) stays outside so
+    # its per-row formula survives.
     define_workbook_name(
         wb, "CallStack_active_data_cells",
         f"OFFSET({cs_sheet}!$B${cs_first}, "
-        f"MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0) - 1, 0, 1, 6)"
+        f"MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0) - 1, 0, 1, 7)"
     )
 
     reg_sheet = quote_sheet(registry_meta["sheet_name"])
@@ -1928,7 +1963,8 @@ def define_callstack_row_nav_names(wb, callstack_meta):
     for r in range(callstack_meta["first_data_row"], callstack_meta["last_data_row"] + 1):
         irep_ref = f"{cs_sheet}!$C${r}"
         parked_ref = f"{cs_sheet}!$E${r}"
-        ready_ref = f"{cs_sheet}!$G${r}"
+        # Ready lives at column H after the SEND-column reorder (was G).
+        ready_ref = f"{cs_sheet}!$H${r}"
         active_sheet_expr = f"VLOOKUP({irep_ref}, Registry_IREPs, 2, FALSE)"
         value_col_expr = f"VLOOKUP({irep_ref}, Registry_IREPs, 6, FALSE)"
         entry_row = f'VLOOKUP({irep_ref} & "|0", Registry_StepRows, 2, FALSE)'
@@ -1959,10 +1995,10 @@ def wire_callstack_formulas(wb, callstack_meta):
             f' IF(E{r}="", "→ frame entry (" & C{r} & ")", "→ step " & E{r})), ""),'
             f' "ERROR"))'
         )
-        ws.cell(row=r, column=8).value = formula
+        ws.cell(row=r, column=9).value = formula
 
     ws.conditional_formatting.add(
-        f"H{first}:H{last}",
+        f"I{first}:I{last}",
         CellIsRule(
             operator="equal",
             formula=['"ERROR"'],
@@ -2064,8 +2100,9 @@ def build_prep_sheet(wb, taken_names):
         f"ROW({notes_indirect}))))"
     )
     ready_set = f'{_active_frame_ready_expr()}<>""'
+    # Ready lives at column H after the SEND-column reorder (was G).
     active_ready_cell = (
-        'INDIRECT("CallStack!G" & (MATCH(MAX(CallStack_frame_id), '
+        'INDIRECT("CallStack!H" & (MATCH(MAX(CallStack_frame_id), '
         "CallStack_frame_id, 0) + CallStack_first_data_row - 1))"
     )
 
@@ -2225,8 +2262,15 @@ def restore_user_values(wb, source_path, irep_meta_list):
 
     targets = [
         ("VMStack",    [(5, 200, [3])]),
-        ("ObjectHeap", [(5, 100, [1, 2, 3])]),
-        ("CallStack",  [(5, 100, [2, 3, 4, 5, 6, 7])]),
+        # ObjectHeap col D (class) auto-fills via VLOOKUP from earlier
+        # rows of the same obj_id, but the FIRST row of each obj_id
+        # needs the human-typed literal ("Proc", "Class", ...) to seed
+        # the cascade. Without restoring col 4, the literal is wiped on
+        # regen and every D cell of that obj_id falls back to "".
+        ("ObjectHeap", [(5, 100, [1, 2, 3, 4])]),
+        # CallStack col H (proc_id) is user-typed in the SEND ritual —
+        # restore it so a closure-using program survives --keep-values.
+        ("CallStack",  [(5, 100, [2, 3, 4, 5, 6, 7, 8])]),
         ("stdout",     [(4, 200, [1])]),
     ]
     for meta in irep_meta_list:
