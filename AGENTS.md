@@ -20,6 +20,23 @@ Runtime code (anything shipped in `lib/` or `bin/`) should use the system temp d
 
 Run the test suite **unsandboxed**. `test/test_cli.rb` drives the CLI through a real pseudo-terminal (`PTY.spawn`), and the sandbox blocks PTY allocation — sandboxed runs fail with `RuntimeError: can't get Master/Slave device`, which is an environment artifact, not a real failure. Run each file with `ruby -Itest -Ilib test/test_<name>.rb` (disable the sandbox), and treat a sandboxed `test_cli` error as inconclusive rather than a regression.
 
+## Formula-eval tests (value + color regression)
+
+Most formula tests assert the *formula text* (XML fragment) — fast and the default. But formula-text assertions silently pass when a formula's text is unchanged yet it now resolves to the wrong cell, or a conditional-format rule stops firing. We get those regressions (recursion frame anchoring, ObjectHeap MATCH keys, ENTER argc column, idempotent-skip). The `test_formula_*.rb` files are a deliberately separate, slower test type that catches them by *evaluating* the workbook:
+
+1. Generate the xlsx from real Ruby via the CLI (never hand-build it).
+2. Simulate a user mid-run by writing cells (`writes:` — by `Editable_Rn`/named range or `Sheet!A1`).
+3. Recalculate headlessly with LibreOffice (forced recalc-on-load profile), then read back **computed values** (openpyxl `data_only`) and **resolved conditional-format colors** (LibreOffice HTML export bakes the fired rule's `bgcolor`/font into each `<td>`).
+4. Assert the value and/or the color bucket (`:red/:green/:skip/:yellow/:gray`).
+
+Rules for this test type:
+
+- **Opt-in and slow.** Gated behind `FORMULA_EVAL=1`; every case `skip`s otherwise so the default `ruby -Itest` run is unaffected (~7s per case with LibreOffice cold start — keep the set targeted, don't mirror every formula-text test here).
+- **Must run unsandboxed.** The sandbox silently blocks LibreOffice's profile/cache writes (same constraint as `test_cli`). A sandboxed run hangs/produces nothing — inconclusive, not a regression.
+- **Locate cells by the opcode's emitted formula text, not by row/column.** Use `locate:` (sheet + formula substring) so a layout/row shift doesn't silently retarget the assertion — the formula text is the opcode's contract.
+- **Harness:** `test/formula_eval/harness.rb` (`FormulaEval.evaluate` / `FormulaEvalTest`) + `test/formula_eval/recalc.py`. The LibreOffice profile is auto-seeded under `tmp/.lo_formula_profile`. openpyxl runs through `nix-shell -p python3Packages.openpyxl` (same fallback as `SpreadsheetBridge`).
+- **When you add or change a dynamic formula** (anything that resolves against user-filled registers, ObjectHeap, CallStack, or drives a CF rule), add or update the matching `test_formula_<subsystem>.rb` case. Group by target sheet/subsystem, name the test by opcode.
+
 ## Excel formula trap: implicit `@` injection
 
 openpyxl writes formulas in legacy mode without the dynamic-array flag. When Excel loads a workbook and sees a formula whose shape *could* return an array, it silently injects `@` (the implicit-intersection operator) in front of range references and named-range names, which collapses them to a single cell and breaks the formula. `IFERROR` swallows the error and you see a fallback string instead of a real value, which makes the bug very hard to diagnose.
