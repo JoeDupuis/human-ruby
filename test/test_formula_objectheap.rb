@@ -635,4 +635,48 @@ class TestFormulaObjectHeap < FormulaEvalTest
     assert_equal "obj_4", r[:values]["mod_id"],
       "MODULE next_or_existing must return existing obj_id when Moo is already on heap"
   end
+
+  ARRAY_SRC = "a = [10, 20, 30]\nputs a\n".freeze
+  BLOCK_SRC = "a = [1, 2]\na.each { |x| puts x }\n".freeze
+  FRAME_SEED = lambda do |fid|
+    {
+      "CallStack!B6" => fid,
+      "CallStack!C6" => "main",
+      "CallStack!D6" => 0,
+      "CallStack!G6" => "✓",
+    }
+  end
+
+  def test_array_alloc_obj_id_embeds_active_frame_id
+    r = evaluate(
+      source: ARRAY_SRC,
+      writes: FRAME_SEED.call(7),
+      locate: { aid: { sheet: "irep_main", contains: '"ary_" & MAX(CallStack_frame_id)' } },
+      values: [:aid],
+    )
+    assert_match(/\Aary_7_\d+\z/, r[:values]["aid"].to_s,
+      "ARRAY obj_id must embed the active frame_id")
+  end
+
+  def test_block_alloc_obj_id_embeds_active_frame_id
+    r = evaluate(
+      source: BLOCK_SRC,
+      writes: FRAME_SEED.call(9),
+      locate: { pid: { sheet: "irep_main", contains: '"proc_" & MAX(CallStack_frame_id)' } },
+      values: [:pid],
+    )
+    assert_match(/\Aproc_9_\d+\z/, r[:values]["pid"].to_s,
+      "BLOCK Proc obj_id must embed the active frame_id")
+  end
+
+  def test_block_closure_fid_paste_cell_resolves_to_active_frame_id
+    r = evaluate(
+      source: BLOCK_SRC,
+      writes: FRAME_SEED.call(9),
+      locate: { cfid: { sheet: "irep_main", contains: "=MAX(CallStack_frame_id)" } },
+      values: [:cfid],
+    )
+    assert_equal 9, r[:values]["cfid"],
+      "BLOCK closure_fid paste cell must resolve to the active frame_id"
+  end
 end
