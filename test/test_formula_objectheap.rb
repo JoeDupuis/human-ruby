@@ -479,26 +479,6 @@ class TestFormulaObjectHeap < FormulaEvalTest
       "ObjectHeap I (obj_id_num) must extract the numeric part of obj_42 => 42"
   end
 
-  def test_objectheap_d_auto_fill_vlookup_inherits_class_from_same_obj_id
-    # D row 8 formula: =IFERROR(IF(A8="", "", VLOOKUP(A8, $A$6:D7, 4, FALSE)), "")
-    # With A7="obj_3", D7="Class" (written), A8="obj_3", D8 should auto-fill "Class"
-    r = evaluate(
-      source: HELPER_SRC,
-      writes: {
-        "ObjectHeap!A7" => "obj_3",
-        "ObjectHeap!B7" => "name",
-        "ObjectHeap!C7" => "Bob",
-        "ObjectHeap!D7" => "Class",
-        "ObjectHeap!A8" => "obj_3",
-        "ObjectHeap!B8" => "superclass",
-        "ObjectHeap!C8" => "Object",
-      },
-      values: ["ObjectHeap!D8"],
-    )
-    assert_equal "Class", r[:values]["ObjectHeap!D8"],
-      "ObjectHeap D auto-fill must VLOOKUP class from an earlier row with the same obj_id"
-  end
-
   # ---------------------------------------------------------------------------
   # 11. OCLASS — load ::Object class (same formula shape as CLASS)
   # The OCLASS opcode appears in programs that use `class << ...` (SCLASS) which

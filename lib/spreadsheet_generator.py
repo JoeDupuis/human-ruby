@@ -1525,15 +1525,9 @@ def build_object_heap_sheet(wb, taken_names, extra_seed=None):
     seed_start = row
     for tup in seed:
         for i, val in enumerate(tup):
-            if i == 2:
-                fill = YELLOW
-            elif i == 3:
-                fill = GREY
-            else:
-                fill = None
             style_cell(
                 ws, row, i + 1, val,
-                font=NORMAL_FONT, fill=fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+                font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
         style_cell(
             ws, row, 5, '=ADDRESS(ROW(), 3, 4, TRUE, "ObjectHeap")',
@@ -1559,17 +1553,13 @@ def build_object_heap_sheet(wb, taken_names, extra_seed=None):
 
     first_data_row = seed_start
     for _ in range(20):
-        class_formula = (
-            f'=IFERROR(IF(A{row}="", "",'
-            f' VLOOKUP(A{row}, $A${first_data_row}:D{row - 1}, 4, FALSE)), "")'
-        )
         style_cell(ws, row, 1, "", font=NORMAL_FONT, fill=YELLOW,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         style_cell(ws, row, 2, "", font=NORMAL_FONT, fill=YELLOW,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         style_cell(ws, row, 3, "", font=NORMAL_FONT, fill=YELLOW,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-        style_cell(ws, row, 4, class_formula, font=NORMAL_FONT, fill=GREY,
+        style_cell(ws, row, 4, "", font=NORMAL_FONT, fill=YELLOW,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         style_cell(
             ws, row, 5,
