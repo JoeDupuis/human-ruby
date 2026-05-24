@@ -504,10 +504,10 @@ class TestCLI < Minitest::Test
 
       desc_col = notes_col - 2
       links_col = notes_col + 3
-      # (frame_id / base_offset step wording carries a "(caller's ...)"
-      # hint now; irep / return_into_reg keep the bare "field:" form.)
+      # frame_id sources from the monotonic counter; the description carries
+      # that hint. base_offset still anchors on the caller.
       detectors = {
-          "frame_id": "frame_id (last ready",
+          "frame_id": "frame_id (from NextFrameId",
           "irep": "irep:",
           "base_offset": "base_offset (last ready",
           "return_into_reg": "return_into_reg:",
@@ -524,12 +524,16 @@ class TestCLI < Minitest::Test
       missing = [k for k in detectors if k not in formulas]
       assert not missing, f"missing CallStack field rows: {missing}"
 
+      # frame_id / irep use the COUNTA next-row anchor (no `-1` adjustment).
+      # base_offset / return_into_reg use the MATCH-anchored row expression
+      # (`MATCH(...)+first_data_row-1, COUNTA(...)+first_data_row`) so they
+      # target the new row regardless of whether irep has been typed yet.
       assert "CallStack_first_data_row)" in formulas["frame_id"], formulas["frame_id"]
       assert "CallStack_first_data_row)" in formulas["irep"], formulas["irep"]
-      assert "CallStack_first_data_row - 1)" not in formulas["frame_id"], formulas["frame_id"]
-      assert "CallStack_first_data_row - 1)" not in formulas["irep"], formulas["irep"]
-      assert "CallStack_first_data_row - 1)" in formulas["base_offset"], formulas["base_offset"]
-      assert "CallStack_first_data_row - 1)" in formulas["return_into_reg"], formulas["return_into_reg"]
+      assert "CallStack_first_data_row - 1" not in formulas["frame_id"], formulas["frame_id"]
+      assert "CallStack_first_data_row - 1" not in formulas["irep"], formulas["irep"]
+      assert "CallStack_first_data_row - 1," in formulas["base_offset"], formulas["base_offset"]
+      assert "CallStack_first_data_row - 1," in formulas["return_into_reg"], formulas["return_into_reg"]
       print("base_link=" + formulas["base_offset"])
       print("return_link=" + formulas["return_into_reg"])
     PY

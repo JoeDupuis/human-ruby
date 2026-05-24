@@ -874,12 +874,13 @@ _CS_NEXT_ROW = "(COUNTA(CallStack_irep) + CallStack_first_data_row)"
 # pasted irep gets navigated to the caller's row and types the new-frame
 # data on top of it, silently destroying the push.
 #
-# Anchor on the new frame's expected frame_id (= MAX(ready) + 1). After
-# sub-step 4 (frame_id) is filled, MATCH finds it on the new row. Before
-# that, fall back to the next-empty row via COUNTA(frame_id).
+# Anchor on the new frame's expected frame_id (= CallStack_next_frame_id,
+# the monotonic counter). After sub-step 4 (frame_id) is filled, MATCH
+# finds it on the new row. Before that, fall back to the next-empty row
+# via COUNTA(frame_id).
 _CS_NEW_FRAME_ROW_AFTER_IREP = (
     "IFERROR("
-    "MATCH(MAX(CallStack_ready_fid) + 1, CallStack_frame_id, 0) "
+    "MATCH(CallStack_next_frame_id, CallStack_frame_id, 0) "
     "+ CallStack_first_data_row - 1, "
     "COUNTA(CallStack_frame_id) + CallStack_first_data_row)"
 )
@@ -901,6 +902,7 @@ NAV_TOKEN_CONFIG = {
     "{{NAV_CS_NEXT_G}}":   ("CallStack",  "G", "→ new row, return_to",  _CS_NEW_FRAME_ROW_AFTER_IREP),
     "{{NAV_CS_PARKED}}":   ("CallStack",  "E", "→ parked_at_step (▶)",  _CS_ACTIVE_ROW),
     "{{NAV_CS_RETURN}}":   ("CallStack",  "G", "→ return_into_reg (▶)", _CS_ACTIVE_ROW),
+    "{{NAV_NEXT_FID}}":    ("CallStack",  "K", "→ NextFrameId counter", "CallStack_first_data_row"),
     "{{NAV_STDOUT_NEXT}}": ("stdout",     "A", "→ next stdout row",     _STDOUT_NEXT_ROW),
 }
 
@@ -1269,7 +1271,7 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
 def build_callstack_sheet(wb, taken_names, max_stack_depth):
     ws = wb.create_sheet(title=safe_sheet_name("CallStack", taken_names))
     widths = {"A": 10, "B": 12, "C": 28, "D": 16, "E": 18, "F": 18, "G": 10,
-              "H": 18, "I": 28, "J": 10}
+              "H": 18, "I": 28, "J": 10, "K": 14}
     for col, w in widths.items():
         ws.column_dimensions[col].width = w
     # J = ready_fid: a hidden, formula-driven helper (frame_id of ready
@@ -1277,6 +1279,13 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
     # time. Classic single-range MAX — no MAXIFS (#NAME? via openpyxl), no
     # array/@-injection.
     ws.column_dimensions["J"].hidden = True
+    # K = next_frame_id: a single monotonic counter cell, sitting in main's
+    # row (K6). Lives in main's row because main never gets popped, so its
+    # value survives every RETURN. The SEND ritual reads it as the new
+    # frame_id and increments it. Naming things `<thing>_<frame_id>_<step>`
+    # (proc, env, ary, hash, kwargs) needs unique frame_ids — anchoring on
+    # MAX(live frames)+1 reuses ids after a pop, which makes nested
+    # closures share env rows.
 
     row = 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=9)
@@ -1301,7 +1310,8 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
     write_table_header(
         ws, row,
         ["active", "frame_id", "irep", "base_offset", "parked_at_step",
-         "proc_id", "return_into_reg", "ready", "resume_link", "ready_fid"],
+         "proc_id", "return_into_reg", "ready", "resume_link", "ready_fid",
+         "next_frame_id"],
     )
     row += 1
     first_data_row = row
@@ -1346,6 +1356,11 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
         # J ready_fid (hidden helper)
         style_cell(ws, row, 10, f'=IF(H{row}<>"", B{row}, "")', font=NORMAL_FONT,
                    fill=GREY, border=THIN_BORDER, alignment=CENTER)
+        # K next_frame_id: monotonic counter, seeded to 1 (main is 0, next
+        # available is 1). Only this row (main's) holds the counter; other
+        # data rows leave K blank.
+        style_cell(ws, row, 11, 1, font=NORMAL_FONT, fill=YELLOW,
+                   border=THIN_BORDER, alignment=CENTER)
         row += 1
 
     for _ in range(max(max_stack_depth - 1, 0)):
@@ -1364,6 +1379,9 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
         # J ready_fid (hidden helper; references H = ready)
         style_cell(ws, row, 10, f'=IF(H{row}<>"", B{row}, "")', font=NORMAL_FONT,
                    fill=GREY, border=THIN_BORDER, alignment=CENTER)
+        # K next_frame_id: blank for non-main rows (counter only lives in main's row)
+        style_cell(ws, row, 11, "", font=NORMAL_FONT, fill=GREY,
+                   border=THIN_BORDER, alignment=CENTER)
         row += 1
     last_data_row = row - 1
 
@@ -1813,6 +1831,10 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
                          f"{cs_sheet}!$H${cs_first}:$H${cs_last}")
     define_workbook_name(wb, "CallStack_ready_fid",
                          f"{cs_sheet}!$J${cs_first}:$J${cs_last}")
+    # Monotonic counter cell, anchored on main's row (cs_first). main never
+    # pops, so the value survives every RETURN.
+    define_workbook_name(wb, "CallStack_next_frame_id",
+                         f"{cs_sheet}!$K${cs_first}")
     define_workbook_name(wb, "CallStack_first_data_row",
                          str(cs_first))
     # B:H of the active row — frame_id..proc_id. Deleting the ▶ row therefore

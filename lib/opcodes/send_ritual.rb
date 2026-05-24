@@ -12,21 +12,27 @@ module Opcodes
       next_step = step_number ? step_number + 1 : "(this step + 1)"
       a = a_index_for(dest)
       irep_lookup = build_irep_lookup(receiver_kind, dest, method_sym)
-      # New-frame anchor: the caller is the deepest *ready* frame. Every
-      # frame is marked ready (via the _prep sheet) before it runs, so at
-      # SEND time the caller is ready and the brand-new frame is the only
-      # not-ready one. `CallStack_ready_fid` is a hidden helper column
-      # (= frame_id where ready, else ""), so MAX over it yields the
-      # caller's frame_id and STAYS correct after the new frame_id is
-      # typed (the new frame isn't ready yet → excluded) — immune to step
-      # ordering. Non-circular on the irep sheet; classic single-range MAX
-      # (no MAXIFS — openpyxl omits the _xlfn. prefix → #NAME?; no
-      # array/@-injection). The user enters the shown number.
+      # New-frame anchor for the *base* lookup: the caller is the deepest
+      # *ready* frame. Every frame is marked ready (via the _prep sheet)
+      # before it runs, so at SEND time the caller is ready and the
+      # brand-new frame is the only not-ready one. `CallStack_ready_fid`
+      # is a hidden helper column (= frame_id where ready, else ""), so
+      # MAX over it yields the caller's frame_id and STAYS correct after
+      # the new frame_id is typed (the new frame isn't ready yet →
+      # excluded) — immune to step ordering. Non-circular on the irep
+      # sheet; classic single-range MAX (no MAXIFS — openpyxl omits the
+      # _xlfn. prefix → #NAME?; no array/@-injection).
+      #
+      # New frame_id sources from `CallStack_next_frame_id` — a monotonic
+      # counter cell, not `MAX(live) + 1`. Anchoring on live frames reuses
+      # ids after a pop, so two consecutive calls to the same method land
+      # on the same frame_id; `proc_<frame_id>_<step>` and `env_<frame_id>`
+      # then collide on ObjectHeap and the idempotent-skip CF makes the
+      # user reuse the previous invocation's proc/env. Closures break.
       caller_fid = "MAX(CallStack_ready_fid)"
       caller_row = "MATCH(#{caller_fid}, CallStack_frame_id, 0)"
-      cs_caller_frame_id = caller_fid
+      new_frame_id_expr = "CallStack_next_frame_id"
       cs_caller_base = "INDEX(CallStack_base, #{caller_row})"
-      irep_caller_frame_id = caller_fid
 
       arity_n, arity_nk = arg_phrase[:arity]
 
@@ -51,7 +57,7 @@ module Opcodes
       lines << "#{step}b. return_into_reg (column G):\t#{dest}\t{{NAV_CS_RETURN}}"
       step += 1
 
-      pack_lines, step = build_kwarg_pack_lines(step, dest, arity_n, arity_nk, "#{irep_caller_frame_id} + 1")
+      pack_lines, step = build_kwarg_pack_lines(step, dest, arity_n, arity_nk, new_frame_id_expr)
       lines.concat(pack_lines)
 
       vmstack_link = %{=HYPERLINK("#VMStack_returning", "→ select Returning cells")}
@@ -71,9 +77,9 @@ module Opcodes
         else
           ""
         end
-      lines << "#{step}. Switch back to CallStack. Append a new row at the bottom with these values:\t\t{{SELECT_VALUES}}\t{{NAV_CS_NEXT}}\t=#{cs_caller_frame_id} + 1\t#{irep_lookup}\t=#{cs_caller_base} + #{a}*8\t\t#{cs_proc_id_inline}\t#{dest}"
+      lines << "#{step}. Switch back to CallStack. Append a new row at the bottom with these values:\t\t{{SELECT_VALUES}}\t{{NAV_CS_NEXT}}\t=#{new_frame_id_expr}\t#{irep_lookup}\t=#{cs_caller_base} + #{a}*8\t\t#{cs_proc_id_inline}\t#{dest}"
       step += 1
-      lines << "#{step}. frame_id (last ready frame + 1 — type this number):\t=#{cs_caller_frame_id} + 1\t{{NAV_CS_NEXT_B}}"
+      lines << "#{step}. frame_id (from NextFrameId counter — type this number):\t=#{new_frame_id_expr}\t{{NAV_CS_NEXT_B}}"
       step += 1
       lines << "#{step}. irep:\t#{irep_lookup}\t{{NAV_CS_NEXT_C}}"
       step += 1
@@ -104,6 +110,11 @@ module Opcodes
       lines << "#{step}. #{proc_id_label}\t#{proc_id_value}\t{{NAV_CS_NEXT_F}}"
       step += 1
       lines << "#{step}. return_into_reg:\t#{dest}\t{{NAV_CS_NEXT_G}}"
+      step += 1
+      # Burn the frame_id we just consumed. Paste as VALUE — the cell can't
+      # hold a formula referencing itself. Next SEND/EXEC reads the new
+      # value via `=CallStack_next_frame_id`.
+      lines << "#{step}. Increment NextFrameId on CallStack (paste as VALUE):\t=CallStack_next_frame_id + 1\t{{NAV_NEXT_FID}}"
 
       lines
     end

@@ -37,7 +37,12 @@ module Opcodes
     end
 
     def caller_argc_expr
-      caller_match = "MATCH(MAX(CallStack_frame_id)-1, CallStack_frame_id, 0)"
+      # Caller = the second-largest ready frame_id (active is the largest).
+      # `MAX(frame_id)-1` would assume consecutive ids; monotonic frame_ids
+      # break that (e.g. active=7 with caller=0 after several pop/push cycles).
+      # `LARGE(ready_fid, 2)` finds the caller by stack position regardless
+      # of id arithmetic. Single-range LARGE is openpyxl-safe (no _xlfn).
+      caller_match = "MATCH(LARGE(CallStack_ready_fid, 2), CallStack_frame_id, 0)"
       caller_irep = "INDEX(CallStack_irep, #{caller_match})"
       caller_parked = "INDEX(CallStack_parked_at, #{caller_match})"
       send_row = %(VLOOKUP(#{caller_irep} & "|" & (#{caller_parked} - 1), Registry_StepRows, 2, FALSE))

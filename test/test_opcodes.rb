@@ -64,10 +64,11 @@ class TestOpcodes < Minitest::Test
     assert_equal "", parts[1]
     assert_equal "{{SELECT_VALUES}}", parts[2]
     assert_equal "{{NAV_CS_NEXT}}", parts[3]
-    # New frame anchors on the caller = the CallStack row directly above
-    # (relative via the new cell's ROW()), recursion-correct at any depth
-    # and non-circular.
-    assert_equal '=MAX(CallStack_ready_fid) + 1', parts[4]
+    # New frame_id sources from the monotonic counter cell, not from the
+    # live-frames anchor (which would reuse popped ids and break closures).
+    # Base still anchors on the deepest ready frame (correct caller for the
+    # arity-arithmetic base shift).
+    assert_equal '=CallStack_next_frame_id', parts[4]
     assert_match(/\A=IFERROR/, parts[5])
     assert_equal '=INDEX(CallStack_base, MATCH(MAX(CallStack_ready_fid), CallStack_frame_id, 0)) + 5*8', parts[6]
     assert_equal "", parts[7]   # E parked
@@ -76,19 +77,20 @@ class TestOpcodes < Minitest::Test
   end
 
   def test_recursive_send_anchors_new_frame_on_caller_row_above
-    # Regression: the push must anchor the new frame on the caller = the
-    # deepest *ready* frame (MAXIFS over CallStack_ready). Earlier anchors
-    # (first same-irep frame; MAX(frame_id); ROW()-relative) each broke
-    # under recursion or had a wrong/garbled preview.
+    # The push must source the new frame_id from the monotonic counter
+    # (so consecutive calls to the same method don't reuse a popped id and
+    # collide on `proc_<frame_id>_<step>` / `env_<frame_id>`). Base still
+    # anchors on the deepest *ready* frame — the right caller for the
+    # arity-arithmetic base shift.
     %w[SSEND SEND SUPER].each do |op|
       args = op == "SUPER" ? ["R4", "n=0"] : ["R4", ":factorial", "n=1"]
       body = render(op, args)
-      fid = body.lines.find { |l| l.include?("frame_id (last ready") }
+      fid = body.lines.find { |l| l.include?("frame_id (from NextFrameId") }
       base = body.lines.find { |l| l.include?("base_offset (last ready") }
       refute_nil fid, "#{op}: no frame_id step"
       refute_nil base, "#{op}: no base_offset step"
-      assert_includes fid, '=MAX(CallStack_ready_fid) + 1',
-        "#{op}: frame_id must be (deepest ready frame) + 1"
+      assert_includes fid, '=CallStack_next_frame_id',
+        "#{op}: frame_id must come from the monotonic counter"
       assert_includes base, '=INDEX(CallStack_base, MATCH(MAX(CallStack_ready_fid), CallStack_frame_id, 0)) +',
         "#{op}: base_offset must anchor on the deepest ready frame"
       refute_includes body, 'MATCH("factorial", CallStack_irep, 0)',
@@ -137,9 +139,14 @@ class TestOpcodes < Minitest::Test
     body = render("SEND", ["R5", ":bar", "n=0"])
     refute_includes body, "sheet and follow its instructions from step 0"
     refute_includes body, "Click the new row's resume_link to jump"
-    last_line = body.lines.map(&:rstrip).reject(&:empty?).last
-    assert_includes last_line, "return_into_reg:"
-    assert_includes last_line, "{{NAV_CS_NEXT_G}}"
+    # return_into_reg is the LAST new-row write (NAV_CS_NEXT_G). The very
+    # last line of the ritual is the NextFrameId increment, which targets
+    # the counter cell, not the new row.
+    new_row_lines = body.lines.select { |l| l.match?(/\{\{NAV_CS_NEXT_[A-Z]\}\}/) }
+    refute_empty new_row_lines
+    last_new_row_line = new_row_lines.last
+    assert_includes last_new_row_line, "return_into_reg:"
+    assert_includes last_new_row_line, "{{NAV_CS_NEXT_G}}"
   end
 
   def test_send_packs_kwargs_to_object_heap_when_nk_positive
@@ -152,8 +159,8 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "b. In column B (key), type:"
     assert_includes body, "c. In column C (value), type:"
     refute_includes body, "pack the 2 keyword pairs"
-    # obj_id uses (deepest ready frame) + 1 = the new frame's id
-    assert_includes body, '"kwargs_" & (MAX(CallStack_ready_fid) + 1)'
+    # obj_id uses the monotonic counter = the new frame's id
+    assert_includes body, '"kwargs_" & (CallStack_next_frame_id)'
     assert_includes body, "=Editable_R3"
     assert_includes body, "=Editable_R6"
     assert_includes body, "Clear R3."

@@ -99,14 +99,16 @@ class TestE2E < Minitest::Test
 
     refute_includes full_xml, "{{ARGC_COL}}",
       "{{ARGC_COL}} placeholder must be substituted before save"
-    # The ENTER argc lookup is the only formula that uses MATCH(MAX(frame_id)-1
-    # to identify the caller. After the caller_irep is interpolated, the
-    # column letter follows as "'!<COL>". Default raw-ops mode → argc at col G.
+    # The ENTER argc lookup uses LARGE(CallStack_ready_fid, 2) to find the
+    # caller (second-largest ready frame_id). Monotonic frame_ids broke the
+    # old `MAX(frame_id)-1` arithmetic (active=7 doesn't imply caller=6).
+    # After the caller_irep is interpolated, the column letter follows as
+    # "'!<COL>". Default raw-ops mode → argc at col G.
     # `[^<]` keeps the match within a single formula's text content
     # (cell formulas can't contain `<` — those start XML tags).
-    assert_match(%r{MATCH\(MAX\(CallStack_frame_id\)-1[^<]+?'!G"}, full_xml,
+    assert_match(%r{LARGE\(CallStack_ready_fid, 2\)[^<]+?'!G"}, full_xml,
       "ENTER's argc lookup should reference column G in default raw-ops mode")
-    refute_match(%r{MATCH\(MAX\(CallStack_frame_id\)-1[^<]+?'!F"}, full_xml,
+    refute_match(%r{LARGE\(CallStack_ready_fid, 2\)[^<]+?'!F"}, full_xml,
       "ENTER must not reference column F in default raw-ops mode (Notes lives there)")
   end
 
@@ -210,8 +212,8 @@ class TestE2E < Minitest::Test
       %q{base_offset already set on the new CallStack row},
       "new-row base_offset must be non-idempotent (no skip sentence)"
     assert_includes full_xml,
-      %q{MAX(CallStack_ready_fid) + 1},
-      "new frame_id must be (deepest ready frame) + 1"
+      %q{CallStack_next_frame_id},
+      "new frame_id must source from the monotonic counter (CallStack_next_frame_id)"
     assert_includes full_xml,
       %q{INDEX(CallStack_base, MATCH(MAX(CallStack_ready_fid), CallStack_frame_id, 0))},
       "new base_offset must anchor on the deepest ready frame"
@@ -225,7 +227,7 @@ class TestE2E < Minitest::Test
     assert status.success?
 
     refute_includes full_xml, "{{ARGC_COL}}"
-    assert_match(%r{MATCH\(MAX\(CallStack_frame_id\)-1[^<]+?'!F"}, full_xml,
+    assert_match(%r{LARGE\(CallStack_ready_fid, 2\)[^<]+?'!F"}, full_xml,
       "ENTER's argc lookup should reference column F when --no-raw-ops shifts argc one column left")
   end
 
@@ -336,7 +338,7 @@ class TestE2E < Minitest::Test
         from openpyxl import load_workbook
         wb = load_workbook(#{out.inspect}, data_only=False)
         bad = "COUNTA(CallStack_irep) + CallStack_first_data_row - 1"
-        good = "MATCH(MAX(CallStack_ready_fid) + 1, CallStack_frame_id, 0)"
+        good = "MATCH(CallStack_next_frame_id, CallStack_frame_id, 0)"
         found = False
         for sheet in wb.sheetnames:
             if not sheet.startswith("irep_"): continue

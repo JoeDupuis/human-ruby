@@ -209,10 +209,14 @@ class TestFormulaConditionals < FormulaEvalTest
   def test_enter_argc_ok_when_caller_sent_two_args
     # The generated workbook already has G35=2 (the argc for the f(1,2) SSEND).
     # We just simulate the CallStack so INDIRECT resolves to irep_main!G35.
+    # Both caller and callee must be marked ready (column H = ✓) — ENTER's
+    # caller lookup uses LARGE(CallStack_ready_fid, 2), which needs the new
+    # frame's ready bit set (the _prep step has run before ENTER fires).
     stack = {
       "CallStack!B6" => 1, "CallStack!C6" => "main", "CallStack!D6" => 0,
-      "CallStack!E6" => 5, "CallStack!G6" => "✓",
+      "CallStack!E6" => 5, "CallStack!H6" => "✓",
       "CallStack!B7" => 2, "CallStack!C7" => "f",   "CallStack!D7" => 48,
+      "CallStack!H7" => "✓",
     }
     r = evaluate(
       source: ENTER_SRC,
