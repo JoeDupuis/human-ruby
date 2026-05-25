@@ -105,3 +105,89 @@ The reliable pattern for class/module/instance allocation:
    ```
 
 What goes wrong if you try to put the allocation formula directly in the paste cell instead: when the user pastes into ObjectHeap row 6, the helper columns recompute to include row 6 itself, the lookup matches row 6, and `INDEX` returns row 6's value — which is the formula it's currently evaluating. Excel detects the circular reference and the cell breaks. The `Editable_R[a]` indirection avoids this because the cache lives outside the heap entirely.
+
+## Substep taxonomy (the only five kinds allowed)
+
+Every substep emitted by any opcode renderer MUST be exactly one of the five types below. There are no other types. If you find yourself wanting to emit a row that isn't on this list — stop. Either it's one of these in disguise, or it's prose that doesn't belong in the step grid. Each type has a fixed shape across four columns; emit the right shape and the conditional-format colors follow. Don't try to force a color from the renderer.
+
+The four columns:
+- **Description** — what the user reads. Static string or a formula resolving to one sentence (see "no conditional prose" above).
+- **Value** — the cell the user copies from. Literal, formula, `x`, or empty depending on type.
+- **Note** — checklist marker. Empty when the step still needs doing; gets ticked as the user progresses. Drives "where am I" link targeting from other steps.
+- **Link** — clicking selects the cell(s) the user must act on next. Hyperlink formula; empty for purple skips.
+
+### Set step (blue)
+
+The default "write a value somewhere" step.
+
+- **Description:** `Set <dest> to:` (`<dest>` = human-readable destination — `R[a]`, `ObjectHeap[3].name`, etc.).
+- **Value:** the value to copy. Literal (`5`, `"hello"`), register read (`=Editable_R3`), or multi-source formula that concatenates/computes from several places. The cell evaluates to whatever the user must paste.
+- **Note:** empty.
+- **Link:** selects the destination cell so the user can click → paste.
+
+**Dynamic-to-purple:** whenever it's possible to detect the destination already holds the correct value, the step must downgrade itself to a purple skip (description switches to "already set", value blanks, link blanks). Don't emit a separate "if already set, skip" prose step — bake the downgrade into this row's formulas.
+
+### Delete step (red)
+
+Clears one or more cells.
+
+- **Description:** `Delete <target>` / `Clear R3` / `Empty the args row` / etc.
+- **Value:** literal `x` (so the user can copy quickly, but the real action is pressing Backspace/Delete on the linked cells).
+- **Note:** empty.
+- **Link:** selects the cell(s) to empty (may be multi-cell).
+
+Backward jumps reuse this shape — see Jump below.
+
+### Skip step (purple)
+
+A no-op. Common sources:
+- A blue set whose destination already holds the value.
+- A green sync whose editable column already matches the reference column.
+- A passing arg-check.
+- A conditional jump whose condition is false.
+
+- **Description:** explains *why* nothing is needed (e.g., `` `Bob` already exists as obj_3 — nothing to do.``). Almost always a formula's "true" branch.
+- **Value:** empty.
+- **Note:** empty.
+- **Link:** **MUST be empty.** A purple skip NEVER has a link. If you're tempted to add one, the step isn't a skip — pick another type.
+
+Purple is almost always a *dynamic* state of another type, not a hand-written row. Author the blue/green/yellow shape with formulas that flip to purple when the precondition is met. Standalone purple rows are rare (genuine "noop forever" cases only).
+
+### Register sync (green)
+
+The VM can't use bidirectional pointers, so reference columns (formula-driven) and editable columns (user-pasted) coexist. At key points the user copies the reference column into the editable column to commit state.
+
+- **Description:** what's being synced (e.g., `Sync R0..R3 from reference into editable`).
+- **Value:** literal `x` (quick-copy convention; the real action is "select reference cells, copy, paste into editable").
+- **Note:** empty.
+- **Link:** selects the **reference** cells the user must copy from.
+
+**Dynamic-to-purple:** when the editable column already equals the reference column, the row must downgrade to a purple skip (no link).
+
+### Jump (yellow forward / red backward)
+
+Control flow moves the user past or before the current row.
+
+**Forward jump (yellow):**
+- **Description:** explains where we're going (e.g., `Jump forward — condition false, continue at the next opcode`).
+- **Value:** empty.
+- **Note:** empty.
+- **Link:** selects the **value cell of the next substep to run**. Clicking teleports the user there.
+
+**Backward jump (red — same shape as a delete step):**
+The mechanism is "clear notes so the next 'where am I' lookup lands earlier". The step becomes a delete:
+- **Description:** explains the loop / backward branch (e.g., `Loop back — clear the notes below`).
+- **Value:** literal `x`.
+- **Note:** empty.
+- **Link:** selects the note cells that need clearing so the next forward link resolves to the earlier step.
+
+(Notes are checklist markers used by other links to find "the next unfinished step". Clearing them is how you implement "go back".)
+
+### Authoring checklist
+
+Before emitting a substep, ask:
+1. Which of the five types is this? If you can't pick one, the row shouldn't exist.
+2. Does the shape match (description / value / note / link filled per the spec)?
+3. If blue or green, does it dynamically collapse to purple when the work is already done? Purple's link cell must be empty.
+4. Am I leaving conditional prose for the user to evaluate? Push it into a formula (Rule 1 above).
+5. Am I leaving placeholder text like `obj_<n>` for the user to substitute? Compute it with a formula (Rule 2 above).
