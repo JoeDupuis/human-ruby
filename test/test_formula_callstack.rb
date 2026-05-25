@@ -68,6 +68,61 @@ class TestFormulaCallStack < FormulaEvalTest
     b = make_counter.call
   RUBY
 
+  # The increment used to live as the last step of every SEND/EXEC ritual,
+  # but step 7 of the same ritual already made the new frame active, so the
+  # back-to-active-frame link rerouted the user through _prep before they
+  # reached the increment. The increment now lives in _prep itself — gated
+  # between "clear notes" and "set ready" so it can't be skipped.
+  PREP_INCREMENT_SRC = "def foo; end\nfoo\nfoo\n".freeze
+
+  def test_prep_advance_target_is_max_plus_one_when_counter_lags
+    # Simulate the moment right after a SEND just appended frame_id=3 and
+    # cleared parked_at_step (making it active). K6 still holds 3 — the
+    # ritual no longer advances it. _prep's job: compute MAX+1 = 4.
+    r = evaluate(
+      source: PREP_INCREMENT_SRC,
+      writes: {
+        "CallStack!B6" => 0, "CallStack!C6" => "main",
+        "CallStack!D6" => 0, "CallStack!H6" => "✓",
+        "CallStack!B7" => 3, "CallStack!C7" => "foo",
+        "CallStack!D7" => 8,  # H7 blank => NOT ready
+        "CallStack_next_frame_id" => 3,
+      },
+      locate: {
+        target: { sheet: "_prep", contains: "MAX(CallStack_frame_id) + 1", nth: 1 },
+      },
+      values: [:target],
+    )
+    assert_equal 4, r[:values]["target"],
+      "_prep increment-target formula must evaluate to MAX(live frame_ids) + 1"
+  end
+
+  def test_prep_advance_is_skipped_when_counter_already_ahead
+    # If a previous _prep visit already advanced K6 past the active frame,
+    # the increment row collapses to "" (skip). Otherwise the user would be
+    # told to re-paste the same value, which is noise.
+    r = evaluate(
+      source: PREP_INCREMENT_SRC,
+      writes: {
+        "CallStack!B6" => 0, "CallStack!C6" => "main",
+        "CallStack!D6" => 0, "CallStack!H6" => "✓",
+        "CallStack!B7" => 3, "CallStack!C7" => "foo",
+        "CallStack!D7" => 8,
+        "CallStack_next_frame_id" => 4,  # already advanced
+      },
+      locate: {
+        target: { sheet: "_prep", contains: "MAX(CallStack_frame_id) + 1", nth: 1 },
+      },
+      values: [:target],
+    )
+    # openpyxl reads an empty-string formula result back as nil; either is
+    # an acceptable "the row collapsed to blank" signal.
+    got = r[:values]["target"]
+    assert(got == "" || got.nil?,
+      "_prep increment-target must collapse to blank when counter is already " \
+      "past the active frame, got #{got.inspect}")
+  end
+
   def test_new_frame_id_is_monotonic_does_not_reuse_popped_id
     # Seed: only main is live. A previous call already consumed frame_id 1
     # (popped, gone from CallStack), so the counter has advanced to 2.

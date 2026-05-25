@@ -729,6 +729,75 @@ def step_value_cell(value):
     return value if value != "" else "x"
 
 
+# `(leave blank` at the start of a parenthetical is the inert marker —
+# the step asks the user to do nothing. Matching just `leave blank`
+# anywhere would false-positive the SEND `:call` proc_id step, whose
+# description says "...; leave blank if it's a regular object..." but
+# still carries a real value to type.
+_INERT_STEP_RE = re.compile(r"\(leave\s+blank", re.IGNORECASE)
+
+
+def inert_target_cell(raw_paste):
+    """For an inert step (`leave blank` semantics), find the cell its
+    navigation hint points at. Returns an Excel expression (using INDIRECT
+    so the reference survives row shifts) or None if the step has no
+    NAV-table hint we recognize. The expression is wrapped so callers can
+    compose conditions like `<expr><>""`."""
+    for token in raw_paste or []:
+        if not isinstance(token, str):
+            continue
+        config = NAV_TOKEN_CONFIG.get(token)
+        if not config:
+            continue
+        sheet, col, _label, row_expr = config
+        # row_expr can be either a bare expression or wrapped in (...).
+        # INDIRECT needs the row evaluated as a number — wrap defensively.
+        return f'INDIRECT("{sheet}!{col}" & ({row_expr}))'
+    return None
+
+
+def inert_paste_with_conditional_link(paste, target_expr):
+    """Wrap the nav hyperlink in an IF() so the link cell is blank when the
+    inert target is empty (steady state — nothing to do), and shows the
+    navigation link only when the target turned out non-empty (so the user
+    can jump there and delete it)."""
+    result = []
+    for token in paste:
+        if (isinstance(token, str)
+                and token.startswith("{{NAV_")
+                and token in NAV_TOKEN_CONFIG):
+            sheet, col, label, row_expr = NAV_TOKEN_CONFIG[token]
+            # Build the same HYPERLINK the normal resolver would emit, then
+            # gate it on the target being non-empty. Escape the label's quotes
+            # for the inner string literal.
+            label_esc = label.replace('"', '""')
+            link = (
+                f'HYPERLINK("#"&CELL("address", '
+                f'INDIRECT("{sheet}!{col}" & ({row_expr}))), "{label_esc}")'
+            )
+            result.append(f'=IF({target_expr}<>"", {link}, "")')
+        else:
+            result.append(token)
+    return result
+
+
+def is_inert_step(desc, value=""):
+    """A step that asks the user to do nothing (e.g. the SEND ritual's
+    `proc_id (leave blank — no Proc obj_id for method calls):`). Without
+    this signal the renderer would slap an "x" placeholder in the value
+    cell and a HYPERLINK in the links column — both of which mislead the
+    user into pasting "x" into the target cell.
+
+    Inert iff the description carries the `(leave blank` marker AND the
+    step has no value to type — a non-empty value means the step is
+    actually doing something, regardless of the prose."""
+    if not desc:
+        return False
+    if value:
+        return False
+    return bool(_INERT_STEP_RE.search(str(desc)))
+
+
 def value_is_navigation_link(value):
     if not isinstance(value, str):
         return False
@@ -1125,6 +1194,8 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
             raw_sub_paste = list(sub_paste)
             sub_value, sub_paste = move_value_link_to_links_column(sub_value, sub_paste)
             sub_op_fill = classify_op_fill(sub_desc)
+            sub_inert = is_inert_step(sub_desc, sub_value)
+            inert_target = inert_target_cell(raw_sub_paste) if sub_inert else None
             sub_idem = idem_skip_for_row(
                 sub_desc, raw_sub_paste, register_rows, value_col, row,
                 heap_ctx=heap_ctx_by_idx.get(idx),
@@ -1138,26 +1209,57 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
             if show_raw_ops:
                 style_cell(ws, row, 3, "", font=OP_FONT, fill=GREY,
                            border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+            # Inert "leave blank" steps: no "x" placeholder, no link, and
+            # purple (OP_NAV_FILL / skip) as the default fill — it reads as
+            # "you can skip this, the cell is already empty as required".
+            # A CF rule below flips the row to red (OP_DELETE_FILL) when
+            # the target cell turns out non-empty (the user accidentally
+            # set it) so the human is prompted to clean it up.
+            sub_body_fill = OP_NAV_FILL if sub_inert else sub_op_fill
             style_cell(
                 ws, row, body_col, sub_body,
-                font=NORMAL_FONT, fill=sub_op_fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+                font=NORMAL_FONT, fill=sub_body_fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
+            value_cell_text = "" if sub_inert else step_value_cell(sub_value)
+            value_cell_fill = OP_NAV_FILL if sub_inert else (sub_op_fill or (GREY if sub_value else None))
             style_cell(
-                ws, row, value_col, step_value_cell(sub_value),
-                font=NORMAL_FONT, fill=sub_op_fill or (GREY if sub_value else None),
+                ws, row, value_col, value_cell_text,
+                font=NORMAL_FONT, fill=value_cell_fill,
                 border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
             style_cell(ws, row, notes_col, "",
-                       font=NORMAL_FONT, fill=sub_op_fill,
+                       font=NORMAL_FONT, fill=OP_NAV_FILL if sub_inert else sub_op_fill,
                        border=THIN_BORDER, alignment=CENTER)
             style_cell(ws, row, spacer_col, "", fill=BLACK_FILL, border=THIN_BORDER)
-            sub_paste = resolve_paste_placeholders(ws.parent, ws, row, sub_paste, links_col, register_rows)
-            for i, paste_val in enumerate(sub_paste):
+            # Inert steps drop their navigation link in the steady state —
+            # the cell is already empty, nothing to navigate to. But if the
+            # CF flips the row red (because the user set the target), the
+            # link to that cell becomes useful so they can jump and delete.
+            # Solved by always rendering the link cell but using IF() to
+            # blank it when the target is empty.
+            sub_paste_to_render = (
+                inert_paste_with_conditional_link(sub_paste, inert_target)
+                if sub_inert and inert_target else
+                ([] if sub_inert else sub_paste)
+            )
+            sub_paste_to_render = resolve_paste_placeholders(ws.parent, ws, row, sub_paste_to_render, links_col, register_rows)
+            for i, paste_val in enumerate(sub_paste_to_render):
                 cell_val = "" if (hide_debug and i >= 1) else paste_val
                 style_cell(
                     ws, row, links_col + i, cell_val,
                     font=NORMAL_FONT, fill=GREY if cell_val else None,
                     border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
+                )
+            # CF: when the inert-step target cell is non-empty (user
+            # accidentally set it), tint the whole row red so they know to
+            # clean it up. Cell-references via INDIRECT keep this immune
+            # to row shifts.
+            if sub_inert and inert_target:
+                non_empty_cond = f'{inert_target}<>""'
+                ws.conditional_formatting.add(
+                    f"A{row}:{get_column_letter(notes_col)}{row}",
+                    FormulaRule(formula=[non_empty_cond],
+                                fill=OP_DELETE_FILL, stopIfTrue=True),
                 )
             if sub_idem:
                 apply_idem_skip_cf(ws, row, body_col, notes_col, sub_idem[0])
@@ -1773,10 +1875,10 @@ def build_stdout_sheet(wb, taken_names, inputs):
     row += 13
 
     if inputs:
-        style_cell(ws, row, 1, "stdin (provided as --inputs)", font=SECTION_FONT)
+        style_cell(ws, row, 1, "ARGV (provided as --inputs)", font=SECTION_FONT)
         row += 1
         for i, val in enumerate(inputs):
-            style_cell(ws, row, 1, f"{i + 1}. {val!r}", font=NORMAL_FONT)
+            style_cell(ws, row, 1, f"ARGV[{i}] = {val!r}", font=NORMAL_FONT)
             row += 1
     return {
         "sheet_name": ws.title,
@@ -2112,14 +2214,30 @@ def build_prep_sheet(wb, taken_names):
         f"ROW({notes_indirect}))))"
     )
     ready_set = f'{_active_frame_ready_expr()}<>""'
+    # NextFrameId counter is monotonic. It must be strictly greater than
+    # the largest live frame_id BEFORE the new frame starts running, so the
+    # next SEND/EXEC inside this frame allocates a fresh id (avoids
+    # env_<frame_id> collisions for closures — see commit b162e8e). We
+    # used to advance K6 at the tail of every SEND/EXEC ritual, but that
+    # step landed AFTER step 7 (parked_at_step cleared → new frame active),
+    # so the "back to active frame" link rerouted the user through this
+    # very _prep sheet and the increment was orphaned. Doing it here, as a
+    # gating step that the user passes through exactly once per new frame,
+    # closes the trap.
+    next_fid_advanced = "CallStack_next_frame_id > MAX(CallStack_frame_id)"
+    next_fid_target = "MAX(CallStack_frame_id) + 1"
     # Ready lives at column H after the SEND-column reorder (was G).
     active_ready_cell = (
         'INDIRECT("CallStack!H" & (MATCH(MAX(CallStack_frame_id), '
         "CallStack_frame_id, 0) + CallStack_first_data_row - 1))"
     )
+    next_fid_cell = (
+        'INDIRECT("CallStack!K" & CallStack_first_data_row)'
+    )
 
     define_workbook_name(wb, "Nav_prep_notes", notes_indirect)
     define_workbook_name(wb, "Nav_prep_ready", active_ready_cell)
+    define_workbook_name(wb, "Nav_prep_next_fid", next_fid_cell)
 
     row = 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
@@ -2162,10 +2280,34 @@ def build_prep_sheet(wb, taken_names):
     ws.row_dimensions[row].height = 34
     row += 1
 
+    p_fid = (
+        f'=IF({next_fid_advanced},'
+        f'"2. NextFrameId is already past this frame — continue ↓",'
+        f'"2. NextFrameId needs to advance. Type this number into CallStack!K6: " & ('
+        f"{next_fid_target}) & \" (don't paste the formula — type the literal number)\")"
+    )
+    style_cell(ws, row, 1, p_fid, font=NORMAL_FONT, fill=OP_WRITE_FILL,
+               border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+    style_cell(ws, row, 2,
+               f'=IF({next_fid_advanced}, "", {next_fid_target})',
+               font=NORMAL_FONT, fill=OP_WRITE_FILL,
+               border=THIN_BORDER, alignment=CENTER)
+    style_cell(ws, row, 3,
+               '=IF(' + next_fid_advanced + ', "", HYPERLINK("#Nav_prep_next_fid", '
+               '"→ NextFrameId counter (K6)"))',
+               font=NORMAL_FONT, fill=OP_WRITE_FILL, border=THIN_BORDER,
+               alignment=WRAP_TOP_LEFT)
+    ws.conditional_formatting.add(
+        f"A{row}:C{row}",
+        FormulaRule(formula=[next_fid_advanced], fill=OP_NAV_FILL, stopIfTrue=True),
+    )
+    ws.row_dimensions[row].height = 34
+    row += 1
+
     p2 = (
         f'=IF({ready_set},'
-        f'"2. This frame is already marked ready — continue ↓",'
-        f'"2. Put a checkmark in the active (▶) frame\'s ready cell on '
+        f'"3. This frame is already marked ready — continue ↓",'
+        f'"3. Put a checkmark in the active (▶) frame\'s ready cell on '
         f'CallStack:")'
     )
     style_cell(ws, row, 1, p2, font=NORMAL_FONT, fill=OP_WRITE_FILL,
@@ -2184,7 +2326,7 @@ def build_prep_sheet(wb, taken_names):
     ws.row_dimensions[row].height = 30
     row += 1
 
-    style_cell(ws, row, 1, "3. Done — go run the frame:", font=NORMAL_FONT,
+    style_cell(ws, row, 1, "4. Done — go run the frame:", font=NORMAL_FONT,
                fill=OP_NAV_FILL, border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
     style_cell(ws, row, 2, "x", font=NORMAL_FONT, fill=OP_NAV_FILL,
                border=THIN_BORDER, alignment=CENTER)

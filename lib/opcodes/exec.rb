@@ -47,8 +47,7 @@ module Opcodes
         7. parked_at_step: clear this cell — it must stay empty (this becomes the active frame).\t\t{{NAV_CS_NEXT_E}}
         8. proc_id: leave blank — class/module body frames have no Proc obj_id on heap.\t\t{{NAV_CS_NEXT_F}}
         9. return_into_reg:\t#{dest}\t{{NAV_CS_NEXT_G}}
-        10. Increment NextFrameId on CallStack (paste as VALUE):\t=CallStack_next_frame_id + 1\t{{NAV_NEXT_FID}}
-        11. Click the link on the right to jump to the `#{child_label}` sheet. Begin at step 0 (frame entry).\t#{resume_link}
+        10. Click the link on the right to jump to the `#{child_label}` sheet. Begin at step 0 (frame entry). NextFrameId will be advanced by the _prep sheet that gates the new frame.\t#{resume_link}
       STEPS
     end
   end

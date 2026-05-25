@@ -10,7 +10,8 @@ module Opcodes
 
       class_lookup = %{INDEX(ObjectHeap_obj_id, MATCH("Class|name|#{key_lit}", ObjectHeap_class_key_value, 0))}
       module_lookup = %{INDEX(ObjectHeap_obj_id, MATCH("Module|name|#{key_lit}", ObjectHeap_class_key_value, 0))}
-      formula = %{=IFERROR(#{class_lookup}, IFERROR(#{module_lookup}, "(constant `#{const_name}` not found on ObjectHeap)"))}
+      constant_lookup = %{INDEX(ObjectHeap_obj_id, MATCH("Constant|name|#{key_lit}", ObjectHeap_class_key_value, 0))}
+      formula = %{=IFERROR(#{class_lookup}, IFERROR(#{module_lookup}, IFERROR(#{constant_lookup}, "(constant `#{const_name}` not found on ObjectHeap)")))}
 
       "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
     end

@@ -139,14 +139,31 @@ class TestOpcodes < Minitest::Test
     body = render("SEND", ["R5", ":bar", "n=0"])
     refute_includes body, "sheet and follow its instructions from step 0"
     refute_includes body, "Click the new row's resume_link to jump"
-    # return_into_reg is the LAST new-row write (NAV_CS_NEXT_G). The very
-    # last line of the ritual is the NextFrameId increment, which targets
-    # the counter cell, not the new row.
+    # return_into_reg (NAV_CS_NEXT_G) must be the LAST new-row write of
+    # the ritual. The NextFrameId increment used to live here as the very
+    # last line, but it got orphaned by the back-to-active-frame flow
+    # (step 7 clears parked_at_step → new frame active → user routed
+    # through _prep before the increment fires). The increment now lives
+    # in _prep itself; the ritual ends on return_into_reg.
     new_row_lines = body.lines.select { |l| l.match?(/\{\{NAV_CS_NEXT_[A-Z]\}\}/) }
     refute_empty new_row_lines
     last_new_row_line = new_row_lines.last
     assert_includes last_new_row_line, "return_into_reg:"
     assert_includes last_new_row_line, "{{NAV_CS_NEXT_G}}"
+    refute_includes body, "Increment NextFrameId",
+      "increment must not live in the SEND ritual — it gets orphaned by the back-link"
+    refute_includes body, "{{NAV_NEXT_FID}}",
+      "ritual must not navigate to the NextFrameId counter — that's _prep's job"
+  end
+
+  def test_exec_ritual_does_not_increment_next_frame_id
+    body = render("EXEC", ["R2", "Foo"])
+    refute_includes body, "Increment NextFrameId",
+      "EXEC must not increment NextFrameId — _prep does it on the new frame"
+    refute_includes body, "{{NAV_NEXT_FID}}",
+      "EXEC must not navigate to the NextFrameId counter"
+    # Sanity: EXEC still ends with the jump-to-child-sheet step.
+    assert_includes body, "jump to the"
   end
 
   def test_send_packs_kwargs_to_object_heap_when_nk_positive
@@ -490,20 +507,43 @@ class TestOpcodes < Minitest::Test
     refute_includes body, "blank line"
   end
 
-  def test_send_to_s
+  def test_send_to_s_emits_string_coercion_formula
     body = render("SEND0", ["R5", ":to_s"])
-    assert_includes body, "Turn the value in R5 into text"
-    assert_includes body, "Put the result in R5"
+    assert_includes body, "Set R5 to:",
+      "to_s must render as a Set-formula step, not prose " \
+      "(prose leaves the value cell empty → renderer pastes an 'x' placeholder)"
+    # Symbols round-trip as `:foo`; to_s drops the leading colon. The
+    # final `&""` coerces numbers to text so the cell displays as a string.
+    assert_includes body,
+      %{=IF(LEFT(Editable_R5, 1)=":", MID(Editable_R5, 2, 1000), Editable_R5&"")}
+    assert_includes body, "{{NAV_REG:R5}}"
   end
 
-  def test_send_to_i
+  def test_send_to_i_emits_truncating_formula
     body = render("SEND0", ["R5", ":to_i"])
-    assert_includes body, "Turn the value in R5 into a whole number"
+    assert_includes body, "Set R5 to:",
+      "to_i must render as a Set-formula step, not prose"
+    # TRUNC matches Ruby's truncate-toward-zero (not Excel's INT which floors).
+    # IFERROR + 0 fallback matches `"abc".to_i == 0`.
+    assert_includes body, "=IFERROR(TRUNC(VALUE(Editable_R5)), 0)"
+    assert_includes body, "{{NAV_REG:R5}}"
   end
 
-  def test_send_to_f
+  def test_send_to_f_emits_value_coercion_formula
     body = render("SEND0", ["R5", ":to_f"])
-    assert_includes body, "Turn the value in R5 into a decimal number"
+    assert_includes body, "Set R5 to:",
+      "to_f must render as a Set-formula step, not prose"
+    assert_includes body, "=IFERROR(VALUE(Editable_R5), 0)"
+    assert_includes body, "{{NAV_REG:R5}}"
+  end
+
+  def test_send_to_i_on_self_uses_r0
+    # SSEND0 R3 :to_i means `self.to_i`; receiver_reg is R0 (self),
+    # destination is R3.
+    body = render("SSEND0", ["R3", ":to_i"])
+    assert_includes body, "Set R3 to:"
+    assert_includes body, "=IFERROR(TRUNC(VALUE(Editable_R0)), 0)"
+    assert_includes body, "{{NAV_REG:R3}}"
   end
 
   def test_send_new_with_args

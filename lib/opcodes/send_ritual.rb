@@ -110,11 +110,12 @@ module Opcodes
       lines << "#{step}. #{proc_id_label}\t#{proc_id_value}\t{{NAV_CS_NEXT_F}}"
       step += 1
       lines << "#{step}. return_into_reg:\t#{dest}\t{{NAV_CS_NEXT_G}}"
-      step += 1
-      # Burn the frame_id we just consumed. Paste as VALUE — the cell can't
-      # hold a formula referencing itself. Next SEND/EXEC reads the new
-      # value via `=CallStack_next_frame_id`.
-      lines << "#{step}. Increment NextFrameId on CallStack (paste as VALUE):\t=CallStack_next_frame_id + 1\t{{NAV_NEXT_FID}}"
+      # NextFrameId is now advanced by the _prep sheet (between "clear
+      # notes" and "set ready"). Doing it here used to orphan the step:
+      # step 7 cleared parked_at_step, the new frame became active, and
+      # the "back to active frame" link rerouted the user away from the
+      # caller's sheet before they hit this final increment. _prep gates
+      # frame entry, so the user can't skip the increment.
 
       lines
     end

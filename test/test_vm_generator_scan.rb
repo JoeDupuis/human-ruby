@@ -42,6 +42,19 @@ class TestVmGeneratorScan < Minitest::Test
   def test_scan_flags_for_unused_features
     refute @scan[:uses_arrays], "talk_demo has no array literals"
     refute @scan[:uses_hashes], "talk_demo has no hash literals"
+    refute @scan[:uses_argv], "talk_demo never reads ARGV"
+  end
+
+  def test_scan_flags_argv_when_read
+    Tempfile.create(["argv_scan", ".rb"]) do |f|
+      f.write("puts ARGV[0]\n")
+      f.flush
+      irep = BytecodeParser.new(f.path).parse
+      scan = VmGenerator.new(irep).generate_data[:scan]
+      assert scan[:uses_argv], "GETCONST(ARGV) must set scan[:uses_argv]"
+      assert scan[:uses_object_heap],
+        "uses_argv must imply object_heap (the seed rows need somewhere to live)"
+    end
   end
 
   def test_object_heap_used_alias_matches_scan

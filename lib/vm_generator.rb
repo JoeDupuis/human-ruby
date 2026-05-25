@@ -78,6 +78,7 @@ class VmGenerator
     uses_strings = false
     uses_arrays = false
     uses_hashes = false
+    uses_argv = false
 
     @frames.each do |frame|
       max_nregs = frame[:nregs] if frame[:nregs] > max_nregs
@@ -98,6 +99,9 @@ class VmGenerator
         when "CLASS"
           name = s[:signature].split(/\s+/)[2]
           classes << name.to_s.sub(/^:/, "") if name
+        when "GETCONST"
+          name = s[:signature].split(/\s+/)[2]
+          uses_argv = true if name == "ARGV"
         end
       end
     end
@@ -107,10 +111,11 @@ class VmGenerator
       class_names: classes,
       max_nregs: max_nregs,
       total_ireps: @frames.length,
-      uses_object_heap: uses_heap || uses_arrays,
+      uses_object_heap: uses_heap || uses_arrays || uses_argv,
       uses_strings: uses_strings,
       uses_arrays: uses_arrays,
-      uses_hashes: uses_hashes
+      uses_hashes: uses_hashes,
+      uses_argv: uses_argv
     }
   end
 

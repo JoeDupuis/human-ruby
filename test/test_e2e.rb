@@ -339,17 +339,20 @@ class TestE2E < Minitest::Test
         wb = load_workbook(#{out.inspect}, data_only=False)
         bad = "COUNTA(CallStack_irep) + CallStack_first_data_row - 1"
         good = "MATCH(CallStack_next_frame_id, CallStack_frame_id, 0)"
+        # `def f; end; f` is a plain method call — its proc_id step is inert
+        # (no link), so probe return_into instead. Same MATCH-anchored row
+        # expression underlies every new-row nav.
         found = False
         for sheet in wb.sheetnames:
             if not sheet.startswith("irep_"): continue
             ws = wb[sheet]
             for row in ws.iter_rows(values_only=True):
                 for v in row:
-                    if isinstance(v, str) and "→ new row, proc_id" in v:
+                    if isinstance(v, str) and "→ new row, return_to" in v:
                         found = True
                         assert bad not in v, "still using buggy caller-targeting formula"
                         assert good in v, "expected MATCH-anchored row expr, got: " + v[:200]
-        assert found, "no '→ new row, proc_id' link found in any irep_* sheet"
+        assert found, "no '→ new row, return_to' link found in any irep_* sheet"
         print("OK")
       PY
       check_out, st = Open3.capture2e("python3", script)
@@ -489,6 +492,197 @@ class TestE2E < Minitest::Test
     ensure
       FileUtils.rm_f(src)
       FileUtils.rm_f(out)
+    end
+  end
+
+  def test_send_proc_id_leave_blank_step_has_skip_color_and_conditional_link
+    # `proc_id (leave blank — no Proc obj_id for method calls):` is an
+    # inert verification step for plain method calls. Requirements:
+    #   * No "x" placeholder in the value cell (the marker reads as
+    #     "paste this into the target" — wrong cue).
+    #   * Base fill = OP_NAV_FILL (purple #E2DAF0, the "skip" color) on
+    #     body/value/notes — not grey, which doesn't convey skip-able.
+    #   * A CF rule that flips the row to OP_DELETE_FILL (red #F0B8B0)
+    #     when the target cell (CallStack column F of the new row) is
+    #     non-empty — i.e. the user accidentally set it and needs to
+    #     delete it. Without this the user gets no signal that they
+    #     made a mistake.
+    #   * The navigation link is gated: blank when target is empty
+    #     (nothing to navigate to), wired up when target is non-empty
+    #     (so the user can jump there to clean up).
+    src = File.join(@tmp_dir, "proc_id_inert.rb")
+    out = File.join(@tmp_dir, "proc_id_inert.xlsx")
+    File.write(src, "def f; end\nf\n")
+    begin
+      output, status = Open3.capture2e("ruby", BIN, "compile", src, "-o", out)
+      assert status.success?, output
+
+      script = File.join(@tmp_dir, "check_proc_id_inert.py")
+      File.write(script, <<~PY)
+        from openpyxl import load_workbook
+        from openpyxl.utils import get_column_letter
+
+        wb = load_workbook(#{out.inspect}, data_only=False)
+        target_phrase = "proc_id (leave blank"
+        SKIP_FILL = "E2DAF0"     # OP_NAV_FILL
+        DELETE_FILL = "F0B8B0"   # OP_DELETE_FILL
+
+        def fill_rgb(cell):
+            f = cell.fill
+            if not f or f.fill_type != "solid":
+                return None
+            rgb = f.start_color.rgb
+            return rgb.upper() if isinstance(rgb, str) else None
+
+        def cf_for_row(ws, r):
+            hits = []
+            for cf_range, rules in ws.conditional_formatting._cf_rules.items():
+                refs = str(cf_range.sqref if hasattr(cf_range, "sqref") else cf_range)
+                if f"A{r}:" not in refs and f":{get_column_letter(6)}{r}" not in refs:
+                    continue
+                for rule in rules:
+                    fill = rule.dxf.fill if rule.dxf and rule.dxf.fill else None
+                    color = fill.bgColor.rgb if fill else None
+                    if isinstance(color, str):
+                        color = color.upper()
+                    hits.append((rule.formula, color))
+            return hits
+
+        hits = []
+        for name in wb.sheetnames:
+            if not name.startswith("irep_"):
+                continue
+            ws = wb[name]
+            for r in range(1, ws.max_row + 1):
+                desc = ws.cell(row=r, column=4).value
+                if not isinstance(desc, str) or target_phrase not in desc:
+                    continue
+                body_cell = ws.cell(row=r, column=4)
+                value_cell = ws.cell(row=r, column=5)
+                link_cell = ws.cell(row=r, column=9)
+                hits.append({
+                    "name": name, "r": r, "desc": desc,
+                    "val": value_cell.value, "link": link_cell.value,
+                    "body_fill": fill_rgb(body_cell),
+                    "value_fill": fill_rgb(value_cell),
+                    "cf": cf_for_row(ws, r),
+                })
+        assert hits, "no 'proc_id (leave blank' step found in any irep sheet"
+        for h in hits:
+            ctx = f"{h['name']}!row{h['r']}"
+
+            # No "x" placeholder.
+            assert h["val"] in (None, ""), (
+                f"{ctx}: inert step must not display the 'x' placeholder, "
+                f"got {h['val']!r}"
+            )
+
+            # Base fill: purple skip on body + value.
+            for slot in ("body_fill", "value_fill"):
+                got = h[slot]
+                assert got and got.endswith(SKIP_FILL), (
+                    f"{ctx}: {slot} must be the skip color ({SKIP_FILL}), "
+                    f"got {got!r} — purple signals 'you can skip; the cell is "
+                    f"already blank as required'"
+                )
+
+            # CF rule must turn the row red when the target cell is non-empty.
+            cf_hits = h["cf"]
+            assert cf_hits, f"{ctx}: missing CF rule for inert step"
+            red_rules = [
+                (formula, color) for formula, color in cf_hits
+                if color and color.endswith(DELETE_FILL)
+            ]
+            assert red_rules, (
+                f"{ctx}: no CF rule flips fill to OP_DELETE_FILL ({DELETE_FILL}) — "
+                f"got rules {cf_hits!r}. Without this, the user gets no signal "
+                f"when they mistakenly set the proc_id."
+            )
+            formulas_text = " ".join(str(f) for f, _ in red_rules)
+            assert '<>""' in formulas_text and "INDIRECT(\\"CallStack!F\\"" in formulas_text, (
+                f"{ctx}: red CF rule must test that CallStack!F (the new row's "
+                f"proc_id column) is non-empty, got {formulas_text!r}"
+            )
+
+            # Link is wrapped in IF() so it stays blank by default and only
+            # surfaces when the CF goes red.
+            link = h["link"]
+            assert isinstance(link, str) and link.startswith("=IF("), (
+                f"{ctx}: inert link must be wrapped in =IF(target<>\\"\\", ...), "
+                f"got {link!r}"
+            )
+            assert "HYPERLINK" in link and "→ new row, proc_id" in link, (
+                f"{ctx}: inert link must still produce the proc_id navigation "
+                f"when the CF condition fires"
+            )
+
+        print("OK", len(hits), "inert step(s) verified")
+      PY
+      check_out, st = Open3.capture2e("python3", script)
+      unless st.success?
+        check_out, st = Open3.capture2e("nix-shell", "-p", "python3Packages.openpyxl",
+                                         "--run", "python3 #{script}")
+      end
+      assert st.success?, "inert-step check failed: #{check_out}"
+    ensure
+      FileUtils.rm_f(src)
+      FileUtils.rm_f(out)
+      FileUtils.rm_f(File.join(@tmp_dir, "check_proc_id_inert.py"))
+    end
+  end
+
+  def test_send_proc_id_block_dispatch_keeps_value_and_link
+    # Contrast case: a block-dispatch SEND (BLKCALL) renders the proc_id
+    # step with the receiver as the Proc — there IS a value to type and
+    # a link to navigate. The inert detection must NOT misfire on the
+    # `:call` variant whose description mentions "leave blank if it's a
+    # regular object" mid-sentence.
+    src = File.join(@tmp_dir, "proc_id_block.rb")
+    out = File.join(@tmp_dir, "proc_id_block.xlsx")
+    File.write(src, "p = -> { 1 }\np.call\n")
+    begin
+      output, status = Open3.capture2e("ruby", BIN, "compile", src, "-o", out)
+      assert status.success?, output
+
+      script = File.join(@tmp_dir, "check_proc_id_block.py")
+      File.write(script, <<~PY)
+        from openpyxl import load_workbook
+        wb = load_workbook(#{out.inspect}, data_only=False)
+        target_phrase = "proc_id (the receiver"
+        hits = []
+        for name in wb.sheetnames:
+            if not name.startswith("irep_"):
+                continue
+            ws = wb[name]
+            for r in range(1, ws.max_row + 1):
+                desc = ws.cell(row=r, column=4).value
+                if not isinstance(desc, str) or target_phrase not in desc:
+                    continue
+                value_cell = ws.cell(row=r, column=5)
+                link_cell = ws.cell(row=r, column=9)
+                hits.append((name, r, desc, value_cell.value, link_cell.value))
+        assert hits, "no 'proc_id (the receiver' step found — block dispatch ritual missing?"
+        for name, r, desc, val, link in hits:
+            assert isinstance(val, str) and "Editable_R" in val and val.startswith("="), (
+                f"{name}!E{r}: block-dispatch proc_id must carry the receiver "
+                f"formula (=...Editable_R<n>), got {val!r}"
+            )
+            assert link, (
+                f"{name}!I{r}: block-dispatch proc_id must keep its navigation link, "
+                f"got {link!r}"
+            )
+        print("OK", len(hits), "non-inert proc_id step(s) verified")
+      PY
+      check_out, st = Open3.capture2e("python3", script)
+      unless st.success?
+        check_out, st = Open3.capture2e("nix-shell", "-p", "python3Packages.openpyxl",
+                                         "--run", "python3 #{script}")
+      end
+      assert st.success?, "non-inert proc_id check failed: #{check_out}"
+    ensure
+      FileUtils.rm_f(src)
+      FileUtils.rm_f(out)
+      FileUtils.rm_f(File.join(@tmp_dir, "check_proc_id_block.py"))
     end
   end
 end

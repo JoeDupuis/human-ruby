@@ -110,16 +110,31 @@ module Opcodes
       end
     end
 
-    def render_to_s(dest:, receiver_phrase:, **)
-      "Turn #{receiver_phrase} into text. Example: the number `123` becomes the text `\"123\"`. Put the result in #{dest}.\t\t{{NAV_REG:#{dest}}}"
+    def render_to_s(dest:, receiver_reg:, **)
+      r = receiver_reg.sub(/^R/, "")
+      # Symbols round-trip as `:foo` in registers; Ruby's `to_s` drops the
+      # leading colon. `&""` coerces numbers to text so the cell displays
+      # as a string regardless of the source.
+      formula = %{=IF(LEFT(Editable_R#{r}, 1)=":", MID(Editable_R#{r}, 2, 1000), Editable_R#{r}&"")}
+      "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
     end
 
-    def render_to_i(dest:, receiver_phrase:, **)
-      "Turn #{receiver_phrase} into a whole number. Example: the text `\"42\"` becomes the number `42`. Put the result in #{dest}.\t\t{{NAV_REG:#{dest}}}"
+    def render_to_i(dest:, receiver_reg:, **)
+      r = receiver_reg.sub(/^R/, "")
+      # Ruby's String#to_i and Float#to_i truncate toward zero (not floor):
+      # `(-3.7).to_i` is -3, not -4. `TRUNC` matches that. `VALUE` parses
+      # numeric strings and round-trips numbers. Non-numeric input yields
+      # 0 — Ruby's `"abc".to_i` is 0, so this is the right fallback.
+      formula = %{=IFERROR(TRUNC(VALUE(Editable_R#{r})), 0)}
+      "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
     end
 
-    def render_to_f(dest:, receiver_phrase:, **)
-      "Turn #{receiver_phrase} into a decimal number. Example: the text `\"3.14\"` becomes the number `3.14`. Put the result in #{dest}.\t\t{{NAV_REG:#{dest}}}"
+    def render_to_f(dest:, receiver_reg:, **)
+      r = receiver_reg.sub(/^R/, "")
+      # Ruby's `to_f` returns a Float (e.g. `"3.14".to_f` is 3.14,
+      # `"abc".to_f` is 0.0). `VALUE` round-trips numeric input.
+      formula = %{=IFERROR(VALUE(Editable_R#{r}), 0)}
+      "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
     end
 
     def render_new(dest:, receiver_phrase:, arity:, **)

@@ -68,10 +68,10 @@ class TestCLI < Minitest::Test
   end
 
   def test_compile_xlsx_with_inputs
-    source = write_source('x = gets; puts x')
+    source = write_source('puts ARGV[0]; puts ARGV[1]')
     out_path = File.join(@tmp_dir, "test_inputs.xlsx")
     Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path, "--inputs", "hello,world")
-    assert_valid_xlsx(out_path, contains: ["stdin", "'hello'", "'world'"])
+    assert_valid_xlsx(out_path, contains: ["ARGV", "'hello'", "'world'", "obj_argv"])
   ensure
     File.delete(source) if source && File.exist?(source)
     FileUtils.rm_f(out_path)
@@ -752,6 +752,15 @@ class TestCLI < Minitest::Test
     File.write(verify_script, <<~PY)
       from openpyxl import load_workbook
 
+      # Inert "leave blank" steps (e.g. the SEND ritual's proc_id row on
+      # plain method calls) deliberately omit the `x` placeholder AND the
+      # navigation link — the placeholder reads as "click here and paste
+      # x into the register", which is exactly the wrong cue. Skip those
+      # rows when asserting that ordinary empty value cells fall back to
+      # the `x` visual.
+      def is_inert(desc):
+          return isinstance(desc, str) and "(leave blank" in desc
+
       def assert_step_values_filled(path):
           ws = load_workbook(path, data_only=False)["irep_main"]
           header_row = value_col = None
@@ -765,18 +774,32 @@ class TestCLI < Minitest::Test
                   break
           assert header_row and value_col, "STEPS Value header not found"
 
+          desc_col = value_col - 1
           checked = 0
           saw_x = False
+          saw_inert_blank = False
           for r in range(header_row + 1, ws.max_row + 1):
               marker = ws.cell(row=r, column=1).value
               if marker in (None, ""):
                   break
+              desc = ws.cell(row=r, column=desc_col).value
               value = ws.cell(row=r, column=value_col).value
+              if is_inert(desc):
+                  assert value in (None, ""), (
+                      f"inert step at row {r} must have an EMPTY value cell, "
+                      f"got {value!r} (description: {desc!r})"
+                  )
+                  saw_inert_blank = True
+                  continue
               assert value not in (None, ""), f"empty Value cell at row {r}"
               saw_x = saw_x or value == "x"
               checked += 1
           assert checked, "no step rows checked"
           assert saw_x, "no x placeholder found"
+          assert saw_inert_blank, (
+              "expected at least one inert 'leave blank' row in `def greet; 1; end; greet` "
+              "(the SEND ritual's proc_id substep) — none found"
+          )
 
       assert_step_values_filled(#{raw_path.inspect})
       assert_step_values_filled(#{no_raw_path.inspect})
