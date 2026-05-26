@@ -45,7 +45,8 @@ class AutoRunner
       executor_pid = spawn_executor(soffice, profile, workdir)
       @err.puts "human-ruby --auto: executor pid=#{executor_pid}" if @verbose
 
-      watcher = SpreadsheetWatcher.new(@xlsx_path, out: @out, err: @err)
+      watcher = SpreadsheetWatcher.new(@xlsx_path, out: @out, err: @err,
+                                       reopen_on_stdin: false)
       watcher_thread = Thread.new { exit_code = watcher.watch }
 
       _, status = Process.wait2(executor_pid)
