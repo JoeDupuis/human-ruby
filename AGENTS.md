@@ -191,3 +191,37 @@ Before emitting a substep, ask:
 3. If blue or green, does it dynamically collapse to purple when the work is already done? Purple's link cell must be empty.
 4. Am I leaving conditional prose for the user to evaluate? Push it into a formula (Rule 1 above).
 5. Am I leaving placeholder text like `obj_<n>` for the user to substitute? Compute it with a formula (Rule 2 above).
+
+## Slicing via stitched `Array#__slice` (no static cap)
+
+`array[range]` doesn't know its length at compile time. Instead of pre-allocating a fixed budget of rows, the slice flow dispatches through a real Ruby method — the same way `Array#each` does — and the user walks the loop one iteration at a time. `lib/core_methods.rb` defines:
+
+```ruby
+class Array
+  def __slice(start, len)
+    result = []
+    i = 0
+    while i < len
+      result << self[start + i]
+      i += 1
+    end
+    result
+  end
+end
+```
+
+`Opcodes::RangeSlice` (lib/opcodes/range_slice.rb):
+
+1. **Resolves `start` and `len` inline from the Range obj's heap rows** — same nil/negative/exclusive formula expressions as before, just collapsed from 8 conditional cells to two `Set R[x] to …` steps. The `"nil"` text sentinel, the `=` comparison ordering, and the `0`/`1` exclusive flag from `RangeAlloc` all still apply (see [lib/opcodes/range_alloc.rb](lib/opcodes/range_alloc.rb)).
+
+2. **Step order matters here.** `len` is written first — it reads `Editable_R[idx_reg]` which still holds the Range obj_id at that point. `start` writes second and overwrites that same register. Reversing the two steps loses the Range reference before `len` can compute against it. The description on step 2 says "this overwrites the Range obj_id; do step 1 first" so the user knows.
+
+3. **Then `send_ritual_body` for `:__slice`** with arity `[2, 0]` and explicit receiver. The receiver is the Array (R[a]); R[a+1] / R[a+2] are the args we just wrote. The class-chain irep lookup finds `:__slice` on the `obj_Array` heap row that `stitch_core_methods` seeds.
+
+4. **`vm_generator.rb` plumbing**: `getidx_range_slice?` and `send_aref_range_slice?` (in `frame_changing?`) make a `GETIDX` or `SEND :[]` preceded by `RANGE_INC`/`RANGE_EXC` emit the synthetic `RESUME` step — the slice is a real method dispatch, so registers need refreshing on return. `stitch_core_methods` detects slice dispatches by scanning step bodies for the `":__slice"` marker and grafts the method's irep + the `obj_Array | :__slice` heap seed.
+
+5. **Heap-aware `<<` is the prerequisite.** `Array#__slice`'s loop body is `result << self[start + i]` — `render_push` (in `lib/opcodes/send_primitives.rb`) actually mutates the heap: adds an element row keyed by the receiver's current length, then bumps the length cell. Step 2 (length bump) reads `current_length + 1`, so step 1 (element-add) must paste first; both substeps go through the existing heap-write idem-skip machinery.
+
+Compile-time dispatch is done by `previous_sets_range?(idx_reg)` (from `RangeSlice`) — same check as before, just chooses between the new `__slice` ritual and the scalar `INDEX/MATCH` lookup that handles `arr[0]`. The context passes `previous_instruction:` from `vm_generator.rb` for this.
+
+Scaling: slice of N elements → N `<<` iterations inside `__slice`, plus ~20 fixed setup/ritual steps. No truncation. A 50-element slice is ~250 user clicks (same shape as `arr.each` over 50 elements) but it actually works; the old 8-element cap silently dropped everything past index 7.

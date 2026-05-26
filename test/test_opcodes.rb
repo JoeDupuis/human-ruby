@@ -596,8 +596,14 @@ class TestOpcodes < Minitest::Test
 
   def test_send_push
     body = render("SEND", ["R5", ":<<", "n=1"])
-    assert_includes body, "Append the value in R6"
-    assert_includes body, "push for Array, concat for String"
+    assert_includes body, "(new element)"
+    assert_includes body, "=Editable_R6"
+    assert_includes body, "Set the length cell on ObjectHeap to:",
+      "the bump step must use the standard Set-step shape so the framework idem-skip downgrade fires"
+    assert_includes body, "{{NAV_HEAP_LENGTH:Editable_R5}}",
+      "the bump step's link must use the parameterized NAV_HEAP_LENGTH token so idem-skip can recognize the destination"
+    assert_includes body, "COUNTIF(ObjectHeap_obj_id, Editable_R5)",
+      "the bump value cell must be the stable target length (element count) so dest==value idem-skip works"
   end
 
   def test_sendb_each_is_a_real_send_ritual

@@ -66,6 +66,10 @@ module Opcodes
       @context[:captured_slots] || []
     end
 
+    def previous_instruction
+      @context[:previous_instruction]
+    end
+
     # Returns a lambda that produces a reference to Editable_R<n> that is
     # safe to embed in a formula which may be pasted to another sheet.
     # Editable_R<n> is sheet-scoped to its irep sheet — without a sheet

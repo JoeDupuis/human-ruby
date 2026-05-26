@@ -18,4 +18,19 @@ class Array
     end
     self
   end
+
+  # Internal helper for `arr[range]`. The caller pre-resolves `start`
+  # (post-negative-wrap) and `len` (post-exclusive, clamped >= 0) via
+  # the inline formula in GETIDX/render_aref so this method stays a
+  # plain loop. Builds the slice element-by-element using heap-aware
+  # `<<` — scales linearly with the slice length, no static cap.
+  def __slice(start, len)
+    result = []
+    i = 0
+    while i < len
+      result << self[start + i]
+      i += 1
+    end
+    result
+  end
 end

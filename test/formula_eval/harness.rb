@@ -226,13 +226,13 @@ class FormulaEvalTest < Minitest::Test
 
   # Assert a formula's recalculated value.
   def assert_value(expected, source:, writes: {}, ref:, **kw)
-    got = evaluate(source: source, writes: writes, values: [ref], **kw)[:values][ref]
+    got = evaluate(source: source, writes: writes, values: [ref], **kw)[:values][ref.to_s]
     assert_equal expected, got, "#{ref} recalculated to #{got.inspect}, expected #{expected.inspect}"
   end
 
   # Assert the resolved conditional-format fill bucket (:red/:green/:skip/...).
   def assert_fill(expected_name, source:, writes: {}, ref:, **kw)
-    info = evaluate(source: source, writes: writes, colors: [ref], **kw)[:colors][ref]
+    info = evaluate(source: source, writes: writes, colors: [ref], **kw)[:colors][ref.to_s]
     refute_nil info, "no cell rendered for #{ref}"
     assert_equal expected_name, info["name"],
       "#{ref} fill was #{info["bg"].inspect} (#{info["name"].inspect}), expected #{expected_name.inspect}"

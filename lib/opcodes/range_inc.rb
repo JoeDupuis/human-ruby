@@ -1,10 +1,14 @@
+require_relative "range_alloc"
+
 module Opcodes
   class RangeInc < Opcode
+    include RangeAlloc
+
     handles "RANGE_INC"
-    description "Build an inclusive Range from R[a]..R[a+1] and put it in R[a]."
+    description "Build an inclusive Range from R[a]..R[a+1] and put it in R[a]. The Range lives on the ObjectHeap: one `begin` row, one `end` row, and an `exclusive` flag set to `false`."
 
     def render
-      "Build an inclusive Range from the value in #{args[0]} to the value in #{reg_at(args[0], 1)}. Put the Range in #{args[0]}.\t\t{{NAV_REG:#{args[0]}}}"
+      render_range_alloc(inclusive: true)
     end
   end
 end

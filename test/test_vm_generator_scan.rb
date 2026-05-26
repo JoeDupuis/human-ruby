@@ -88,4 +88,71 @@ class TestVmGeneratorScan < Minitest::Test
         "non-primitive SEND must emit a post-return RESUME step"
     end
   end
+
+  def test_range_slice_does_not_crash_generation
+    Tempfile.create(["range_slice", ".rb"]) do |f|
+      f.write("arr = [10, 20, 30, 40]\nputs arr[1..].length\n")
+      f.flush
+      irep = BytecodeParser.new(f.path).parse
+      data = VmGenerator.new(irep).generate_data
+      main = data[:frames].first
+      ops = main[:steps].map { |s| s[:op] }
+      assert_includes ops, "RANGE_INC"
+      slice_carrier = main[:steps].find { |s| %w[GETIDX SEND].include?(s[:op]) && s[:body].include?(":__slice") }
+      refute_nil slice_carrier,
+        "expected a GETIDX or SEND :[] step that dispatches to Array#__slice"
+    end
+  end
+
+  def test_range_slice_optimized_uses_getidx
+    Tempfile.create(["range_slice_opt", ".rb"]) do |f|
+      f.write("arr = [10, 20, 30, 40]\nputs arr[1..].length\n")
+      f.flush
+      irep = BytecodeParser.new(f.path, optimize: true).parse
+      data = VmGenerator.new(irep).generate_data
+      main = data[:frames].first
+      getidx_step = main[:steps].find { |s| s[:op] == "GETIDX" }
+      refute_nil getidx_step, "optimized bytecode must contain a GETIDX for arr[1..]"
+      assert_includes getidx_step[:body], ":__slice",
+        "GETIDX following RANGE_INC must dispatch to Array#__slice"
+    end
+  end
+
+  def test_range_slice_emits_synthetic_resume
+    Tempfile.create(["range_slice_resume", ".rb"]) do |f|
+      f.write("arr = [10, 20, 30, 40]\nputs arr[1..3].length\n")
+      f.flush
+      irep = BytecodeParser.new(f.path).parse
+      data = VmGenerator.new(irep).generate_data
+      main = data[:frames].first
+      send_idx = main[:steps].index { |s| %w[GETIDX SEND].include?(s[:op]) && s[:body].include?(":__slice") }
+      refute_nil send_idx, "expected a slice-dispatching step"
+      assert_equal "RESUME", main[:steps][send_idx + 1][:op],
+        "slice dispatch must be followed by a synthetic RESUME step (frame-changing)"
+    end
+  end
+
+  def test_array_slice_irep_is_stitched_in
+    Tempfile.create(["range_stitch", ".rb"]) do |f|
+      f.write("arr = [10, 20]\nputs arr[0..0].length\n")
+      f.flush
+      irep = BytecodeParser.new(f.path).parse
+      data = VmGenerator.new(irep).generate_data
+      assert data[:frames].any? { |fr| fr[:name] == "__slice" },
+        "Array#__slice irep must be stitched in as a top-level frame when slicing appears"
+      assert data[:builtin_heap_seed].any? { |row| row[1] == ":__slice" },
+        "Array obj must be seeded with :__slice on the builtin heap"
+    end
+  end
+
+  def test_range_inc_flags_object_heap_use
+    Tempfile.create(["range_only", ".rb"]) do |f|
+      f.write("r = (1..3)\nputs r\n")
+      f.flush
+      irep = BytecodeParser.new(f.path).parse
+      data = VmGenerator.new(irep).generate_data
+      assert data[:scan][:uses_object_heap],
+        "RANGE_INC must flag uses_object_heap so the heap sheet renders"
+    end
+  end
 end

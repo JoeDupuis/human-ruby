@@ -1,8 +1,10 @@
 require_relative "arith_ops"
+require_relative "range_slice"
 
 module Opcodes
   module SendPrimitives
     include ArithOps
+    include RangeSlice
 
     PRIMITIVES = {
       "puts" => :render_puts,
@@ -183,9 +185,16 @@ module Opcodes
 
     # `arr[i]` reads the heap element row keyed by the index. Out-of-heap
     # receivers (inline String) fall back to a 1-char MID. Scalar lookup.
+    # When the immediately preceding opcode is RANGE_INC/RANGE_EXC writing
+    # to the arg register, dispatch to the heap slice flow instead.
     def render_aref(dest:, receiver_phrase:, arity:, receiver_reg: nil, **)
       n, _ = arity
       idx = reg_at(dest, 1).sub(/^R/, "")
+      if n == 1 && receiver_reg && previous_sets_range?(idx.to_i)
+        r = receiver_reg.sub(/^R/, "")
+        dest_n = dest.sub(/^R/, "").to_i
+        return render_slice(recv_reg: r.to_i, idx_reg: idx.to_i, dest_reg: dest_n)
+      end
       if n == 1 && receiver_reg
         r = receiver_reg.sub(/^R/, "")
         heap = %{INDEX(ObjectHeap_value, MATCH(Editable_R#{r} & "|" & Editable_R#{idx}, ObjectHeap_lookup_key, 0))}
@@ -207,9 +216,42 @@ module Opcodes
       end
     end
 
-    def render_push(dest:, receiver_phrase:, arity:, **)
-      _, _ = arity
-      "Append the value in #{reg_at(dest, 1)} to #{receiver_phrase} (push for Array, concat for String). #{dest} still holds the (now-extended) collection."
+    # `arr << x` on a heap Array: append a new element row keyed by the
+    # array's current length, then bump the length cell. Order matters —
+    # the new row's key reads the *pre-bump* length, so the bump must be
+    # the last step. The receiver register is unchanged (Ruby `<<`
+    # returns self), so we don't touch R[a] at the end.
+    #
+    # If the receiver isn't on the heap (e.g. a String for `str << "x"`),
+    # the formula writes a row keyed by 0 under whatever the receiver
+    # cell contains — not what String#<< means. Fall back to prose.
+    def render_push(dest:, receiver_phrase:, arity:, receiver_reg: nil, **)
+      n, _ = arity
+      return "Append the value in #{reg_at(dest, 1)} to #{receiver_phrase} (push for Array, concat for String). #{dest} still holds the (now-extended) collection." unless receiver_reg && n == 1
+
+      r = receiver_reg.sub(/^R/, "")
+      arg_reg = reg_at(dest, 1).sub(/^R/, "")
+      recv_id_expr = "Editable_R#{r}"
+
+      curr_len_expr = %{IFERROR(INDEX(ObjectHeap_value, MATCH(#{recv_id_expr} & "|length", ObjectHeap_lookup_key, 0)), 0)}
+      # Stable target length for the bump = element_count after step 1
+      # already added the new element row. Using COUNTIF (not curr_len+1)
+      # keeps the value cell stable across re-visits so the framework's
+      # standard "dest already equals value" idem-skip works correctly.
+      target_len_value = %{=COUNTIF(ObjectHeap_obj_id, #{recv_id_expr}) - 1}
+
+      obj_id_cell = "=#{recv_id_expr}"
+      key_cell    = "=#{curr_len_expr}"
+      val_cell    = "=Editable_R#{arg_reg}"
+
+      <<~STEPS.strip
+        1. On the next empty row of ObjectHeap, set the following values (new element):\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{obj_id_cell}\t#{key_cell}\t#{val_cell}\tArray
+        1a. In column A (obj_id), type:\t#{obj_id_cell}\t{{NAV_HEAP_NEXT_A}}
+        1b. In column B (key), type:\t#{key_cell}\t{{NAV_HEAP_LAST_B:#{recv_id_expr}}}
+        1c. In column C (value), type:\t#{val_cell}\t{{NAV_HEAP_LAST_C:#{recv_id_expr}}}
+        1d. In column D (class), type:\tArray\t{{NAV_HEAP_LAST_D:#{recv_id_expr}}}
+        2. Set the length cell on ObjectHeap to:\t#{target_len_value}\t{{NAV_HEAP_LENGTH:#{recv_id_expr}}}
+      STEPS
     end
 
     def render_each(dest:, receiver_phrase:, **)

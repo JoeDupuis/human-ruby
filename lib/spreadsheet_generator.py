@@ -87,8 +87,20 @@ def safe_sheet_name(name, taken):
 def estimate_wrapped_lines(text, col_width):
     if not text:
         return 1
+    s = str(text)
+    # Formulas (`=...`) display their evaluated value, not the formula source.
+    # The longest possible displayed value is the longest quoted string literal
+    # in the formula; otherwise assume a short scalar (numbers, references).
+    # Without this, deeply-nested IFs over inlined named-range lookups (e.g.
+    # the Range-slice head descriptions) blow row heights to multi-inch
+    # monsters because the literal formula text is thousands of chars.
+    if s.startswith("="):
+        literals = re.findall(r'"((?:[^"]|"")*)"', s)
+        s = max(literals, key=len) if literals else ""
+        if not s:
+            return 1
     total = 0
-    for line in str(text).split("\n"):
+    for line in s.split("\n"):
         if not line:
             total += 1
         else:
@@ -400,7 +412,7 @@ def split_substep(line):
 
 _OP_DELETE_PAT = re.compile(
     r"clear r\d|clear cells a, b, c of row|delete the row marked|"
-    r"clear this cell|clear the notes column"
+    r"clear this cell|clear the notes column|leave blank —"
 )
 _OP_JUMP_PAT = re.compile(r"skip to step")
 _OP_NAV_PAT = re.compile(
@@ -445,10 +457,14 @@ def classify_op_fill(desc):
 _IDEMPOTENT_STEP_RE = re.compile(
     r"^(?P<prefix>\d+[a-z]?\.\s*)?(?P<verb>Set|Clear)\s+R(?P<n>\d+)\b"
 )
-# A "clear this cell — it must stay empty" step (currently only the SEND /
-# EXEC ritual's parked_at_step) whose destination is one fixed nav-token
-# cell rather than a register.
-_CLEAR_CELL_RE = re.compile(r"clear this cell", re.IGNORECASE)
+# A "clear this cell — it must stay empty" / "leave blank — …" step
+# whose destination is one fixed nav-token cell rather than a register.
+# The SEND ritual's parked_at_step uses "clear this cell"; proc_id for
+# non-block / non-:call sends + EXEC's class-body proc_id use the
+# "leave blank — <reason>" form (em-dash = unconditional). The :call
+# branch says "leave blank if …" (conditional) and is excluded — it
+# wants to set the cell, not clear it.
+_CLEAR_CELL_RE = re.compile(r"clear this cell|leave blank —", re.IGNORECASE)
 _STEP_LABEL_RE = re.compile(r"^(?:\d+[a-z]?\.\s*)?(?P<label>[^:]+?)\s*:")
 
 
@@ -631,6 +647,27 @@ def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row,
             cond = f"ISBLANK({dest})"
             done = f'"{pfx}`{label}` is already empty — continue to next step ↓"'
             return cond, f'=IF({cond},{done},"{orig}")'
+
+    # Set onto a heap Array's `length` row (via NAV_HEAP_LENGTH:<recv>
+    # token in the link cell). Standard "destination already equals
+    # value cell" idem check, with the destination resolved through the
+    # heap's lookup_key index. The value cell is COUNTIF(obj_id)-1 so
+    # equality means the bump already happened.
+    for val in raw_paste:
+        if not isinstance(val, str):
+            continue
+        m = NAV_HEAP_LENGTH_RE.match(val)
+        if not m:
+            continue
+        recv = m.group(1)
+        dest = _heap_length_cell_value(recv)
+        vc = f"${get_column_letter(value_col)}${row}"
+        pm = re.match(r"^(\d+[a-z]?\.\s*)", desc.strip())
+        pfx = prefix_of(pm.group(1).strip() if pm else "")
+        orig = desc.replace('"', '""')
+        cond = f"IFERROR({_val_eq(dest, vc)},FALSE)"
+        done = f'"{pfx}length cell already holds " & {vc} & " — continue to next step ↓"'
+        return cond, f'=IF({cond},{done},"{orig}")'
 
     # Set onto the active ▶ CallStack row (parked_at_step / return_into_reg).
     # That row is a stable single cell (MAX frame_id), unlike the moving
@@ -978,6 +1015,23 @@ NAV_TOKEN_CONFIG = {
 
 HEAP_LAST_RE = re.compile(r'^\{\{NAV_HEAP_LAST_([BCD]):(.+)\}\}$', re.DOTALL)
 NAV_REG_RE = re.compile(r'^\{\{NAV_REG:R(\d+)\}\}$')
+# Set-step destination: the `length` row of a heap Array. Parameterized
+# by the receiver obj_id expression so render_push (and any future
+# heap-cell mutator) can target a specific obj's length row without a
+# static NAV_TOKEN_CONFIG entry. Resolves to a HYPERLINK; recognized by
+# `idem_skip_for_row` to apply the standard "dest already holds value"
+# purple-skip downgrade.
+NAV_HEAP_LENGTH_RE = re.compile(r'^\{\{NAV_HEAP_LENGTH:(.+)\}\}$', re.DOTALL)
+
+
+def _heap_length_cell_addr(recv_expr):
+    match_expr = f'MATCH({recv_expr} & "|length", ObjectHeap_lookup_key, 0)'
+    return f'ADDRESS(ROW(INDEX(ObjectHeap_obj_id, {match_expr})), 3, 4, TRUE, "ObjectHeap")'
+
+
+def _heap_length_cell_value(recv_expr):
+    match_expr = f'MATCH({recv_expr} & "|length", ObjectHeap_lookup_key, 0)'
+    return f'INDEX(ObjectHeap_value, {match_expr})'
 
 
 def resolve_nav_token(val):
@@ -998,6 +1052,11 @@ def resolve_nav_token(val):
         # @-injection on load and resolve to #NAME?, so we avoid them.
         row_expr = "(COUNTA(ObjectHeap_obj_id) + ObjectHeap_first_data_row - 1)"
         return f'=HYPERLINK("#\'ObjectHeap\'!{col}" & {row_expr}, "→ this obj_id row, col {col}")'
+    m = NAV_HEAP_LENGTH_RE.match(val)
+    if m:
+        recv = m.group(1)
+        addr = _heap_length_cell_addr(recv)
+        return f'=IFERROR(HYPERLINK("#" & {addr}, "→ length cell"), "")'
     return None
 
 

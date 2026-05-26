@@ -4,7 +4,7 @@ require_relative "bytecode_parser"
 Dir[File.join(__dir__, "opcodes", "*.rb")].each { |f| require f unless f.end_with?("base.rb") }
 
 class VmGenerator
-  HEAP_OPS = %w[GETIV SETIV CLASS MODULE METHOD OCLASS SCLASS SDEF TDEF DEF KARG KEY_P KEYEND HASH HASHADD HASHCAT BLOCK LAMBDA].freeze
+  HEAP_OPS = %w[GETIV SETIV CLASS MODULE METHOD OCLASS SCLASS SDEF TDEF DEF KARG KEY_P KEYEND HASH HASHADD HASHCAT BLOCK LAMBDA RANGE_INC RANGE_EXC].freeze
   STRING_OPS = %w[STRING STRCAT].freeze
   ARRAY_OPS = %w[ARRAY ARYCAT ARYPUSH ARYSPLAT ASET AREF APOST].freeze
   HASH_OPS = %w[HASH HASHADD HASHCAT].freeze
@@ -16,7 +16,8 @@ class VmGenerator
   # grafted in as real frames; the owning class is pre-seeded on the
   # ObjectHeap so the normal SEND class-chain lookup resolves it.
   CORE_STEPPED = {
-    "each" => { owner: "Array", irep: "each" }
+    "each"    => { owner: "Array", irep: "each" },
+    "__slice" => { owner: "Array", irep: "__slice" }
   }.freeze
 
   def initialize(irep_tree)
@@ -48,9 +49,16 @@ class VmGenerator
     needed = []
     @frames.each do |frame|
       frame[:steps].each do |s|
-        next unless SEND_OPS.include?(s[:op])
-        sym = s[:signature].to_s.split(/\s+/)[2].to_s.sub(/^:/, "")
-        needed << sym if CORE_STEPPED.key?(sym) && !needed.include?(sym)
+        if SEND_OPS.include?(s[:op])
+          sym = s[:signature].to_s.split(/\s+/)[2].to_s.sub(/^:/, "")
+          needed << sym if CORE_STEPPED.key?(sym) && !needed.include?(sym)
+        end
+        # GETIDX / SEND :[] with a Range arg dispatches to Array#__slice
+        # via the render_slice flow — same mechanic as :each (the SEND
+        # ritual is emitted from the renderer, not the bytecode).
+        if s[:body].is_a?(String) && s[:body].include?(":__slice")
+          needed << "__slice" unless needed.include?("__slice")
+        end
       end
     end
     return if needed.empty?
@@ -201,7 +209,8 @@ class VmGenerator
     addr_to_step_num = build_addr_to_step_num(irep[:instructions])
     steps = []
     display_num = 1
-    irep[:instructions].each_with_index do |inst, i|
+    instructions = irep[:instructions]
+    instructions.each_with_index do |inst, i|
       handler_class = Opcodes.for(inst)
       if handler_class
         context = {
@@ -214,6 +223,7 @@ class VmGenerator
           addr_to_step_num: addr_to_step_num,
           pool: irep[:pools],
           captured_slots: captured_slots,
+          previous_instruction: i > 0 ? irep[:instructions][i - 1] : nil,
           scan: nil
         }
         handler = handler_class.new(inst, context)
@@ -233,7 +243,7 @@ class VmGenerator
       }
       display_num += 1
 
-      if frame_changing?(inst)
+      if frame_changing?(inst, prev: i > 0 ? instructions[i - 1] : nil)
         dest = inst[:args] && inst[:args][0]
         steps << {
           num: display_num,
@@ -257,17 +267,44 @@ class VmGenerator
   def build_addr_to_step_num(instructions)
     map = {}
     num = 1
-    instructions.each do |inst|
+    instructions.each_with_index do |inst, i|
       map[inst[:addr]] = num
       num += 1
-      num += 1 if frame_changing?(inst)
+      num += 1 if frame_changing?(inst, prev: i > 0 ? instructions[i - 1] : nil)
     end
     map
   end
 
-  def frame_changing?(inst)
+  def frame_changing?(inst, prev: nil)
     return true if inst[:op] == "BLKCALL"
+    return true if getidx_range_slice?(inst, prev)
+    return true if send_aref_range_slice?(inst, prev)
     frame_changing_send?(inst)
+  end
+
+  RANGE_BUILDERS = %w[RANGE_INC RANGE_EXC].freeze
+
+  # GETIDX R[a] R[b] where R[b] was just set by RANGE_INC/RANGE_EXC:
+  # the renderer dispatches to Array#__slice, which is a real method
+  # call and therefore frame-changing.
+  def getidx_range_slice?(inst, prev)
+    return false unless inst[:op] == "GETIDX"
+    return false unless prev && RANGE_BUILDERS.include?(prev[:op])
+    idx_arg = inst[:args] && inst[:args][1].to_s.delete("()")
+    prev_dest = prev[:args] && prev[:args][0].to_s
+    idx_arg && prev_dest && idx_arg == prev_dest
+  end
+
+  # SEND R[a] :[] n=1 with the index register just set by RANGE_*:
+  # same dispatch as GETIDX. (mrbc emits SEND :[] for the non-optimized
+  # path; render_aref routes Range-arg calls to the slice flow.)
+  def send_aref_range_slice?(inst, prev)
+    return false unless SEND_OPS.include?(inst[:op])
+    return false unless prev && RANGE_BUILDERS.include?(prev[:op])
+    return false unless inst[:args] && inst[:args][1].to_s == ":[]"
+    a = inst[:args][0].to_s.sub(/^R/, "").to_i
+    prev_dest = prev[:args] && prev[:args][0].to_s
+    prev_dest == "R#{a + 1}"
   end
 
   BLOCK_SEND_OPS = %w[SENDB SSENDB SENDB0 SSENDB0].freeze
