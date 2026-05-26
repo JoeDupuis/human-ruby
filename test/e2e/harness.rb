@@ -14,7 +14,7 @@ require "minitest/autorun"
 #     real user sees in their terminal; its exit status is the program's
 #     exit code.
 #
-#   * The dumb executor (test/e2e/executor.py) walking the same xlsx,
+#   * The dumb executor (lib/spreadsheet_executor.py) walking the same xlsx,
 #     saving between actions. Each save triggers the CLI watcher to
 #     re-read stdout and check for completion.
 #
@@ -27,7 +27,7 @@ require "minitest/autorun"
 module E2ERun
   ROOT       = File.expand_path("../..", __dir__)
   BIN        = File.join(ROOT, "bin", "human-ruby")
-  EXECUTOR   = File.join(__dir__, "executor.py")
+  EXECUTOR   = File.join(ROOT, "lib", "spreadsheet_executor.py")
   WORK_DIR   = ENV["E2E_RUN_WORKDIR"] || File.join(ROOT, "tmp", "e2e_run")
   LO_PROFILE = ENV["E2E_RUN_PROFILE"] || File.join(ROOT, "tmp", ".lo_e2e_profile")
   TIMEOUT    = Integer(ENV["E2E_RUN_TIMEOUT"] || "600")

@@ -33,10 +33,11 @@ class HumanRubyCLI
 
   # `human-ruby program.rb` mirrors `ruby program.rb` — no subcommand means
   # "execute the program." Only treat the first arg as a subcommand if it's
-  # one of the known verbs; otherwise rewind and default to `run`.
+  # one of the known verbs; otherwise rewind and default to `run`. Leading
+  # flags (e.g. `--auto program.rb`) also imply `run`.
   def next_command
     first = @args.first
-    return "run" if first && first.end_with?(".rb")
+    return "run" if first && (first.start_with?("-") || first.end_with?(".rb"))
     return @args.shift if %w[run compile].include?(first)
     @args.shift
   end
@@ -95,10 +96,14 @@ class HumanRubyCLI
       opts.on("--hide-debug", "Blank the debug cells for the final deliverable") { @options[:hide_debug] = true }
       opts.on("--max-stack-depth N", Integer, "Pre-allocate VMStack/CallStack for N nested calls (default: 8)") { |n| @options[:max_stack_depth] = n }
       opts.on("--keep-values", "Preserve user-edited cell values from an existing output file") { @options[:keep_values] = true }
+      opts.on("--auto", "Run the program automatically via the dumb executor (no manual stepping; requires LibreOffice)") { @options[:auto] = true }
+      opts.on("--auto-max-steps N", Integer, "Cap the auto-executor at N ticks (default: 1000)") { |n| @options[:auto_max_steps] = n }
+      opts.on("--auto-trace", "Stream the auto-executor's per-tick trace to stderr") { @options[:auto_trace] = true }
     end
     parser.parse!(@args)
     @source = @args.shift
     abort "Usage: human-ruby [run] program.rb [options]" unless @source
+    @options[:open] = false if @options[:auto] && @options[:open].nil?
     @options[:open] = true if @options[:open].nil?
   end
 
@@ -120,12 +125,29 @@ class HumanRubyCLI
 
     if @options[:verbose]
       $stderr.puts "human-ruby: workbook ready at #{output_path}"
-      $stderr.puts "human-ruby: streaming `stdout` sheet — save the file to flush output, " \
-                   "execution ends when the CallStack is empty."
+      if @options[:auto]
+        $stderr.puts "human-ruby: --auto mode — driving the workbook via the dumb executor."
+      else
+        $stderr.puts "human-ruby: streaming `stdout` sheet — save the file to flush output, " \
+                     "execution ends when the CallStack is empty."
+      end
     end
     open_file(output_path) if @options[:open]
 
-    exit_code = SpreadsheetWatcher.new(output_path).watch
+    exit_code =
+      if @options[:auto]
+        require "auto_runner"
+        AutoRunner.new(
+          output_path,
+          out: $stdout,
+          err: $stderr,
+          verbose: !!@options[:verbose],
+          max_steps: @options[:auto_max_steps] || 1000,
+          trace: !!@options[:auto_trace]
+        ).run
+      else
+        SpreadsheetWatcher.new(output_path).watch
+      end
     exit(exit_code || 0)
   end
 

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Dumb e2e executor — walks a generated workbook the way a human would.
+"""Dumb spreadsheet executor — walks a generated workbook the way a human would.
 
-  python3 test/e2e/executor.py --xlsx tmp/p1.xlsx --soffice /opt/homebrew/bin/soffice \
+Shared between the e2e test harness (test/e2e/harness.rb) and the CLI's
+`--auto` mode (lib/auto_runner.rb) so both drive the workbook identically.
+
+  python3 lib/spreadsheet_executor.py --xlsx tmp/p1.xlsx --soffice /opt/homebrew/bin/soffice \
       --profile /Users/.../tmp/.lo_formula_profile --workdir tmp/e2e_run
 
 Loop, until STOP or no more substeps:
@@ -27,7 +30,7 @@ import sys
 from html.parser import HTMLParser
 
 import openpyxl
-from openpyxl.utils import range_boundaries, get_column_letter
+from openpyxl.utils import range_boundaries, get_column_letter, column_index_from_string
 from openpyxl.utils.cell import coordinate_to_tuple, coordinate_from_string
 
 
@@ -309,13 +312,18 @@ PROBE_ADDR_RE = re.compile(r"(.+?)!\$?([A-Z]+)\$?(\d+)")
 
 
 def parse_probe(text):
-    """`irep_main!$E$20` → (sheet, row, col_letter). None for DONE/empty."""
+    """`irep_main!$E$20` → (sheet, row, col_letter). None for DONE/empty.
+
+    Sheet names with spaces (or other special chars) come back quoted from
+    `CELL("address", ...)` — e.g. `'irep_class Bob'!$E$24`. Strip the
+    apostrophes so the result matches the unquoted name in `wb.sheetnames`.
+    """
     if not text or text == "DONE":
         return None
     m = PROBE_ADDR_RE.match(text)
     if not m:
         return None
-    return m.group(1), int(m.group(3)), m.group(2)
+    return m.group(1).strip("'"), int(m.group(3)), m.group(2)
 
 
 # ---- executor --------------------------------------------------------------
@@ -340,7 +348,12 @@ def act_on_row(wb, sheet_name, row, body_col, value_col, notes_col, link_col,
     value_cell = grid.get((r0, value_h), {})
     link_cell  = grid.get((r0, link_h), {})
     body_text  = (body_cell.get("text") or "").strip()
-    value_text = (value_cell.get("text") or "").strip()
+    # Don't strip value_text — it's what gets pasted into the target cell,
+    # so string literals with significant leading/trailing whitespace
+    # (e.g. interpolation prefixes like "o1k ") must survive. The HTML
+    # parser already drops pure-whitespace data chunks, so anything left
+    # is real cell content.
+    value_text = (value_cell.get("text") or "")
     body_bg    = (body_cell.get("bg") or "").upper()
     href       = link_cell.get("href")
 
@@ -355,21 +368,52 @@ def act_on_row(wb, sheet_name, row, body_col, value_col, notes_col, link_col,
                  "action": action, "body": body_text[:80],
                  "value": value_text[:40], "href": href}
 
-    if action == "SKIP" or action == "JUMP":
+    suppress_stamp = False
+    if action == "SKIP":
         pass
+    elif action == "JUMP":
+        suppress_stamp = apply_jump(wb, sheet_name, row, href, notes_col, log_entry)
     elif action == "WRITE":
         apply_write(wb, value_text, href, grids, probes, log_entry)
     elif action == "DELETE":
         apply_delete(wb, href, grids, probes, log_entry)
+        # Loop-back DELETEs clear a notes range that covers the JMP step's
+        # own row. Stamping after the clear would leave a stale marker
+        # there, so the back-button probe lands past the loop instead of
+        # at the loop head. Skip the stamp whenever the cleared range
+        # already covers our notes cell.
+        if _delete_cleared_own_notes(href, sheet_name, row, notes_col):
+            suppress_stamp = True
+            log_entry["suppress_stamp"] = "delete cleared own notes"
     elif action == "SYNC":
         apply_sync(wb, href, sheet_name, grids, log_entry)
 
-    if notes_col is not None:
+    if notes_col is not None and not suppress_stamp:
         stamp = value_text if value_text else "x"
         ws.cell(row=row, column=notes_col).value = stamp
     trace_log.append(log_entry)
     if trace:
         print(json.dumps(log_entry), file=sys.stderr)
+
+
+def _delete_cleared_own_notes(href, sheet_name, current_row, notes_col):
+    if notes_col is None:
+        return False
+    kind, val = parse_href(href)
+    if kind != "cell":
+        return False
+    sheet, cell = val
+    if sheet != sheet_name:
+        return False
+    if ":" in cell:
+        min_col, min_row, max_col, max_row = range_boundaries(cell)
+    else:
+        col_letter, row_num = coordinate_from_string(cell)
+        col = column_index_from_string(col_letter)
+        min_col, max_col = col, col
+        min_row, max_row = row_num, row_num
+    return (min_col <= notes_col <= max_col
+            and min_row <= current_row <= max_row)
 
 
 def walk_prep(wb, grids, probes, trace_log, tick, trace):
@@ -493,6 +537,51 @@ NAMED_PROBES = {
 }
 
 
+def apply_jump(wb, sheet_name, current_row, href, notes_col, log_entry):
+    """Apply a YELLOW JUMP row. Returns True iff `act_on_row` should
+    SKIP its per-step notes stamp afterwards.
+
+    Three flavours:
+
+    * **Forward skip** (target > current + 1): stamp the in-between notes
+      so the back-button probe (which lands at `last_note_row + 1`) jumps
+      straight to the target. The active-frame note range covers
+      sub-rows too, so a contiguous fill is safe. Return False — the row
+      itself stamps normally as "step done".
+    * **Fall-through** (target == current + 1): a `JMPIF`/`JMPNOT` that
+      resolved to "continue to the next step". Nothing to fill; stamp
+      normally.
+    * **Backward jump** (target <= current): the preceding RED DELETE
+      already cleared this row's notes; re-stamping would leave a marker
+      ahead of the loop head and the back-button would skip past the
+      loop. Return True so the caller suppresses the stamp.
+    """
+    kind, val = parse_href(href)
+    if kind != "cell" or notes_col is None:
+        log_entry["jump"] = "no cell href"
+        return False
+    sheet, cell = val
+    if sheet != sheet_name:
+        log_entry["jump"] = f"cross-sheet jump to {sheet}!{cell} (no-op)"
+        return False
+    try:
+        target_row, _ = coordinate_to_tuple(cell)
+    except Exception:
+        log_entry["jump"] = f"unparseable target {cell!r}"
+        return False
+    if target_row <= current_row:
+        log_entry["jump"] = f"backward to row {target_row} (suppressing stamp)"
+        return True
+    if target_row == current_row + 1:
+        log_entry["jump"] = f"fall-through (target row {target_row})"
+        return False
+    ws = wb[sheet]
+    for r in range(current_row + 1, target_row):
+        ws.cell(row=r, column=notes_col).value = "(skipped by jump)"
+    log_entry["jump"] = f"stamped notes rows {current_row + 1}..{target_row - 1}"
+    return False
+
+
 def apply_write(wb, value_text, href, grids, probes, log_entry):
     kind, val = parse_href(href)
     if kind == "cell":
@@ -528,7 +617,17 @@ def apply_delete(wb, href, grids, probes, log_entry):
     kind, val = parse_href(href)
     if kind == "cell":
         sheet, cell = val
-        wb[sheet][cell] = None
+        ws = wb[sheet]
+        if ":" in cell:
+            # Backward-jump note-clear emits `#'sheet'!F<lo>:F<hi>` — a range,
+            # not a single coordinate. Walk it cell-by-cell so we don't trip
+            # openpyxl's "can't assign to a tuple of cells" assignment.
+            min_col, min_row, max_col, max_row = range_boundaries(cell)
+            for rr in range(min_row, max_row + 1):
+                for cc in range(min_col, max_col + 1):
+                    ws.cell(row=rr, column=cc).value = None
+        else:
+            ws[cell] = None
         log_entry["target"] = f"{sheet}!{cell} (clear)"
         return
     if kind == "name":
