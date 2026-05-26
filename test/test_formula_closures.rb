@@ -40,8 +40,8 @@ class TestFormulaClosures < FormulaEvalTest
   #   H ready
   # Only the inner-lambda frame is active.
   STACK = {
-    "CallStack!B6" => 1, "CallStack!C6" => "main",         "CallStack!D6" => 0,  "CallStack!H6" => "✓",
-    "CallStack!B7" => 3, "CallStack!C7" => "lambda_0__2",   "CallStack!D7" => 8,  "CallStack!H7" => "✓", "CallStack!F7" => "proc_2_4",
+    "CallStack!B8" => 1, "CallStack!C8" => "main",         "CallStack!D8" => 0,  "CallStack!H8" => "✓",
+    "CallStack!B9" => 3, "CallStack!C9" => "lambda_0__2",   "CallStack!D9" => 8,  "CallStack!H9" => "✓", "CallStack!F9" => "proc_2_4",
   }.freeze
 
   # Seed: R3 holds a Proc obj_id ("proc_2_4"); ObjectHeap has its |irep

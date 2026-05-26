@@ -19,16 +19,16 @@ class TestFormulaIrepRegisters < FormulaEvalTest
   #   base=48, k=0  ->  (48+0)/8+1 = 7  -> VMStack!C10 (row 3+7=10)
 
   TWO_FACTORIAL_FRAMES = {
-    "CallStack!B6" => 1, "CallStack!C6" => "main",      "CallStack!D6" => 0,  "CallStack!F6" => 1, "CallStack!G6" => "✓",
-    "CallStack!B7" => 2, "CallStack!C7" => "factorial",  "CallStack!D7" => 16, "CallStack!F7" => 1, "CallStack!G7" => "✓",
-    "CallStack!B8" => 3, "CallStack!C8" => "factorial",  "CallStack!D8" => 48, "CallStack!F8" => 1, "CallStack!G8" => "✓",
+    "CallStack!B8" => 1, "CallStack!C8" => "main",      "CallStack!D8" => 0,  "CallStack!F8" => 1, "CallStack!G8" => "✓",
+    "CallStack!B9" => 2, "CallStack!C9" => "factorial",  "CallStack!D9" => 16, "CallStack!F9" => 1, "CallStack!G9" => "✓",
+    "CallStack!B10" => 3, "CallStack!C10" => "factorial",  "CallStack!D10" => 48, "CallStack!F10" => 1, "CallStack!G10" => "✓",
     "VMStack!C6"  => 111,
     "VMStack!C10" => 999,
   }.freeze
 
   ONE_FACTORIAL_FRAME = {
-    "CallStack!B6" => 1, "CallStack!C6" => "main",     "CallStack!D6" => 0,  "CallStack!F6" => 1, "CallStack!G6" => "✓",
-    "CallStack!B7" => 2, "CallStack!C7" => "factorial", "CallStack!D7" => 16, "CallStack!F7" => 1, "CallStack!G7" => "✓",
+    "CallStack!B8" => 1, "CallStack!C8" => "main",     "CallStack!D8" => 0,  "CallStack!F8" => 1, "CallStack!G8" => "✓",
+    "CallStack!B9" => 2, "CallStack!C9" => "factorial", "CallStack!D9" => 16, "CallStack!F9" => 1, "CallStack!G9" => "✓",
     "VMStack!C6"  => 42,
   }.freeze
 

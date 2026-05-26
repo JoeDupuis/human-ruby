@@ -213,10 +213,10 @@ class TestFormulaConditionals < FormulaEvalTest
     # caller lookup uses LARGE(CallStack_ready_fid, 2), which needs the new
     # frame's ready bit set (the _prep step has run before ENTER fires).
     stack = {
-      "CallStack!B6" => 1, "CallStack!C6" => "main", "CallStack!D6" => 0,
-      "CallStack!E6" => 5, "CallStack!H6" => "✓",
-      "CallStack!B7" => 2, "CallStack!C7" => "f",   "CallStack!D7" => 48,
-      "CallStack!H7" => "✓",
+      "CallStack!B8" => 1, "CallStack!C8" => "main", "CallStack!D8" => 0,
+      "CallStack!E8" => 5, "CallStack!H8" => "✓",
+      "CallStack!B9" => 2, "CallStack!C9" => "f",   "CallStack!D9" => 48,
+      "CallStack!H9" => "✓",
     }
     r = evaluate(
       source: ENTER_SRC,

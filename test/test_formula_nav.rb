@@ -29,7 +29,7 @@ class TestFormulaNav < FormulaEvalTest
     # by clearing the seeded irep cell (COUNTA(CallStack_irep) -> 0).
     r = evaluate(
       source: SRC,
-      writes: { "CallStack!C6" => nil },
+      writes: { "CallStack!C8" => nil },
       locate: {
         back_link: {
           sheet: "irep_factorial",
@@ -47,11 +47,11 @@ class TestFormulaNav < FormulaEvalTest
     # A fully-built main frame: irep, base, return_into all set so the
     # active-frame index is unambiguous.
     frame = {
-      "CallStack!B6" => 1,
-      "CallStack!C6" => "main",
-      "CallStack!D6" => 0,
-      "CallStack!F6" => 0,
-      "CallStack!G6" => "✓",
+      "CallStack!B8" => 1,
+      "CallStack!C8" => "main",
+      "CallStack!D8" => 0,
+      "CallStack!F8" => 0,
+      "CallStack!G8" => "✓",
     }
     r = evaluate(
       source: SRC,
@@ -84,11 +84,11 @@ class TestFormulaNav < FormulaEvalTest
   # "1. The sheet you are entering has no notes" as its true-branch text.
   def test_prep_notes_empty_rule_tints_skip_when_notes_blank
     frame = {
-      "CallStack!B6" => 1,
-      "CallStack!C6" => "main",
-      "CallStack!D6" => 0,
-      "CallStack!F6" => 1,
-      "CallStack!G6" => "✓",
+      "CallStack!B8" => 1,
+      "CallStack!C8" => "main",
+      "CallStack!D8" => 0,
+      "CallStack!F8" => 1,
+      "CallStack!G8" => "✓",
     }
     r = evaluate(
       source: SRC,
@@ -109,11 +109,11 @@ class TestFormulaNav < FormulaEvalTest
   # "2. This frame is already marked ready" as its true-branch text.
   def test_prep_ready_set_rule_tints_skip_when_frame_ready
     frame = {
-      "CallStack!B6" => 1,
-      "CallStack!C6" => "factorial",
-      "CallStack!D6" => 0,
-      "CallStack!F6" => 1,
-      "CallStack!G6" => "✓",
+      "CallStack!B8" => 1,
+      "CallStack!C8" => "factorial",
+      "CallStack!D8" => 0,
+      "CallStack!F8" => 1,
+      "CallStack!G8" => "✓",
     }
     r = evaluate(
       source: SRC,
@@ -135,11 +135,11 @@ class TestFormulaNav < FormulaEvalTest
   # link cell's formula text.
   def test_prep_ready_link_hidden_when_frame_ready
     frame = {
-      "CallStack!B6" => 1,
-      "CallStack!C6" => "factorial",
-      "CallStack!D6" => 0,
-      "CallStack!F6" => 1,
-      "CallStack!G6" => "✓",
+      "CallStack!B8" => 1,
+      "CallStack!C8" => "factorial",
+      "CallStack!D8" => 0,
+      "CallStack!F8" => 1,
+      "CallStack!G8" => "✓",
     }
     r = evaluate(
       source: SRC,
