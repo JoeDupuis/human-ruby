@@ -42,4 +42,19 @@ class TestE2ERun < E2ERunTest
     # to a non-existent `chomp` irep).
     assert_program source: "puts gets.chomp\n", stdin: "world\n", stdout: ["world"]
   end
+
+  # Two `gets` calls consume two lines from the front of the piped
+  # stdin — FIFO ordering. Each gets cycle drives one independent
+  # pause/resume through Exit_code, and each pulls the NEXT line from
+  # the watcher's $stdin. Stdin_data grows by one row per cycle, and
+  # `INDEX(Stdin_data, COUNTA(Stdin_data))` always reads the latest
+  # filled row — so the two `puts` calls echo the two lines in order.
+  def test_multiple_gets_consume_stdin_in_order
+    assert_program(
+      source: "puts gets\nputs gets\n",
+      stdin: "first\nsecond\n",
+      stdout: ["first", "second"],
+      max_steps: 500,
+    )
+  end
 end
