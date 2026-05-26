@@ -2,7 +2,12 @@ require "minitest/autorun"
 require "fileutils"
 require "open3"
 
-class TestE2E < Minitest::Test
+# Structural tests for the compiled workbook: compile a program, then
+# assert on the emitted XML, defined names, formula text, conditional
+# formatting rules, and cell fills. These do NOT execute the program —
+# they only check that the spreadsheet generator produced the right shape.
+# For end-to-end execution see test/test_e2e_run.rb.
+class TestCompiledFormulas < Minitest::Test
   BIN = File.expand_path("../bin/human-ruby", __dir__)
   DEMO = File.expand_path("../examples/talk_demo.rb", __dir__)
 
