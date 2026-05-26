@@ -1,0 +1,646 @@
+#!/usr/bin/env python3
+"""Dumb e2e executor — walks a generated workbook the way a human would.
+
+  python3 test/e2e/executor.py --xlsx tmp/p1.xlsx --soffice /opt/homebrew/bin/soffice \
+      --profile /Users/.../tmp/.lo_formula_profile --workdir tmp/e2e_run
+
+Loop, until STOP or no more substeps:
+  1. soffice convert-to html (recalc + resolved CF colors baked into bgcolor)
+  2. Parse the active irep sheet's STEPS table from the HTML grid.
+  3. Find first row with empty Notes column whose body bg is an action color.
+  4. Classify by body bgcolor:
+        #D6E4F0 blue   → WRITE   (copy resolved value to link target)
+        #B7E3CE green  → SYNC    (copy source range Initial/Returning → mate column)
+        #F0B8B0 red    → DELETE  (clear cells the link selects)
+        #E2DAF0 purple → SKIP    (no action; tick notes)
+        #FFEB9C yellow → JUMP    (forward; tick notes — control flow not implemented)
+  5. Apply action (mutate the xlsx via openpyxl), tick Notes "x", save, recalc.
+
+Outputs JSON to stdout: {"stdout": [...], "steps": N, "active_irep": "...", ...}.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from html.parser import HTMLParser
+
+import openpyxl
+from openpyxl.utils import range_boundaries, get_column_letter
+from openpyxl.utils.cell import coordinate_to_tuple, coordinate_from_string
+
+
+# ---- bg color -> action ----------------------------------------------------
+
+WRITE_BG   = "#D6E4F0"
+SYNC_BG    = "#B7E3CE"
+DELETE_BG  = "#F0B8B0"
+SKIP_BG    = "#E2DAF0"
+JUMP_BG    = "#FFEB9C"
+
+ACTION_BGS = {WRITE_BG, SYNC_BG, DELETE_BG, SKIP_BG, JUMP_BG}
+
+# Skipping anything with no recognized action color and non-action colors.
+GREY_BG = "#D9D9D9"
+
+
+# ---- HTML parsing ----------------------------------------------------------
+
+_SHEET_RE = re.compile(
+    r"<h1>Sheet \d+:\s*<em>(.*?)</em></h1>(.*?)(?=<h1>Sheet \d+:|</body>)",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+class SheetParser(HTMLParser):
+    """Parse one <table> into a dict keyed by (row0, col0) with bg/text/href.
+
+    Honours rowspan/colspan exactly like the harness's existing parser, so the
+    grid coordinates match the spreadsheet's actual column layout (the argc
+    column collapses out when empty — same as what a human sees)."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.grid = {}
+        self._row = -1
+        self._col = 0
+        self._occupied = {}
+        self._cur = None
+        self._span = 1
+        self._in_table = False
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "table" and not self._in_table:
+            self._in_table = True
+        elif tag == "tr" and self._in_table:
+            self._row += 1
+            self._col = 0
+        elif tag == "td" and self._in_table:
+            while self._occupied.get((self._row, self._col)):
+                self._col += 1
+            rs = int(a.get("rowspan", 1))
+            cs = int(a.get("colspan", 1))
+            cell = {
+                "bg": (a.get("bgcolor") or "").upper() or None,
+                "text": "",
+                "href": None,
+            }
+            for dr in range(rs):
+                for dc in range(cs):
+                    pos = (self._row + dr, self._col + dc)
+                    self.grid[pos] = cell
+                    if (dr, dc) != (0, 0):
+                        self._occupied[pos] = True
+            self._cur = cell
+            self._span = cs
+        elif tag == "a" and self._cur is not None:
+            href = a.get("href")
+            if href:
+                self._cur["href"] = href
+
+    def handle_endtag(self, tag):
+        if tag == "td" and self._cur is not None:
+            self._col += self._span
+            self._cur = None
+        elif tag == "table" and self._in_table:
+            self._in_table = False
+
+    def handle_data(self, data):
+        if self._cur is not None and data.strip():
+            self._cur["text"] += data
+
+
+def parse_html_grids(html_path):
+    with open(html_path, encoding="utf-8", errors="replace") as fh:
+        doc = fh.read()
+    sections = {m.group(1): m.group(2) for m in _SHEET_RE.finditer(doc)}
+    out = {}
+    for name, body in sections.items():
+        p = SheetParser()
+        p.feed(body)
+        out[name] = p.grid
+    return out
+
+
+# ---- soffice ---------------------------------------------------------------
+
+def soffice_html(soffice, profile, src, outdir):
+    os.makedirs(outdir, exist_ok=True)
+    cmd = [
+        soffice, "--headless", "--norestore", "--nologo",
+        f"-env:UserInstallation=file://{profile}",
+        "--convert-to", "html", "--outdir", outdir, src,
+    ]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        raise RuntimeError(f"soffice html failed:\n{r.stdout}\n{r.stderr}")
+    produced = os.path.join(outdir, os.path.splitext(os.path.basename(src))[0] + ".html")
+    if not os.path.exists(produced):
+        raise RuntimeError(f"soffice did not produce {produced}\n{r.stdout}\n{r.stderr}")
+    return produced
+
+
+# ---- workbook helpers ------------------------------------------------------
+
+def hidden_columns(ws):
+    """Set of 1-indexed sheet columns hidden via column_dimensions."""
+    hidden = set()
+    for letter, dim in ws.column_dimensions.items():
+        if dim.hidden:
+            for c in range(dim.min, dim.max + 1):
+                hidden.add(c)
+    return hidden
+
+
+def sheet_to_html_col(ws, sheet_col):
+    """Map a 1-indexed sheet column to its 0-indexed position in soffice's HTML
+    grid. Soffice omits hidden columns entirely, so the offset shifts."""
+    hidden = hidden_columns(ws)
+    visible = [c for c in range(1, sheet_col + 1) if c not in hidden]
+    if sheet_col in hidden:
+        return None
+    return len(visible) - 1
+
+
+def find_steps_header(ws):
+    """Return (header_row, body_col, value_col, notes_col, link_col) — all
+    1-indexed sheet columns — for an irep sheet."""
+    steps_row = None
+    for r in range(1, ws.max_row + 1):
+        if ws.cell(row=r, column=1).value == "STEPS":
+            steps_row = r
+            break
+    if steps_row is None:
+        return None
+    header_row = steps_row + 1
+    headers = [ws.cell(row=header_row, column=c).value for c in range(1, ws.max_column + 1)]
+    if "Op" in headers:
+        return header_row, 4, 5, 6, 9
+    return header_row, 3, 4, 5, 8
+
+
+def find_active_irep(wb):
+    """Return the irep name on top of the CallStack (largest frame_id), or None."""
+    cs = wb["CallStack"]
+    max_fid = -1
+    active = None
+    for r in range(6, cs.max_row + 1):
+        fid = cs.cell(row=r, column=2).value  # B = frame_id
+        irep = cs.cell(row=r, column=3).value  # C = irep
+        if fid is None or fid == "":
+            continue
+        try:
+            f = int(fid)
+        except (TypeError, ValueError):
+            continue
+        if f > max_fid:
+            max_fid = f
+            active = irep
+    return active
+
+
+def parse_href(href):
+    """`#'sheet'!A1` or `#sheet!A1` or `#defined_name` → (kind, value)."""
+    if not href or not href.startswith("#"):
+        return ("none", None)
+    body = href[1:]
+    if "!" in body:
+        sheet, cell = body.split("!", 1)
+        sheet = sheet.strip("'")
+        return ("cell", (sheet, cell.replace("$", "")))
+    return ("name", body)
+
+
+def resolve_defined_name_range(wb, name):
+    """Return (sheet, "A1:B2") or None for a static defined name."""
+    dn = wb.defined_names.get(name)
+    if dn is None:
+        for ws in wb.worksheets:
+            if name in ws.defined_names:
+                dn = ws.defined_names[name]
+                break
+    if dn is None:
+        return None
+    dests = list(dn.destinations)
+    if not dests:
+        return None
+    sheet, coord = dests[0]
+    return sheet, coord.replace("$", "")
+
+
+def coerce_value(text):
+    """HTML-resolved text might be "1", "obj_3", "", ":foo". Try numeric coerce."""
+    if text is None:
+        return None
+    if text == "":
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        pass
+    try:
+        return float(text)
+    except ValueError:
+        pass
+    return text
+
+
+# ---- probe sheet -----------------------------------------------------------
+#
+# The executor doesn't decide where to go next — the spreadsheet does. We
+# plant a hidden probe sheet with a formula that resolves Nav_back_active_frame
+# (the same named range the back-button on every sheet links to) into a plain
+# `sheet!$col$row` string. After each recalc we read that string and that IS
+# the next substep's value cell. CallStack empty => probe returns "DONE".
+#
+# This makes the executor's pulse mirror what the human does: do the substep,
+# then click the back-button — wherever it lands is the next thing to do. Bugs
+# in the nav formula will surface as the executor going to the wrong place
+# (or DONE-ing too early) rather than silently scanning past them.
+PROBE_SHEET = "_executor_probe"
+# Each probe cell holds a `=CELL("address", <name>)` that resolves a
+# formula-based defined name (which `openpyxl` can't statically resolve)
+# into a plain "sheet!$col$row" string for the executor to act on.
+PROBE_CELLS = {
+    "A1": (
+        '=IF(COUNTA(CallStack_irep)=0,"DONE",'
+        'CELL("address",Nav_back_active_frame))'
+    ),
+    "A2": '=IFERROR(CELL("address",Nav_prep_next_fid),"")',
+    "A3": '=IFERROR(CELL("address",Nav_prep_ready),"")',
+    "A4": '=IFERROR(CELL("address",Nav_prep_notes),"")',
+    # Range-size companions so the executor can clear a multi-cell range
+    # like the active irep's notes column (Nav_prep_notes is a range).
+    "A5": '=IFERROR(ROWS(Nav_prep_notes),0)',
+}
+PROBE_BACK = "A1"
+
+
+def install_probe(xlsx_path):
+    wb = openpyxl.load_workbook(xlsx_path)
+    if PROBE_SHEET in wb.sheetnames:
+        return
+    p = wb.create_sheet(PROBE_SHEET)
+    for coord, formula in PROBE_CELLS.items():
+        p[coord] = formula
+    # Leaving the sheet visible (hidden sheets are dropped from soffice's HTML
+    # export — we read the probe from that HTML).
+    wb.save(xlsx_path)
+
+
+def read_probe_cells(grids):
+    """Return a dict like {"A1": "irep_main!$E$20", "A3": "CallStack!$H$7", ...}.
+    Empty string for any probe that's blank (its name not in scope)."""
+    g = grids.get(PROBE_SHEET, {})
+    out = {}
+    for coord in PROBE_CELLS:
+        # A1 → row 0, col 0; A5 → row 4, col 0
+        m = re.match(r"([A-Z])(\d+)", coord)
+        col0 = ord(m.group(1)) - ord("A")
+        row0 = int(m.group(2)) - 1
+        cell = g.get((row0, col0), {})
+        out[coord] = (cell.get("text") or "").strip()
+    return out
+
+
+PROBE_ADDR_RE = re.compile(r"(.+?)!\$?([A-Z]+)\$?(\d+)")
+
+
+def parse_probe(text):
+    """`irep_main!$E$20` → (sheet, row, col_letter). None for DONE/empty."""
+    if not text or text == "DONE":
+        return None
+    m = PROBE_ADDR_RE.match(text)
+    if not m:
+        return None
+    return m.group(1), int(m.group(3)), m.group(2)
+
+
+# ---- executor --------------------------------------------------------------
+
+
+class StopExecution(Exception):
+    """Raised by act_on_row when the probe lands somewhere we can't proceed."""
+
+
+def act_on_row(wb, sheet_name, row, body_col, value_col, notes_col, link_col,
+               grids, probes, trace_log, tick, probe, trace):
+    """Read one substep row, dispatch its action by body bg, tick notes."""
+    ws = wb[sheet_name]
+    body_h  = sheet_to_html_col(ws, body_col)
+    value_h = sheet_to_html_col(ws, value_col)
+    notes_h = sheet_to_html_col(ws, notes_col) if notes_col else None
+    link_h  = sheet_to_html_col(ws, link_col)
+
+    grid = grids.get(sheet_name, {})
+    r0 = row - 1
+    body_cell  = grid.get((r0, body_h), {})
+    value_cell = grid.get((r0, value_h), {})
+    link_cell  = grid.get((r0, link_h), {})
+    body_text  = (body_cell.get("text") or "").strip()
+    value_text = (value_cell.get("text") or "").strip()
+    body_bg    = (body_cell.get("bg") or "").upper()
+    href       = link_cell.get("href")
+
+    if body_bg not in ACTION_BGS:
+        raise StopExecution(f"non-action row body_bg={body_bg!r}")
+
+    action = {
+        WRITE_BG: "WRITE", SYNC_BG: "SYNC", DELETE_BG: "DELETE",
+        SKIP_BG: "SKIP", JUMP_BG: "JUMP",
+    }[body_bg]
+    log_entry = {"tick": tick, "probe": probe, "sheet": sheet_name, "row": row,
+                 "action": action, "body": body_text[:80],
+                 "value": value_text[:40], "href": href}
+
+    if action == "SKIP" or action == "JUMP":
+        pass
+    elif action == "WRITE":
+        apply_write(wb, value_text, href, grids, probes, log_entry)
+    elif action == "DELETE":
+        apply_delete(wb, href, grids, probes, log_entry)
+    elif action == "SYNC":
+        apply_sync(wb, href, sheet_name, grids, log_entry)
+
+    if notes_col is not None:
+        stamp = value_text if value_text else "x"
+        ws.cell(row=row, column=notes_col).value = stamp
+    trace_log.append(log_entry)
+    if trace:
+        print(json.dumps(log_entry), file=sys.stderr)
+
+
+def walk_prep(wb, grids, probes, trace_log, tick, trace):
+    """One tick on _prep: walk rows 4..7, acting per body color. The grid was
+    recalced before we got here; subsequent rows' colors don't depend on the
+    writes we do (step 2 writes K6 = NextFrameId, step 3 writes the active
+    row's ready bit; neither affects the other's color)."""
+    ws = wb["_prep"]
+    # _prep layout: col A = body, col B = value, col C = link. No notes col.
+    body_col, value_col, link_col = 1, 2, 3
+    for row in range(4, 8):
+        try:
+            act_on_row(wb, "_prep", row, body_col, value_col, None, link_col,
+                       grids, probes, trace_log, tick, f"_prep!$A${row}", trace)
+        except StopExecution as e:
+            trace_log.append({"tick": tick, "row": row, "sheet": "_prep",
+                              "note": f"_prep walk stopped at row {row}: {e}"})
+            return
+
+
+def execute(xlsx_path, soffice, profile, workdir, max_steps=300, trace=False):
+    install_probe(xlsx_path)
+    trace_log = []
+    stop_reached = False
+    last_location = None
+    last_repeats = 0
+
+    for tick in range(max_steps):
+        html = soffice_html(soffice, profile, xlsx_path, workdir)
+        grids = parse_html_grids(html)
+
+        probes = read_probe_cells(grids)
+        probe = probes[PROBE_BACK]
+        if probe == "DONE" or not probe:
+            trace_log.append({"tick": tick, "note": f"probe={probe!r}, stopping"})
+            stop_reached = (probe == "DONE")
+            break
+
+        loc = parse_probe(probe)
+        if loc is None:
+            trace_log.append({"tick": tick, "note": f"unparseable probe={probe!r}"})
+            break
+        sheet_name, row, _col_letter = loc
+
+        # Same-location loop guard: if the back-link points at the same row
+        # twice with no progress, something is wrong (CF rule not flipping,
+        # action did nothing) and we'd spin forever.
+        if loc == last_location:
+            last_repeats += 1
+            if last_repeats > 2:
+                trace_log.append({"tick": tick, "note": f"probe stuck at {probe!r}"})
+                break
+        else:
+            last_repeats = 0
+            last_location = loc
+
+        wb = openpyxl.load_workbook(xlsx_path)
+        if sheet_name not in wb.sheetnames:
+            trace_log.append({"tick": tick, "note": f"probe points at unknown sheet {sheet_name!r}"})
+            break
+
+        if sheet_name == "_prep":
+            # _prep has no notes column, and Nav_prep_landing is a fixed
+            # cell — the probe will keep saying "_prep!$A$4" until step 3
+            # (set ready) flips the back-link to the new frame's entry.
+            # So when we land on _prep, walk all its rows in order in this
+            # one tick: do whatever each row's body color asks (skip purple,
+            # write blue, delete red). The next recalc moves the probe.
+            walk_prep(wb, grids, probes, trace_log, tick, trace)
+        else:
+            ws = wb[sheet_name]
+            hdr = find_steps_header(ws)
+            if hdr is None:
+                trace_log.append({"tick": tick, "note": f"no STEPS section on {sheet_name!r}"})
+                break
+            _header_row, body_col, value_col, notes_col, link_col = hdr
+            try:
+                act_on_row(wb, sheet_name, row, body_col, value_col, notes_col,
+                           link_col, grids, probes, trace_log, tick, probe, trace)
+            except StopExecution as e:
+                trace_log.append({"tick": tick, "row": row, "sheet": sheet_name,
+                                  "note": str(e)})
+                break
+        wb.save(xlsx_path)
+
+    # Read final stdout.
+    wb = openpyxl.load_workbook(xlsx_path)
+    sd = wb["stdout"]
+    stdout_lines = []
+    for r in range(4, sd.max_row + 1):
+        v = sd.cell(row=r, column=1).value
+        if v is None or v == "":
+            continue
+        if isinstance(v, str) and v.startswith("="):
+            continue  # formula sentinel (e.g. the link-cell in row 3)
+        stdout_lines.append(str(v))
+
+    return {
+        "stop_reached": stop_reached,
+        "ticks": tick + 1,
+        "stdout": stdout_lines,
+        "trace": trace_log if trace else None,
+    }
+
+
+# Formula-based defined names get their resolved address from a probe cell
+# we planted on install. Map href -> probe key in PROBE_CELLS.
+NAMED_PROBES = {
+    "Nav_prep_next_fid": "A2",
+    "Nav_prep_ready":    "A3",
+    "Nav_prep_notes":    "A4",  # range (also has size in A5)
+}
+
+
+def apply_write(wb, value_text, href, grids, probes, log_entry):
+    kind, val = parse_href(href)
+    if kind == "cell":
+        sheet, cell = val
+        wb[sheet][cell] = coerce_value(value_text)
+        log_entry["target"] = f"{sheet}!{cell}"
+        return
+    if kind == "name":
+        if val in NAMED_PROBES:
+            addr = probes.get(NAMED_PROBES[val], "")
+            loc = parse_probe(addr)
+            if loc is None:
+                log_entry["error"] = f"probe for {val} was {addr!r}"
+                return
+            sheet, row, col_letter = loc
+            wb[sheet][f"{col_letter}{row}"] = coerce_value(value_text)
+            log_entry["target"] = f"{sheet}!{col_letter}{row} (via probe {val})"
+            return
+        rng = resolve_defined_name_range(wb, val)
+        if rng is None:
+            log_entry["error"] = f"unknown defined name in link: {val!r}"
+            return
+        sheet, coord = rng
+        if ":" in coord:
+            coord = coord.split(":")[0]
+        wb[sheet][coord] = coerce_value(value_text)
+        log_entry["target"] = f"{sheet}!{coord} (via name {val})"
+        return
+    log_entry["target"] = "(no link — treated as skip)"
+
+
+def apply_delete(wb, href, grids, probes, log_entry):
+    kind, val = parse_href(href)
+    if kind == "cell":
+        sheet, cell = val
+        wb[sheet][cell] = None
+        log_entry["target"] = f"{sheet}!{cell} (clear)"
+        return
+    if kind == "name":
+        if val == "Nav_prep_notes":
+            addr = probes.get("A4", "")
+            loc = parse_probe(addr)
+            try:
+                size = int(probes.get("A5", "1") or "1")
+            except ValueError:
+                size = 1
+            if loc is None:
+                log_entry["error"] = f"probe for Nav_prep_notes was {addr!r}"
+                return
+            sheet, first_row, col_letter = loc
+            for rr in range(first_row, first_row + size):
+                wb[sheet][f"{col_letter}{rr}"] = None
+            log_entry["target"] = f"{sheet}!{col_letter}{first_row}:{col_letter}{first_row + size - 1} (clear via probe)"
+            return
+        # Special-case dynamic ranges we know how to expand.
+        if val == "CallStack_active_data_cells":
+            cs = wb["CallStack"]
+            # Find active row (max frame_id) and clear B:H.
+            max_fid = -1
+            active_row = None
+            for r in range(6, cs.max_row + 1):
+                fid = cs.cell(row=r, column=2).value
+                try:
+                    f = int(fid) if fid not in (None, "") else None
+                except (TypeError, ValueError):
+                    f = None
+                if f is not None and f > max_fid:
+                    max_fid = f
+                    active_row = r
+            if active_row is None:
+                log_entry["error"] = "no active CallStack row to delete"
+                return
+            for c in range(2, 9):  # B..H
+                cs.cell(row=active_row, column=c).value = None
+            log_entry["target"] = f"CallStack!B{active_row}:H{active_row} (clear)"
+            return
+        rng = resolve_defined_name_range(wb, val)
+        if rng is None:
+            log_entry["error"] = f"unknown defined name in DELETE link: {val!r}"
+            return
+        sheet, coord = rng
+        if ":" in coord:
+            min_col, min_row, max_col, max_row = range_boundaries(coord)
+            for rr in range(min_row, max_row + 1):
+                for cc in range(min_col, max_col + 1):
+                    wb[sheet].cell(row=rr, column=cc).value = None
+            log_entry["target"] = f"{sheet}!{coord} (clear)"
+        else:
+            wb[sheet][coord] = None
+            log_entry["target"] = f"{sheet}!{coord} (clear, via name)"
+        return
+    # No link target — same de-facto-skip case as apply_write.
+    log_entry["target"] = "(no link — treated as skip)"
+
+
+# Sync sources (named range, sheet) -> (target sheet, target column override)
+def apply_sync(wb, href, active_sheet, grids, log_entry):
+    """Green sync: copy a source column into its mate column row-by-row.
+
+    Two flavours of mate:
+      * irep frame entry: source = Initial (col C), target = Editable (col D).
+        Link name is nav_<sheet>_initial; source range is sheet!C<a>:C<b>.
+      * VMStack at RETURN: source = Returning (D), target = Editable (C).
+        Link name is VMStack_returning; source is VMStack!D4:D35.
+
+    The destination is always "source range shifted one column" toward the mate.
+    """
+    kind, val = parse_href(href)
+    if kind != "name":
+        log_entry["error"] = f"sync href is not a named range: {href!r}"
+        return
+    rng = resolve_defined_name_range(wb, val)
+    if rng is None:
+        log_entry["error"] = f"unknown defined name in SYNC link: {val!r}"
+        return
+    sheet, coord = rng
+    if ":" not in coord:
+        log_entry["error"] = f"sync range must be a multi-cell range, got {coord!r}"
+        return
+    min_col, min_row, max_col, max_row = range_boundaries(coord)
+    if min_col != max_col:
+        log_entry["error"] = f"sync source must be a single column, got {coord!r}"
+        return
+    src_col = min_col
+    # Determine target column: irep Initial(C=3) -> Editable(D=4);
+    #                          VMStack Returning(D=4) -> Editable(C=3).
+    if val.startswith("nav_") and val.endswith("_initial"):
+        tgt_col = src_col + 1
+    elif val == "VMStack_returning":
+        tgt_col = src_col - 1
+    else:
+        log_entry["error"] = f"unknown sync named range: {val!r}"
+        return
+    # Read resolved source-cell text from the HTML grid, write into target.
+    src_grid = grids.get(sheet, {})
+    src_letter = get_column_letter(src_col)
+    tgt_letter = get_column_letter(tgt_col)
+    for rr in range(min_row, max_row + 1):
+        cell = src_grid.get((rr - 1, src_col - 1), {})
+        text = (cell.get("text") or "").strip()
+        wb[sheet].cell(row=rr, column=tgt_col).value = coerce_value(text)
+    log_entry["target"] = f"{sheet}!{tgt_letter}{min_row}:{tgt_letter}{max_row} (from {src_letter})"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--xlsx", required=True)
+    ap.add_argument("--soffice", required=True)
+    ap.add_argument("--profile", required=True)
+    ap.add_argument("--workdir", required=True)
+    ap.add_argument("--max-steps", type=int, default=300)
+    ap.add_argument("--trace", action="store_true")
+    args = ap.parse_args()
+    result = execute(args.xlsx, args.soffice, args.profile, args.workdir,
+                     max_steps=args.max_steps, trace=args.trace)
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()
