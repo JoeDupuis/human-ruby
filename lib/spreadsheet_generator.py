@@ -1043,6 +1043,8 @@ def resolve_nav_token(val):
         return f'=HYPERLINK("#\'{sheet}\'!{col}" & {row_expr}, "{label}")'
     if val == "{{NAV_CS_ACTIVE_CELLS}}":
         return '=HYPERLINK("#CallStack_active_data_cells", "→ select ▶ row cells")'
+    if val == "{{NAV_EXIT}}":
+        return '=HYPERLINK("#Exit_code", "→ exit-code cell")'
     m = HEAP_LAST_RE.match(val)
     if m:
         col = m.group(1)
@@ -1930,6 +1932,20 @@ def build_stdout_sheet(wb, taken_names, inputs):
     row += 1
     place_back_button(ws, row, end_col=1)
     row += 1
+
+    # Exit-code cell — the `exit N` primitive's ritual writes N here, and
+    # the bridge picks it up to set the process exit code. Pinned ABOVE
+    # the stdout area so it stays visible no matter how far puts output
+    # scrolls down. Defaults blank → reader treats as 0.
+    style_cell(ws, row, 1, "Exit code (set by `exit N`)", font=SECTION_FONT)
+    row += 1
+    exit_code_row = row
+    style_cell(
+        ws, row, 1, "",
+        font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=CENTER,
+    )
+    row += 2
+
     first_data_row = row
     for r in range(row, row + 12):
         style_cell(
@@ -1949,6 +1965,7 @@ def build_stdout_sheet(wb, taken_names, inputs):
         "sheet_name": ws.title,
         "first_data_row": first_data_row,
         "last_data_row": last_data_row,
+        "exit_code_row": exit_code_row,
     }
 
 
@@ -2048,6 +2065,8 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
                              f"{sd_sheet}!$A${sd_first}:$A${sd_last}")
         define_workbook_name(wb, "Stdout_first_data_row",
                              str(sd_first))
+        define_workbook_name(wb, "Exit_code",
+                             f"{sd_sheet}!$A${stdout_meta['exit_code_row']}")
 
 
 def define_irep_editable_names(wb, irep_meta_list):

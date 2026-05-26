@@ -10,6 +10,7 @@ module Opcodes
       "puts" => :render_puts,
       "print" => :render_print,
       "p" => :render_p,
+      "exit" => :render_exit,
       "to_s" => :render_to_s,
       "to_i" => :render_to_i,
       "to_f" => :render_to_f,
@@ -110,6 +111,24 @@ module Opcodes
       else
         "Append #{n} rows to the `stdout` sheet (one per value in #{reg_at(dest, 1)}..#{reg_at(dest, n)} as inspect-form).\t\t{{NAV_STDOUT_NEXT}}\nPut those values as an array in #{dest}.\t\t{{NAV_REG:#{dest}}}"
       end
+    end
+
+    # `exit N` ends the program with status N (0 by default). The user
+    # writes N into the Exit_code cell on the stdout sheet, then clears
+    # the CallStack — same final move as a normal RETURN from main. The
+    # CLI's watcher polls that cell and uses it as the process exit code.
+    def render_exit(dest:, arity:, **)
+      n, _ = arity
+      code_value =
+        case n
+        when 0 then "0"
+        when 1 then "=Editable_R#{reg_at(dest, 1).sub(/^R/, '')}"
+        else "=Editable_R#{reg_at(dest, 1).sub(/^R/, '')}"
+        end
+      [
+        "Set the Exit code cell to:\t#{code_value}\t{{NAV_EXIT}}",
+        "The program is finished. Stop executing.\t\t{{NAV_CS_ACTIVE_CELLS}}"
+      ].join("\n")
     end
 
     def render_to_s(dest:, receiver_reg:, **)
