@@ -18,7 +18,13 @@ class SpreadsheetWatcher
     @out = out
     @err = err
     @stdin_io = stdin
-    @reopen_on_stdin = reopen_on_stdin
+    # `reopen_on_stdin` nudges the GUI app (macOS `open`) to refresh the
+    # workbook after we write the stdin line. That's only useful when
+    # there's an actual TTY/user — under a pipe (tests, scripts), the
+    # workbook is being driven headlessly and `open` would launch a
+    # real spreadsheet app the test never asked for.
+    interactive = @stdin_io.respond_to?(:tty?) && @stdin_io.tty?
+    @reopen_on_stdin = reopen_on_stdin && interactive
     @verbose = verbose
     @printed = 0
     @last_mtime = nil

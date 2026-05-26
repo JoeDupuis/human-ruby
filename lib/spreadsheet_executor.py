@@ -27,6 +27,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from html.parser import HTMLParser
 
 import openpyxl
@@ -267,9 +268,14 @@ PROBE_SHEET = "_executor_probe"
 # formula-based defined name (which `openpyxl` can't statically resolve)
 # into a plain "sheet!$col$row" string for the executor to act on.
 PROBE_CELLS = {
+    # Three-way state — PAUSED takes priority over DONE because Exit_code
+    # might be set while CallStack still has frames (the gets pause sets
+    # Exit_code = "stdin" mid-program). The executor uses the sentinel to
+    # know it must wait for the CLI to clear the cell before walking on.
     "A1": (
-        '=IF(COUNTA(CallStack_irep)=0,"DONE",'
-        'CELL("address",Nav_back_active_frame))'
+        '=IF(Exit_code="stdin","PAUSED",'
+        'IF(COUNTA(CallStack_irep)=0,"DONE",'
+        'CELL("address",Nav_back_active_frame)))'
     ),
     "A2": '=IFERROR(CELL("address",Nav_prep_next_fid),"")',
     "A3": '=IFERROR(CELL("address",Nav_prep_ready),"")',
@@ -434,12 +440,14 @@ def walk_prep(wb, grids, probes, trace_log, tick, trace):
             return
 
 
-def execute(xlsx_path, soffice, profile, workdir, max_steps=300, trace=False):
+def execute(xlsx_path, soffice, profile, workdir, max_steps=300, trace=False,
+            pause_poll=0.5, pause_max_ticks=120):
     install_probe(xlsx_path)
     trace_log = []
     stop_reached = False
     last_location = None
     last_repeats = 0
+    pause_ticks = 0
 
     for tick in range(max_steps):
         html = soffice_html(soffice, profile, xlsx_path, workdir)
@@ -447,6 +455,23 @@ def execute(xlsx_path, soffice, profile, workdir, max_steps=300, trace=False):
 
         probes = read_probe_cells(grids)
         probe = probes[PROBE_BACK]
+
+        # PAUSED: the gets primitive parked the program with
+        # Exit_code = "stdin". The CLI is reading from its own stdin
+        # and will write the next Stdin_data cell + clear Exit_code.
+        # Sleep, then re-probe. We don't consume a step from the main
+        # max_steps budget on PAUSED iterations, but cap the pause via
+        # pause_max_ticks so a stalled CLI doesn't loop forever.
+        if probe == "PAUSED":
+            pause_ticks += 1
+            trace_log.append({"tick": tick, "note": f"paused for stdin (iter {pause_ticks})"})
+            if pause_ticks > pause_max_ticks:
+                trace_log.append({"tick": tick, "note": "pause exceeded budget, giving up"})
+                break
+            time.sleep(pause_poll)
+            continue
+        pause_ticks = 0
+
         if probe == "DONE" or not probe:
             trace_log.append({"tick": tick, "note": f"probe={probe!r}, stopping"})
             stop_reached = (probe == "DONE")

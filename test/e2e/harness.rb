@@ -84,10 +84,10 @@ module E2ERun
   #     "cli_exit"   => Integer,
   #     "executor"   => { "stop_reached"=>..., "ticks"=>N, "stdout"=>[...], "trace"=>... }
   #   }
-  def run(source:, inputs: [], max_steps: 300, trace: false)
+  def run(source:, inputs: [], stdin: nil, max_steps: 300, trace: false)
     ensure_profile!
     FileUtils.mkdir_p(WORK_DIR)
-    tag  = Digest::SHA1.hexdigest([source, inputs, max_steps].inspect)[0, 12]
+    tag  = Digest::SHA1.hexdigest([source, inputs, stdin, max_steps].inspect)[0, 12]
     base = File.join(WORK_DIR, tag)
     FileUtils.rm_rf(base)
     FileUtils.mkdir_p(base)
@@ -101,9 +101,26 @@ module E2ERun
 
     cli_out_r, cli_out_w = IO.pipe
     cli_err_r, cli_err_w = IO.pipe
-    cli_pid = Process.spawn(*cli_args,
-                            in: :close, out: cli_out_w, err: cli_err_w,
-                            pgroup: true)
+
+    # When the test provides `stdin:`, pipe it to the CLI. The watcher
+    # blocks on `$stdin.gets` only after the executor sets Exit_code =
+    # "stdin", so the data sits buffered in the pipe until then; we
+    # close our end immediately so a too-short stdin terminates the
+    # CLI cleanly with EOF (gets returns nil-equivalent → exit 0).
+    if stdin
+      cli_in_r, cli_in_w = IO.pipe
+      cli_pid = Process.spawn(*cli_args,
+                              in: cli_in_r, out: cli_out_w, err: cli_err_w,
+                              pgroup: true)
+      cli_in_r.close
+      cli_in_w.write(stdin)
+      cli_in_w.close
+    else
+      cli_pid = Process.spawn(*cli_args,
+                              in: :close, out: cli_out_w, err: cli_err_w,
+                              pgroup: true)
+    end
+
     cli_out_w.close
     cli_err_w.close
 
@@ -181,9 +198,10 @@ class E2ERunTest < Minitest::Test
 
   # Assert what a real user sees: CLI stdout + exit code. Also cross-check
   # that the executor's view of stdout matches (catches a watcher/executor
-  # divergence). `expected_exit` defaults to 0.
-  def assert_program(source:, stdout:, exit: 0, inputs: [], **kw)
-    result = run_program(source, inputs: inputs, **kw)
+  # divergence). `expected_exit` defaults to 0. `stdin:` pipes a string
+  # to the CLI's stdin — leave nil for programs that don't call `gets`.
+  def assert_program(source:, stdout:, exit: 0, inputs: [], stdin: nil, **kw)
+    result = run_program(source, inputs: inputs, stdin: stdin, **kw)
     expected_lines = Array(stdout).map(&:to_s)
     assert_equal expected_lines, result["cli_stdout"],
       "CLI stdout mismatch.\n  source: #{source.inspect}\n" \
