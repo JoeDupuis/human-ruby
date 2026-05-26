@@ -4,6 +4,7 @@ $LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
 
 require "bytecode_parser"
 require "spreadsheet_bridge"
+require "spreadsheet_watcher"
 require "optparse"
 require "fileutils"
 
@@ -14,18 +15,31 @@ class HumanRubyCLI
   end
 
   def run
-    command = @args.shift
+    command = next_command
 
     case command
     when "compile"
       parse_compile_options
       compile_xlsx
+    when "run"
+      parse_run_options
+      run_program
     else
-      abort "Usage: human-ruby compile program.rb [options]"
+      abort "Usage: human-ruby [run|compile] program.rb [options]"
     end
   end
 
   private
+
+  # `human-ruby program.rb` mirrors `ruby program.rb` — no subcommand means
+  # "execute the program." Only treat the first arg as a subcommand if it's
+  # one of the known verbs; otherwise rewind and default to `run`.
+  def next_command
+    first = @args.first
+    return "run" if first && first.end_with?(".rb")
+    return @args.shift if %w[run compile].include?(first)
+    @args.shift
+  end
 
   def parse_compile_options
     parser = OptionParser.new do |opts|
@@ -68,6 +82,51 @@ class HumanRubyCLI
     ).generate
     puts output_path
     open_file(output_path) if @options[:open]
+  end
+
+  def parse_run_options
+    parser = OptionParser.new do |opts|
+      opts.on("-o", "--output FILE", "Output file path (default: ./<name>.xlsx)") { |f| @options[:output] = f }
+      opts.on("--inputs VALS", "Comma-separated input values") { |v| @options[:inputs] = v.split(",") }
+      opts.on("--optimize", "Enable mruby compiler optimizations") { @options[:optimize] = true }
+      opts.on("--[no-]open", "Open the workbook in your spreadsheet app (default: on)") { |v| @options[:open] = v }
+      opts.on("-v", "--verbose", "Print workbook path and streaming-status messages") { @options[:verbose] = true }
+      opts.on("--[no-]raw-ops", "Show the raw opcode signature in its own column (default: on)") { |v| @options[:show_raw_ops] = v }
+      opts.on("--hide-debug", "Blank the debug cells for the final deliverable") { @options[:hide_debug] = true }
+      opts.on("--max-stack-depth N", Integer, "Pre-allocate VMStack/CallStack for N nested calls (default: 8)") { |n| @options[:max_stack_depth] = n }
+      opts.on("--keep-values", "Preserve user-edited cell values from an existing output file") { @options[:keep_values] = true }
+    end
+    parser.parse!(@args)
+    @source = @args.shift
+    abort "Usage: human-ruby [run] program.rb [options]" unless @source
+    @options[:open] = true if @options[:open].nil?
+  end
+
+  def run_program
+    irep = BytecodeParser.new(@source, optimize: !!@options[:optimize]).parse
+    inputs = @options[:inputs] || []
+    output_path = @options[:output] || default_output_path(".xlsx")
+    ensure_dir(output_path)
+
+    SpreadsheetBridge.new(
+      irep,
+      inputs: inputs,
+      output_path: output_path,
+      show_raw_ops: @options[:show_raw_ops],
+      hide_debug: @options[:hide_debug],
+      max_stack_depth: @options[:max_stack_depth] || 8,
+      keep_values: !!@options[:keep_values]
+    ).generate
+
+    if @options[:verbose]
+      $stderr.puts "human-ruby: workbook ready at #{output_path}"
+      $stderr.puts "human-ruby: streaming `stdout` sheet — save the file to flush output, " \
+                   "execution ends when the CallStack is empty."
+    end
+    open_file(output_path) if @options[:open]
+
+    exit_code = SpreadsheetWatcher.new(output_path).watch
+    exit(exit_code || 0)
   end
 
   def prompt_existing_output(path)

@@ -24,8 +24,8 @@ class TestFormulaVmstack < FormulaEvalTest
   # Simulated single-frame CallStack: main frame ready at base=0.
   # nregs=5 for this program (R0..R4). Row 5 in VMStack = addr 8 = R1 of main.
   MAIN_FRAME = {
-    "CallStack!B6" => 1, "CallStack!C6" => "main",
-    "CallStack!D6" => 0,  "CallStack!G6" => "✓",
+    "CallStack!B8" => 1, "CallStack!C8" => "main",
+    "CallStack!D8" => 0,  "CallStack!G8" => "✓",
   }.freeze
 
   # ---------------------------------------------------------------------------

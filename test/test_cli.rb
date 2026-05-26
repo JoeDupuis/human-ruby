@@ -100,6 +100,78 @@ class TestCLI < Minitest::Test
     assert_includes output, "Usage:"
   end
 
+  def test_run_streams_stdout_and_exits_when_callstack_empties
+    # `human-ruby run program.rb` should behave like `ruby program.rb`:
+    # compile, hand the workbook to the user, then stream any rows the
+    # user types into the `stdout` sheet to actual stdout, and exit once
+    # main is popped (CallStack `irep` column emptied). We simulate the
+    # user with openpyxl saves.
+    source = write_source("puts 'hello'; puts 1 + 2")
+    out_path = File.join(@tmp_dir, "test_run_stream.xlsx")
+    edit_script = File.join(@tmp_dir, "run_edit_#{object_id}.py")
+
+    pid = nil
+    reader = nil
+    captured = +""
+    begin
+      reader, writer = IO.pipe
+      pid = Process.spawn("ruby", BIN, "run", source, "-o", out_path, "--no-open", "--verbose",
+                         out: writer, err: writer)
+      writer.close
+
+      reader_thread = Thread.new { reader.each_line { |l| captured << l } }
+
+      # Wait for compile to finish — `--verbose` prints the ready banner.
+      Timeout.timeout(30) do
+        sleep 0.2 until File.exist?(out_path) && captured.include?("workbook ready")
+      end
+
+      File.write(edit_script, <<~PY)
+        import time
+        from openpyxl import load_workbook
+        path = #{out_path.inspect}
+
+        def write_stdout_row(idx, value):
+            wb = load_workbook(path)
+            sd_first = int(wb.defined_names["Stdout_first_data_row"].value)
+            wb["stdout"].cell(row=sd_first + idx, column=1, value=value)
+            wb.save(path)
+
+        def clear_callstack():
+            wb = load_workbook(path)
+            dest = next(iter(wb.defined_names["CallStack_irep"].destinations))
+            sheet_title, cell_ref = dest
+            ws = wb[sheet_title]
+            for col in ws[cell_ref]:
+                for cell in (col if isinstance(col, tuple) else (col,)):
+                    cell.value = None
+            wb.save(path)
+
+        write_stdout_row(0, 'hello')
+        time.sleep(1.2)
+        write_stdout_row(1, '3')
+        time.sleep(1.2)
+        clear_callstack()
+      PY
+      out, status = run_python(edit_script)
+      assert status.success?, "edit script failed: #{out}"
+
+      Timeout.timeout(15) { Process.wait(pid) }
+      pid = nil
+      reader_thread.join(2)
+    ensure
+      Process.kill("TERM", pid) if pid
+      Process.wait(pid) if pid rescue nil
+      reader&.close
+      File.delete(source) if source && File.exist?(source)
+      File.delete(edit_script) if File.exist?(edit_script)
+      FileUtils.rm_f(out_path)
+    end
+
+    assert_includes captured, "hello\n", "stdout sheet 'hello' row should reach actual stdout"
+    assert_includes captured, "3\n", "stdout sheet '3' row should reach actual stdout"
+  end
+
   def test_compile_xlsx_shows_raw_op_column_by_default
     source = write_source("puts 1 + 2")
     out_path = File.join(@tmp_dir, "test_raw_on.xlsx")

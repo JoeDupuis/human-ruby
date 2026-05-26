@@ -395,10 +395,10 @@ class TestFormulaObjectHeap < FormulaEvalTest
     r = evaluate(
       source: HASH_SRC,
       writes: {
-        "CallStack!B6" => 3,
-        "CallStack!C6" => "main",
-        "CallStack!D6" => 0,
-        "CallStack!G6" => "✓",
+        "CallStack!B8" => 3,
+        "CallStack!C8" => "main",
+        "CallStack!D8" => 0,
+        "CallStack!G8" => "✓",
       },
       locate: { hash_id: { sheet: "irep_main",
                             contains: '"hash_" & MAX(CallStack_frame_id) & "_"',
@@ -620,10 +620,10 @@ class TestFormulaObjectHeap < FormulaEvalTest
   BLOCK_SRC = "a = [1, 2]\na.each { |x| puts x }\n".freeze
   FRAME_SEED = lambda do |fid|
     {
-      "CallStack!B6" => fid,
-      "CallStack!C6" => "main",
-      "CallStack!D6" => 0,
-      "CallStack!G6" => "✓",
+      "CallStack!B8" => fid,
+      "CallStack!C8" => "main",
+      "CallStack!D8" => 0,
+      "CallStack!G8" => "✓",
     }
   end
 

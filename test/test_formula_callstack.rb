@@ -13,15 +13,15 @@ class TestFormulaCallStack < FormulaEvalTest
     puts factorial(5)
   RUBY
 
-  # CallStack data columns (first_data_row = 6):
+  # CallStack data columns (first_data_row = 8):
   #   B frame_id | C irep | D base | E parked | F proc_id | G return_into |
   #   H ready
   # A simulated mid-recursion stack: main(ready) -> factorial#2(ready)
   # -> factorial#3 half-pushed (NOT ready, deeper frame_id).
   STACK = {
-    "CallStack!B6" => 1, "CallStack!C6" => "main",      "CallStack!D6" => 0,  "CallStack!H6" => "✓",
-    "CallStack!B7" => 2, "CallStack!C7" => "factorial", "CallStack!D7" => 16, "CallStack!H7" => "✓",
-    "CallStack!B8" => 3, "CallStack!C8" => "factorial", "CallStack!D8" => 48, # H8 blank => NOT ready
+    "CallStack!B8" => 1, "CallStack!C8" => "main",      "CallStack!D8" => 0,  "CallStack!H8" => "✓",
+    "CallStack!B9" => 2, "CallStack!C9" => "factorial", "CallStack!D9" => 16, "CallStack!H9" => "✓",
+    "CallStack!B10" => 3, "CallStack!C10" => "factorial", "CallStack!D10" => 48, # H8 blank => NOT ready
   }.freeze
 
 
@@ -77,15 +77,16 @@ class TestFormulaCallStack < FormulaEvalTest
 
   def test_prep_advance_target_is_max_plus_one_when_counter_lags
     # Simulate the moment right after a SEND just appended frame_id=3 and
-    # cleared parked_at_step (making it active). K6 still holds 3 — the
-    # ritual no longer advances it. _prep's job: compute MAX+1 = 4.
+    # cleared parked_at_step (making it active). The NextFrameId counter
+    # still holds 3 — the ritual no longer advances it. _prep's job:
+    # compute MAX+1 = 4.
     r = evaluate(
       source: PREP_INCREMENT_SRC,
       writes: {
-        "CallStack!B6" => 0, "CallStack!C6" => "main",
-        "CallStack!D6" => 0, "CallStack!H6" => "✓",
-        "CallStack!B7" => 3, "CallStack!C7" => "foo",
-        "CallStack!D7" => 8,  # H7 blank => NOT ready
+        "CallStack!B8" => 0, "CallStack!C8" => "main",
+        "CallStack!D8" => 0, "CallStack!H8" => "✓",
+        "CallStack!B9" => 3, "CallStack!C9" => "foo",
+        "CallStack!D9" => 8,  # H7 blank => NOT ready
         "CallStack_next_frame_id" => 3,
       },
       locate: {
@@ -98,16 +99,16 @@ class TestFormulaCallStack < FormulaEvalTest
   end
 
   def test_prep_advance_is_skipped_when_counter_already_ahead
-    # If a previous _prep visit already advanced K6 past the active frame,
+    # If a previous _prep visit already advanced the counter past the active frame,
     # the increment row collapses to "" (skip). Otherwise the user would be
     # told to re-paste the same value, which is noise.
     r = evaluate(
       source: PREP_INCREMENT_SRC,
       writes: {
-        "CallStack!B6" => 0, "CallStack!C6" => "main",
-        "CallStack!D6" => 0, "CallStack!H6" => "✓",
-        "CallStack!B7" => 3, "CallStack!C7" => "foo",
-        "CallStack!D7" => 8,
+        "CallStack!B8" => 0, "CallStack!C8" => "main",
+        "CallStack!D8" => 0, "CallStack!H8" => "✓",
+        "CallStack!B9" => 3, "CallStack!C9" => "foo",
+        "CallStack!D9" => 8,
         "CallStack_next_frame_id" => 4,  # already advanced
       },
       locate: {
@@ -131,8 +132,8 @@ class TestFormulaCallStack < FormulaEvalTest
     r = evaluate(
       source: CLOSURE_SRC,
       writes: {
-        "CallStack!B6" => 0, "CallStack!C6" => "main",
-        "CallStack!D6" => 0, "CallStack!H6" => "✓",
+        "CallStack!B8" => 0, "CallStack!C8" => "main",
+        "CallStack!D8" => 0, "CallStack!H8" => "✓",
         "CallStack_next_frame_id" => 2,
       },
       locate: {

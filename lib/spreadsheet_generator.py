@@ -1008,7 +1008,7 @@ NAV_TOKEN_CONFIG = {
     "{{NAV_CS_NEXT_G}}":   ("CallStack",  "G", "→ new row, return_to",  _CS_NEW_FRAME_ROW_AFTER_IREP),
     "{{NAV_CS_PARKED}}":   ("CallStack",  "E", "→ parked_at_step (▶)",  _CS_ACTIVE_ROW),
     "{{NAV_CS_RETURN}}":   ("CallStack",  "G", "→ return_into_reg (▶)", _CS_ACTIVE_ROW),
-    "{{NAV_NEXT_FID}}":    ("CallStack",  "K", "→ NextFrameId counter", "CallStack_first_data_row"),
+    "{{NAV_NEXT_FID}}":    ("CallStack",  "C", "→ NextFrameId counter", "4"),
     "{{NAV_STDOUT_NEXT}}": ("stdout",     "A", "→ next stdout row",     _STDOUT_NEXT_ROW),
 }
 
@@ -1043,6 +1043,8 @@ def resolve_nav_token(val):
         return f'=HYPERLINK("#\'{sheet}\'!{col}" & {row_expr}, "{label}")'
     if val == "{{NAV_CS_ACTIVE_CELLS}}":
         return '=HYPERLINK("#CallStack_active_data_cells", "→ select ▶ row cells")'
+    if val == "{{NAV_EXIT}}":
+        return '=HYPERLINK("#Exit_code", "→ exit-code cell")'
     m = HEAP_LAST_RE.match(val)
     if m:
         col = m.group(1)
@@ -1432,7 +1434,7 @@ def build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs):
 def build_callstack_sheet(wb, taken_names, max_stack_depth):
     ws = wb.create_sheet(title=safe_sheet_name("CallStack", taken_names))
     widths = {"A": 10, "B": 12, "C": 28, "D": 16, "E": 18, "F": 18, "G": 10,
-              "H": 18, "I": 28, "J": 10, "K": 14}
+              "H": 18, "I": 28, "J": 10}
     for col, w in widths.items():
         ws.column_dimensions[col].width = w
     # J = ready_fid: a hidden, formula-driven helper (frame_id of ready
@@ -1440,13 +1442,6 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
     # time. Classic single-range MAX — no MAXIFS (#NAME? via openpyxl), no
     # array/@-injection.
     ws.column_dimensions["J"].hidden = True
-    # K = next_frame_id: a single monotonic counter cell, sitting in main's
-    # row (K6). Lives in main's row because main never gets popped, so its
-    # value survives every RETURN. The SEND ritual reads it as the new
-    # frame_id and increments it. Naming things `<thing>_<frame_id>_<step>`
-    # (proc, env, ary, hash, kwargs) needs unique frame_ids — anchoring on
-    # MAX(live frames)+1 reuses ids after a pop, which makes nested
-    # closures share env rows.
 
     row = 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=9)
@@ -1462,7 +1457,28 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
     ws.row_dimensions[row].height = 28
     row += 1
     place_back_button(ws, row, end_col=9)
-    row += 2
+    row += 2  # blank spacer row above NextFrameId
+    # NextFrameId — a monotonic counter that sits above the stack so it
+    # survives every RETURN (the stack rows below get popped). SEND/EXEC
+    # reads it as the new frame_id; _prep advances it before the new frame
+    # runs. Naming things `<thing>_<frame_id>_<step>` (proc, env, ary,
+    # hash, kwargs) needs unique frame_ids — anchoring on MAX(live
+    # frames)+1 reuses ids after a pop, which makes nested closures share
+    # env rows. Seeded to 1 (main is 0, next available is 1).
+    next_fid_row = row
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=2)
+    style_cell(ws, row, 1, "NextFrameId",
+               font=Font(name="Arial", bold=True, size=11),
+               fill=GREY, border=THIN_BORDER, alignment=CENTER)
+    # openpyxl only styles the top-left of a merged range; the outer border
+    # is missing on the second cell unless we re-apply fill+border to it.
+    ws.cell(row=row, column=2).fill = GREY
+    ws.cell(row=row, column=2).border = THIN_BORDER
+    style_cell(ws, row, 3, 1,
+               font=Font(name="Arial", bold=True, size=11),
+               fill=YELLOW, border=THIN_BORDER, alignment=CENTER)
+    next_fid_value_addr = f"$C${next_fid_row}"
+    row += 2  # blank spacer row below NextFrameId
 
     # Column order matches the SEND-ritual write order so the human types
     # straight across the row without jumping back over `ready`:
@@ -1471,8 +1487,7 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
     write_table_header(
         ws, row,
         ["active", "frame_id", "irep", "base_offset", "parked_at_step",
-         "proc_id", "return_into_reg", "ready", "resume_link", "ready_fid",
-         "next_frame_id"],
+         "proc_id", "return_into_reg", "ready", "resume_link", "ready_fid"],
     )
     row += 1
     first_data_row = row
@@ -1517,11 +1532,6 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
         # J ready_fid (hidden helper)
         style_cell(ws, row, 10, f'=IF(H{row}<>"", B{row}, "")', font=NORMAL_FONT,
                    fill=GREY, border=THIN_BORDER, alignment=CENTER)
-        # K next_frame_id: monotonic counter, seeded to 1 (main is 0, next
-        # available is 1). Only this row (main's) holds the counter; other
-        # data rows leave K blank.
-        style_cell(ws, row, 11, 1, font=NORMAL_FONT, fill=YELLOW,
-                   border=THIN_BORDER, alignment=CENTER)
         row += 1
 
     for _ in range(max(max_stack_depth - 1, 0)):
@@ -1540,9 +1550,6 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
         # J ready_fid (hidden helper; references H = ready)
         style_cell(ws, row, 10, f'=IF(H{row}<>"", B{row}, "")', font=NORMAL_FONT,
                    fill=GREY, border=THIN_BORDER, alignment=CENTER)
-        # K next_frame_id: blank for non-main rows (counter only lives in main's row)
-        style_cell(ws, row, 11, "", font=NORMAL_FONT, fill=GREY,
-                   border=THIN_BORDER, alignment=CENTER)
         row += 1
     last_data_row = row - 1
 
@@ -1550,6 +1557,7 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
         "sheet_name": ws.title,
         "first_data_row": first_data_row,
         "last_data_row": last_data_row,
+        "next_fid_value_addr": next_fid_value_addr,
     }
 
 
@@ -1924,6 +1932,20 @@ def build_stdout_sheet(wb, taken_names, inputs):
     row += 1
     place_back_button(ws, row, end_col=1)
     row += 1
+
+    # Exit-code cell — the `exit N` primitive's ritual writes N here, and
+    # the bridge picks it up to set the process exit code. Pinned ABOVE
+    # the stdout area so it stays visible no matter how far puts output
+    # scrolls down. Defaults blank → reader treats as 0.
+    style_cell(ws, row, 1, "Exit code (set by `exit N`)", font=SECTION_FONT)
+    row += 1
+    exit_code_row = row
+    style_cell(
+        ws, row, 1, "",
+        font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=CENTER,
+    )
+    row += 2
+
     first_data_row = row
     for r in range(row, row + 12):
         style_cell(
@@ -1943,6 +1965,7 @@ def build_stdout_sheet(wb, taken_names, inputs):
         "sheet_name": ws.title,
         "first_data_row": first_data_row,
         "last_data_row": last_data_row,
+        "exit_code_row": exit_code_row,
     }
 
 
@@ -1982,10 +2005,12 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
                          f"{cs_sheet}!$H${cs_first}:$H${cs_last}")
     define_workbook_name(wb, "CallStack_ready_fid",
                          f"{cs_sheet}!$J${cs_first}:$J${cs_last}")
-    # Monotonic counter cell, anchored on main's row (cs_first). main never
-    # pops, so the value survives every RETURN.
+    # Monotonic counter cell, anchored above the stack (next_fid_value_addr,
+    # currently $C$4). Sits outside any pop-able row so its value survives
+    # every RETURN.
+    next_fid_addr = callstack_meta["next_fid_value_addr"]
     define_workbook_name(wb, "CallStack_next_frame_id",
-                         f"{cs_sheet}!$K${cs_first}")
+                         f"{cs_sheet}!{next_fid_addr}")
     define_workbook_name(wb, "CallStack_first_data_row",
                          str(cs_first))
     # B:H of the active row — frame_id..proc_id. Deleting the ▶ row therefore
@@ -2040,6 +2065,8 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
                              f"{sd_sheet}!$A${sd_first}:$A${sd_last}")
         define_workbook_name(wb, "Stdout_first_data_row",
                              str(sd_first))
+        define_workbook_name(wb, "Exit_code",
+                             f"{sd_sheet}!$A${stdout_meta['exit_code_row']}")
 
 
 def define_irep_editable_names(wb, irep_meta_list):
@@ -2277,12 +2304,12 @@ def build_prep_sheet(wb, taken_names):
     # the largest live frame_id BEFORE the new frame starts running, so the
     # next SEND/EXEC inside this frame allocates a fresh id (avoids
     # env_<frame_id> collisions for closures — see commit b162e8e). We
-    # used to advance K6 at the tail of every SEND/EXEC ritual, but that
-    # step landed AFTER step 7 (parked_at_step cleared → new frame active),
-    # so the "back to active frame" link rerouted the user through this
-    # very _prep sheet and the increment was orphaned. Doing it here, as a
-    # gating step that the user passes through exactly once per new frame,
-    # closes the trap.
+    # used to advance the counter at the tail of every SEND/EXEC ritual,
+    # but that step landed AFTER step 7 (parked_at_step cleared → new
+    # frame active), so the "back to active frame" link rerouted the user
+    # through this very _prep sheet and the increment was orphaned. Doing
+    # it here, as a gating step that the user passes through exactly once
+    # per new frame, closes the trap.
     next_fid_advanced = "CallStack_next_frame_id > MAX(CallStack_frame_id)"
     next_fid_target = "MAX(CallStack_frame_id) + 1"
     # Ready lives at column H after the SEND-column reorder (was G).
@@ -2290,9 +2317,7 @@ def build_prep_sheet(wb, taken_names):
         'INDIRECT("CallStack!H" & (MATCH(MAX(CallStack_frame_id), '
         "CallStack_frame_id, 0) + CallStack_first_data_row - 1))"
     )
-    next_fid_cell = (
-        'INDIRECT("CallStack!K" & CallStack_first_data_row)'
-    )
+    next_fid_cell = "CallStack_next_frame_id"
 
     define_workbook_name(wb, "Nav_prep_notes", notes_indirect)
     define_workbook_name(wb, "Nav_prep_ready", active_ready_cell)
@@ -2342,7 +2367,7 @@ def build_prep_sheet(wb, taken_names):
     p_fid = (
         f'=IF({next_fid_advanced},'
         f'"2. NextFrameId is already past this frame — continue ↓",'
-        f'"2. NextFrameId needs to advance. Type this number into CallStack!K6: " & ('
+        f'"2. NextFrameId needs to advance. Type this number into the NextFrameId cell at the top of CallStack: " & ('
         f"{next_fid_target}) & \" (don't paste the formula — type the literal number)\")"
     )
     style_cell(ws, row, 1, p_fid, font=NORMAL_FONT, fill=OP_WRITE_FILL,
@@ -2353,7 +2378,7 @@ def build_prep_sheet(wb, taken_names):
                border=THIN_BORDER, alignment=CENTER)
     style_cell(ws, row, 3,
                '=IF(' + next_fid_advanced + ', "", HYPERLINK("#Nav_prep_next_fid", '
-               '"→ NextFrameId counter (K6)"))',
+               '"→ NextFrameId counter"))',
                font=NORMAL_FONT, fill=OP_WRITE_FILL, border=THIN_BORDER,
                alignment=WRAP_TOP_LEFT)
     ws.conditional_formatting.add(
