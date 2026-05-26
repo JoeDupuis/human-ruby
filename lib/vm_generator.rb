@@ -87,6 +87,7 @@ class VmGenerator
     uses_arrays = false
     uses_hashes = false
     uses_argv = false
+    uses_stdin = false
 
     @frames.each do |frame|
       max_nregs = frame[:nregs] if frame[:nregs] > max_nregs
@@ -96,6 +97,11 @@ class VmGenerator
         uses_strings ||= STRING_OPS.include?(op)
         uses_arrays ||= ARRAY_OPS.include?(op)
         uses_hashes ||= HASH_OPS.include?(op)
+
+        if SEND_OPS.include?(op)
+          method = s[:signature].to_s.split(/\s+/)[2]
+          uses_stdin = true if method == ":gets"
+        end
 
         case op
         when "GETIV"
@@ -123,7 +129,8 @@ class VmGenerator
       uses_strings: uses_strings,
       uses_arrays: uses_arrays,
       uses_hashes: uses_hashes,
-      uses_argv: uses_argv
+      uses_argv: uses_argv,
+      uses_stdin: uses_stdin
     }
   end
 

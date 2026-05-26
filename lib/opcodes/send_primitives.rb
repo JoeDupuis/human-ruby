@@ -10,6 +10,8 @@ module Opcodes
       "puts" => :render_puts,
       "print" => :render_print,
       "p" => :render_p,
+      "gets" => :render_gets,
+      "chomp" => :render_chomp,
       "exit" => :render_exit,
       "to_s" => :render_to_s,
       "to_i" => :render_to_i,
@@ -111,6 +113,45 @@ module Opcodes
       else
         "Append #{n} rows to the `stdout` sheet (one per value in #{reg_at(dest, 1)}..#{reg_at(dest, n)} as inspect-form).\t\t{{NAV_STDOUT_NEXT}}\nPut those values as an array in #{dest}.\t\t{{NAV_REG:#{dest}}}"
       end
+    end
+
+    # `gets` is a *pause* — the CLI owns stdin, the workbook is the runtime.
+    # Step 1 has the user paste the sentinel `stdin` into the Exit code
+    # cell and save+close the workbook. The watcher (lib/spreadsheet_watcher.rb)
+    # treats `Exit_code == "stdin"` as a pause signal: it reads a line from
+    # its own `$stdin`, writes it into the next empty Stdin_data cell,
+    # clears Exit_code, and reopens the workbook. Step 2 is then a plain
+    # Set R[a] that reads the just-written stdin row.
+    #
+    # Why `Exit_code` is safe to overload: in MRI Ruby `exit "stdin"` raises
+    # TypeError (no implicit String→Integer); in stock mruby `exit` doesn't
+    # exist. No reachable Ruby `exit N` call can produce a string in this
+    # cell, so any non-numeric value is unambiguously a sentinel.
+    #
+    # Deliberate divergence from MRI: our `gets` returns the line *without*
+    # the trailing newline. `gets.chomp` is a no-op on top — still
+    # semantically correct.
+    #
+    # Revisit caveat: COUNTA(Stdin_data) tracks the live cell count, so
+    # step 2's value cell always displays the *latest* stdin line. After
+    # subsequent `gets` calls, an old gets's step 2 will show the newest
+    # input. R[a] holds the literal value pasted at execution time, so
+    # program correctness is preserved — only the visual rewinds.
+    def render_gets(dest:, arity:, **)
+      [
+        "Pause for stdin — paste the sentinel below into the Exit code cell, then save and CLOSE the workbook. The CLI will prompt you for a line on the terminal and write it back here before reopening.\tstdin\t{{NAV_EXIT}}",
+        %{Set #{dest} to:\t=IFERROR(INDEX(Stdin_data, COUNTA(Stdin_data)), "")\t{{NAV_REG:#{dest}}}}
+      ].join("\n")
+    end
+
+    # `chomp` strips the trailing newline. Our `gets` already returns
+    # without one, so the common `gets.chomp` idiom is a no-op in steady
+    # state. For values that *do* end in CHAR(10) (e.g. a string literal
+    # with `\n`), this strips it. Scalar formula — @-injection safe.
+    def render_chomp(dest:, receiver_reg:, **)
+      r = (receiver_reg || dest).sub(/^R/, "")
+      formula = %{=IF(RIGHT(Editable_R#{r}, 1)=CHAR(10), LEFT(Editable_R#{r}, LEN(Editable_R#{r})-1), Editable_R#{r})}
+      "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
     end
 
     # `exit N` ends the program with status N (0 by default). The user

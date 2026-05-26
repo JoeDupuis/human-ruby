@@ -125,7 +125,7 @@ class HumanRubyCLI
     end
     open_file(output_path) if @options[:open]
 
-    exit_code = SpreadsheetWatcher.new(output_path).watch
+    exit_code = SpreadsheetWatcher.new(output_path, verbose: !!@options[:verbose]).watch
     exit(exit_code || 0)
   end
 

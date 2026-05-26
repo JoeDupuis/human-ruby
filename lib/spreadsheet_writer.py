@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Write a stdin line into the human-ruby workbook and clear the pause.
+
+stdin: JSON `{"path": "<xlsx>", "line": "<line>"}`.
+stdout: JSON `{"ok": true, "row": <row_written>}` on success,
+        `{"ok": false, "error": "<msg>"}` otherwise.
+
+Called by `SpreadsheetWatcher#handle_stdin_request` after the watcher
+sees `Exit_code == "stdin"` (the gets primitive's pause sentinel). The
+workbook stays paused — same shape as a closed Excel doc — until we
+write the next Stdin_data cell and clear Exit_code; the human then
+reopens the file and walks past the gets step.
+"""
+
+import json
+import sys
+import zipfile
+
+
+def load(path):
+    from openpyxl import load_workbook
+    return load_workbook(path)
+
+
+def named_range_dest(wb, name):
+    """First (sheet, coord) destination for a defined name, or None.
+    Workbook-global names live in `wb.defined_names`; sheet-scoped names
+    live on individual worksheets. We only need the first hit since the
+    ranges we read here aren't multi-destination."""
+    if name in wb.defined_names:
+        dn = wb.defined_names[name]
+    else:
+        dn = None
+        for ws in wb.worksheets:
+            if name in ws.defined_names:
+                dn = ws.defined_names[name]
+                break
+    if dn is None:
+        return None
+    dests = list(dn.destinations)
+    return dests[0] if dests else None
+
+
+def write_next_stdin(wb, line):
+    from openpyxl.utils import range_boundaries
+    dest = named_range_dest(wb, "Stdin_data")
+    if dest is None:
+        raise KeyError("Stdin_data named range not found — was the program "
+                       "compiled without `gets`?")
+    ws_title, coord = dest
+    ws = wb[ws_title]
+    min_col, min_row, _, max_row = range_boundaries(coord.replace("$", ""))
+    for r in range(min_row, max_row + 1):
+        cur = ws.cell(row=r, column=min_col).value
+        if cur is None or cur == "":
+            ws.cell(row=r, column=min_col, value=line)
+            return r
+    raise RuntimeError(
+        f"Stdin_data is full (rows {min_row}..{max_row}); recompile with a "
+        f"larger stdin section or trim earlier inputs.")
+
+
+def clear_exit_code(wb):
+    dest = named_range_dest(wb, "Exit_code")
+    if dest is None:
+        return  # No Exit_code on this workbook — nothing to clear.
+    ws_title, coord = dest
+    wb[ws_title][coord.replace("$", "")] = None
+
+
+def main():
+    try:
+        payload = json.load(sys.stdin)
+        path = payload["path"]
+        # `gets` returns the line *without* the trailing newline (our
+        # cell-based model can't preserve it cleanly). The watcher chomps
+        # before sending, but be defensive — strip a stray "\n" too.
+        line = payload["line"]
+        if isinstance(line, str) and line.endswith("\n"):
+            line = line[:-1]
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        json.dump({"ok": False, "error": f"bad payload: {exc}"}, sys.stdout)
+        return
+
+    try:
+        wb = load(path)
+    except (zipfile.BadZipFile, OSError, KeyError) as exc:
+        json.dump({"ok": False, "error": str(exc)}, sys.stdout)
+        return
+
+    try:
+        row = write_next_stdin(wb, line)
+        clear_exit_code(wb)
+        wb.save(path)
+    except Exception as exc:  # noqa: BLE001 — surface to Ruby caller
+        json.dump({"ok": False, "error": str(exc)}, sys.stdout)
+        return
+    finally:
+        wb.close()
+
+    json.dump({"ok": True, "row": row}, sys.stdout)
+
+
+if __name__ == "__main__":
+    main()
