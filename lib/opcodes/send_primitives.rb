@@ -137,10 +137,17 @@ module Opcodes
     # subsequent `gets` calls, an old gets's step 2 will show the newest
     # input. R[a] holds the literal value pasted at execution time, so
     # program correctness is preserved — only the visual rewinds.
+    #
+    # The IF guard on COUNTA=0 is load-bearing: Stdin_data spans the whole
+    # column (A<first>:A<EXCEL_MAX_ROW>), so `INDEX(Stdin_data, 0)` no
+    # longer errors — Excel/LibreOffice treats row 0 as "return the whole
+    # column" and implicit-intersects to the formula's row, returning 0 from
+    # an empty cell instead of "". Guarding on COUNTA=0 keeps the empty
+    # case displaying "" as the user expects.
     def render_gets(dest:, arity:, **)
       [
         "Pause for stdin — paste the sentinel below into the Exit code cell, then save and CLOSE the workbook. The CLI will prompt you for a line on the terminal and write it back here before reopening.\tstdin\t{{NAV_EXIT}}",
-        %{Set #{dest} to:\t=IFERROR(INDEX(Stdin_data, COUNTA(Stdin_data)), "")\t{{NAV_REG:#{dest}}}}
+        %{Set #{dest} to:\t=IF(COUNTA(Stdin_data)=0, "", INDEX(Stdin_data, COUNTA(Stdin_data)))\t{{NAV_REG:#{dest}}}}
       ].join("\n")
     end
 

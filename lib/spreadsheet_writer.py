@@ -42,6 +42,12 @@ def named_range_dest(wb, name):
 
 
 def write_next_stdin(wb, line):
+    """Write `line` into the first empty cell of column A on the stdin sheet,
+    starting at Stdin_data's first row. The Stdin_data named range covers
+    the entire column to the bottom of the sheet (EXCEL_MAX_ROW), so we
+    bound the scan by `ws.max_row` instead of iterating a million empty
+    cells. If every existing row down to max_row is filled, we append at
+    `ws.max_row + 1` — still inside the named range."""
     from openpyxl.utils import range_boundaries
     dest = named_range_dest(wb, "Stdin_data")
     if dest is None:
@@ -49,15 +55,15 @@ def write_next_stdin(wb, line):
                        "compiled without `gets`?")
     ws_title, coord = dest
     ws = wb[ws_title]
-    min_col, min_row, _, max_row = range_boundaries(coord.replace("$", ""))
-    for r in range(min_row, max_row + 1):
+    min_col, min_row, _, _ = range_boundaries(coord.replace("$", ""))
+    for r in range(min_row, ws.max_row + 1):
         cur = ws.cell(row=r, column=min_col).value
         if cur is None or cur == "":
             ws.cell(row=r, column=min_col, value=line)
             return r
-    raise RuntimeError(
-        f"Stdin_data is full (rows {min_row}..{max_row}); recompile with a "
-        f"larger stdin section or trim earlier inputs.")
+    r = max(ws.max_row + 1, min_row)
+    ws.cell(row=r, column=min_col, value=line)
+    return r
 
 
 def clear_exit_code(wb):
