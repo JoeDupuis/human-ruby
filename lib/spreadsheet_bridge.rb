@@ -71,7 +71,8 @@ class SpreadsheetBridge
       uses_strings: scan[:uses_strings],
       uses_arrays: scan[:uses_arrays],
       uses_hashes: scan[:uses_hashes],
-      uses_argv: scan[:uses_argv]
+      uses_argv: scan[:uses_argv],
+      uses_stdin: scan[:uses_stdin]
     }
   end
 

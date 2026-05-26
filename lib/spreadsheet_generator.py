@@ -992,6 +992,7 @@ _CS_NEW_FRAME_ROW_AFTER_IREP = (
 )
 _CS_ACTIVE_ROW = "(MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0) + CallStack_first_data_row - 1)"
 _STDOUT_NEXT_ROW = "(COUNTA(Stdout_data) + Stdout_first_data_row)"
+_STDIN_NEXT_ROW = "(COUNTA(Stdin_data) + Stdin_first_data_row)"
 
 NAV_TOKEN_CONFIG = {
     "{{NAV_HEAP_NEXT}}":   ("ObjectHeap", "A", "→ next ObjectHeap row", _HEAP_NEXT_ROW),
@@ -1010,6 +1011,7 @@ NAV_TOKEN_CONFIG = {
     "{{NAV_CS_RETURN}}":   ("CallStack",  "G", "→ return_into_reg (▶)", _CS_ACTIVE_ROW),
     "{{NAV_NEXT_FID}}":    ("CallStack",  "C", "→ NextFrameId counter", "4"),
     "{{NAV_STDOUT_NEXT}}": ("stdout",     "A", "→ next stdout row",     _STDOUT_NEXT_ROW),
+    "{{NAV_STDIN_NEXT}}":  ("stdout",     "A", "→ next stdin row",      _STDIN_NEXT_ROW),
 }
 
 
@@ -1885,16 +1887,31 @@ def define_nav_done(wb, done_sheet_name):
     define_workbook_name(wb, "Nav_done", f"'{done_sheet_name}'!$A$1")
 
 
+def define_nav_paused(wb, paused_sheet_name):
+    """Workbook-wide pointer at the Paused landing page. For programs
+    that never call `gets` we still register the name — pointed at the
+    Done sheet — so the unconditional `Exit_code="stdin"` branch in
+    `back_to_active_frame_link` never breaks on an undefined target."""
+    define_workbook_name(wb, "Nav_paused", f"'{paused_sheet_name}'!$A$1")
+
+
 def back_to_active_frame_link():
-    # Pre-check CallStack emptiness — HYPERLINK doesn't error at formula
-    # evaluation when its named-range target resolves to #N/A; it only fails
-    # at click time. So IFERROR around HYPERLINK can't catch the
-    # last-frame-deleted case. Gate on COUNTA instead. When the stack is
-    # empty every frame has returned, so the link lands on the Done sheet.
+    # Three-way routing:
+    #   1. Exit_code = "stdin" → gets pause sentinel. The CLI is waiting on
+    #      terminal stdin; tell the human to save+close.
+    #   2. CallStack empty → program finished (RETURN from main, or `exit N`
+    #      followed by the CallStack-clear step). Go to Done.
+    #   3. Otherwise → resume the active frame's next step.
+    #
+    # Pre-checking CallStack emptiness (instead of letting HYPERLINK swallow
+    # a #N/A target) was the original reason for using IF rather than IFERROR
+    # — the same constraint applies to the new pause branch.
     return (
-        "=IF(COUNTA(CallStack_irep)=0, "
+        "=IF(Exit_code=\"stdin\", "
+        "HYPERLINK(\"#Nav_paused\", \"⏸ Save & close — CLI is waiting for stdin\"), "
+        "IF(COUNTA(CallStack_irep)=0, "
         "HYPERLINK(\"#Nav_done\", \"🎉 You're done!\"), "
-        "HYPERLINK(\"#Nav_back_active_frame\", \"↩ back to next step in active frame\"))"
+        "HYPERLINK(\"#Nav_back_active_frame\", \"↩ back to next step in active frame\")))"
     )
 
 
@@ -1917,7 +1934,7 @@ def place_back_button(ws, row, end_col):
     place_link_button(ws, row, end_col, back_to_active_frame_link())
 
 
-def build_stdout_sheet(wb, taken_names, inputs):
+def build_stdout_sheet(wb, taken_names, inputs, uses_stdin=False):
     ws = wb.create_sheet(title=safe_sheet_name("stdout", taken_names))
     ws.column_dimensions["A"].width = 100
 
@@ -1946,6 +1963,33 @@ def build_stdout_sheet(wb, taken_names, inputs):
     )
     row += 2
 
+    # Stdin section — only emitted when the program calls `gets`. Each
+    # `gets` step tells the user to type the next input line into the
+    # next empty Stdin cell; step 2 of `gets` reads from
+    # INDEX(Stdin_data, COUNTA(Stdin_data)) — i.e. the latest typed row.
+    stdin_first_data_row = None
+    stdin_last_data_row = None
+    if uses_stdin:
+        style_cell(ws, row, 1, "Stdin (each line consumed by `gets`)", font=SECTION_FONT)
+        row += 1
+        style_cell(
+            ws, row, 1,
+            "Type one input line per yellow cell, in order. Each `gets` step "
+            "reads the next empty cell.",
+            font=ITALIC_FONT, alignment=WRAP_TOP,
+        )
+        row += 1
+        stdin_first_data_row = row
+        for r in range(row, row + 12):
+            style_cell(
+                ws, r, 1, "",
+                font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=WRAP_TOP,
+            )
+        stdin_last_data_row = row + 11
+        row += 13
+
+    style_cell(ws, row, 1, "Stdout", font=SECTION_FONT)
+    row += 1
     first_data_row = row
     for r in range(row, row + 12):
         style_cell(
@@ -1966,6 +2010,8 @@ def build_stdout_sheet(wb, taken_names, inputs):
         "first_data_row": first_data_row,
         "last_data_row": last_data_row,
         "exit_code_row": exit_code_row,
+        "stdin_first_data_row": stdin_first_data_row,
+        "stdin_last_data_row": stdin_last_data_row,
     }
 
 
@@ -2067,6 +2113,13 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
                              str(sd_first))
         define_workbook_name(wb, "Exit_code",
                              f"{sd_sheet}!$A${stdout_meta['exit_code_row']}")
+        si_first = stdout_meta.get("stdin_first_data_row")
+        si_last = stdout_meta.get("stdin_last_data_row")
+        if si_first and si_last:
+            define_workbook_name(wb, "Stdin_data",
+                                 f"{sd_sheet}!$A${si_first}:$A${si_last}")
+            define_workbook_name(wb, "Stdin_first_data_row",
+                                 str(si_first))
 
 
 def define_irep_editable_names(wb, irep_meta_list):
@@ -2251,28 +2304,101 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth):
     return ws
 
 
-def build_done_sheet(wb, taken_names):
+def build_done_sheet(wb, taken_names, uses_stdin=False):
+    """The end-of-program landing page — and, when the program calls
+    `gets`, also the pause landing page. One sheet, three states driven
+    by formulas reading Exit_code and CallStack_irep:
+
+      * Exit_code = "stdin"   → "⏸ Paused for stdin — save & close".
+      * CallStack empty       → "🎉 You're done!".
+      * Otherwise (in-between)→ "↩ Continue program" with a link to
+                                 Nav_back_active_frame — fires after
+                                 the CLI clears Exit_code and the human
+                                 reopens to this sheet.
+
+    Without uses_stdin the workbook can never reach the pause or in-between
+    states, so we emit a flat static "You're done!" and skip the
+    formula machinery."""
     ws = wb.create_sheet(title=safe_sheet_name("Done", taken_names))
     ws.sheet_view.showGridLines = False
     ws.column_dimensions["A"].width = 120
 
     ws.merge_cells("A2:A4")
-    style_cell(
-        ws, 2, 1, "🎉 You're done!",
-        font=Font(name="Arial", bold=True, size=54, color="2E7D32"),
-        alignment=CENTER,
-    )
+    if uses_stdin:
+        # Title flips between the three states. Excel renders the IF
+        # branches' literal strings — emoji and dashes round-trip fine.
+        title_formula = (
+            '=IF(Exit_code="stdin", "⏸ Paused for stdin", '
+            'IF(COUNTA(CallStack_irep)=0, "🎉 You\'re done!", '
+            '"↩ Continue program"))'
+        )
+        style_cell(
+            ws, 2, 1, title_formula,
+            font=Font(name="Arial", bold=True, size=54, color="2E7D32"),
+            alignment=CENTER,
+        )
+        # Paint the title orange during the pause, green for done, blue
+        # for the in-between resume state. Each CF rule fires on its
+        # own state's predicate; first match wins.
+        orange_fill = PatternFill(start_color="FFE0B2", end_color="FFE0B2", fill_type="solid")
+        blue_fill = PatternFill(start_color="D6E4F0", end_color="D6E4F0", fill_type="solid")
+        ws.conditional_formatting.add(
+            "A2:A4",
+            FormulaRule(formula=['Exit_code="stdin"'], fill=orange_fill,
+                        stopIfTrue=True),
+        )
+        ws.conditional_formatting.add(
+            "A2:A4",
+            FormulaRule(formula=['COUNTA(CallStack_irep)>0'], fill=blue_fill,
+                        stopIfTrue=True),
+        )
+    else:
+        style_cell(
+            ws, 2, 1, "🎉 You're done!",
+            font=Font(name="Arial", bold=True, size=54, color="2E7D32"),
+            alignment=CENTER,
+        )
     for r in (2, 3, 4):
         ws.row_dimensions[r].height = 56
 
     ws.merge_cells("A6:A6")
-    style_cell(
-        ws, 6, 1,
-        "You just ran an entire Ruby program by hand, one step at a time. "
-        "There's nothing left to do — take a bow!",
-        font=NORMAL_FONT, alignment=WRAP_CENTER,
-    )
-    ws.row_dimensions[6].height = 32
+    if uses_stdin:
+        body_formula = (
+            '=IF(Exit_code="stdin", '
+            '"Save the file (Cmd+S) and close the workbook (Cmd+W). The CLI on your terminal is waiting for a line of input — type your input and press Enter. The workbook will reopen automatically with the value filled in.", '
+            'IF(COUNTA(CallStack_irep)=0, '
+            '"You just ran an entire Ruby program by hand, one step at a time. There\'s nothing left to do — take a bow!", '
+            '"The CLI wrote your input back into the workbook. Click below to continue executing the program."))'
+        )
+        style_cell(
+            ws, 6, 1, body_formula,
+            font=NORMAL_FONT, alignment=WRAP_CENTER,
+        )
+        ws.row_dimensions[6].height = 80
+    else:
+        style_cell(
+            ws, 6, 1,
+            "You just ran an entire Ruby program by hand, one step at a time. "
+            "There's nothing left to do — take a bow!",
+            font=NORMAL_FONT, alignment=WRAP_CENTER,
+        )
+        ws.row_dimensions[6].height = 32
+
+    # Continue link — only visible in the in-between state (after CLI
+    # writes stdin and clears Exit_code, but before the user finishes
+    # the program). Otherwise the cell renders as "" so nothing to click.
+    if uses_stdin:
+        continue_formula = (
+            '=IF(AND(Exit_code<>"stdin", COUNTA(CallStack_irep)>0), '
+            'HYPERLINK("#Nav_back_active_frame", "→ Continue to the next step"), '
+            '"")'
+        )
+        style_cell(
+            ws, 8, 1, continue_formula,
+            font=BACK_BUTTON_FONT, alignment=CENTER,
+        )
+        ws.row_dimensions[8].height = 32
+
     return ws.title
 
 
@@ -2468,8 +2594,17 @@ def main():
     if has_symbols:
         build_symbol_pool_sheet(wb, taken_names, data["frames"])
 
-    stdout_meta = build_stdout_sheet(wb, taken_names, data.get("inputs") or [])
-    done_sheet_name = build_done_sheet(wb, taken_names)
+    uses_stdin = bool(scan.get("uses_stdin"))
+    stdout_meta = build_stdout_sheet(
+        wb, taken_names, data.get("inputs") or [],
+        uses_stdin=uses_stdin)
+    # The Done sheet doubles as the Paused landing page when uses_stdin —
+    # its title/body/Continue cells flip via formulas reading Exit_code
+    # and the CallStack. Nav_paused therefore aliases to the same sheet;
+    # the back-button's Exit_code="stdin" branch lands on Done's paused
+    # content, and the in-between (post-CLI-write) state shows a
+    # Continue link there for the human to pick up the program.
+    done_sheet_name = build_done_sheet(wb, taken_names, uses_stdin=uses_stdin)
     build_prep_sheet(wb, taken_names)
 
     define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta, stdout_meta)
@@ -2477,6 +2612,7 @@ def main():
     define_irep_nav_names(wb, irep_meta_list)
     define_nav_back_active_frame(wb)
     define_nav_done(wb, done_sheet_name)
+    define_nav_paused(wb, done_sheet_name)
     define_callstack_row_nav_names(wb, callstack_meta)
     wire_irep_formulas(wb, irep_meta_list)
     wire_vmstack_formulas(wb, vmstack_meta)
@@ -2509,7 +2645,9 @@ def restore_user_values(wb, source_path, irep_meta_list):
         # CallStack col H (proc_id) is user-typed in the SEND ritual —
         # restore it so a closure-using program survives --keep-values.
         ("CallStack",  [(5, 100, [2, 3, 4, 5, 6, 7, 8])]),
-        ("stdout",     [(4, 200, [1])]),
+        # stdout sheet covers both the stdout cells (user-typed `puts` output)
+        # AND the stdin cells (user-typed `gets` input) — they share column A.
+        ("stdout",     [(4, 400, [1])]),
     ]
     for meta in irep_meta_list:
         ranges = []

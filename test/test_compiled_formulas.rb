@@ -636,6 +636,188 @@ class TestCompiledFormulas < Minitest::Test
     end
   end
 
+  def test_gets_emits_exit_code_pause_and_index_formula
+    # `gets` is a *pause*: step 1 has the human paste the `stdin` sentinel
+    # into Exit_code (the watcher treats it as a pause signal); step 2 is
+    # a plain Set R[a] reading the just-written Stdin row via INDEX/COUNTA.
+    # The workbook must carry the Stdin scaffolding (named range,
+    # first-row anchor, visible section header) plus the literal `stdin`
+    # token in step 1's value cell so the human knows what to paste.
+    src = File.join(@tmp_dir, "gets_basic.rb")
+    out = File.join(@tmp_dir, "gets_basic.xlsx")
+    File.write(src, "x = gets\nputs x\n")
+    begin
+      output, status = Open3.capture2e("ruby", BIN, "compile", src, "-o", out)
+      assert status.success?, "CLI failed compiling gets: #{output}"
+
+      workbook_xml, status = Open3.capture2("unzip", "-p", out, "xl/workbook.xml")
+      assert status.success?
+
+      %w[Stdin_data Stdin_first_data_row Exit_code].each do |name|
+        assert_match(/<definedName[^>]*name="#{Regexp.escape(name)}"/, workbook_xml,
+                     "workbook missing defined name #{name}")
+      end
+
+      full_xml, status = Open3.capture2("unzip", "-p", out)
+      assert status.success?
+
+      assert_includes full_xml,
+        "Pause for stdin",
+        "gets step 1 description must signal a pause-for-stdin"
+      assert_includes full_xml,
+        "save and CLOSE",
+        "gets step 1 must instruct the human to save AND close the workbook " \
+        "(Excel on macOS won't show the CLI's stdin write until reopen)"
+      assert_includes full_xml,
+        'IFERROR(INDEX(Stdin_data, COUNTA(Stdin_data)), "")',
+        "gets step 2 should read INDEX(Stdin_data, COUNTA(Stdin_data))"
+      assert_includes full_xml,
+        "Stdin (each line consumed by `gets`)",
+        "stdout sheet should label the stdin section"
+
+      # Step 1's link must be Exit_code — the watcher's pause sentinel
+      # lives there, not in any new dedicated cell. The arrow is HTML-encoded
+      # in the XML (`&#8594;`), so match the unencoded label text instead.
+      assert_includes full_xml,
+        "exit-code cell",
+        "gets step 1 link must point at the Exit_code cell"
+      assert_includes full_xml,
+        '"#Exit_code"',
+        "gets step 1's link HYPERLINK should target the Exit_code named cell"
+    ensure
+      FileUtils.rm_f(src)
+      FileUtils.rm_f(out)
+    end
+  end
+
+  def test_back_link_routes_to_done_with_dynamic_pause_content
+    # When the human pastes `stdin` into Exit_code, the back-button must
+    # NOT route to the next step (whose value cell is empty until the
+    # CLI writes stdin). It routes to the Done sheet, which renders
+    # paused/done/in-between content via formulas reading Exit_code and
+    # CallStack_irep. No separate Paused sheet — one landing page,
+    # three states.
+    src = File.join(@tmp_dir, "gets_pause_routing.rb")
+    out = File.join(@tmp_dir, "gets_pause_routing.xlsx")
+    File.write(src, "puts gets\n")
+    begin
+      output, status = Open3.capture2e("ruby", BIN, "compile", src, "-o", out)
+      assert status.success?, "CLI failed: #{output}"
+
+      workbook_xml, status = Open3.capture2("unzip", "-p", out, "xl/workbook.xml")
+      assert status.success?
+
+      refute_match(/<sheet[^>]*name="Paused"/, workbook_xml,
+                   "the Paused sheet was merged into Done — there should be no separate Paused tab")
+      assert_match(/<definedName[^>]*name="Nav_paused"[^>]*>'Done'!\$A\$1/,
+                   workbook_xml,
+                   "Nav_paused must alias to Done (the merged landing page)")
+
+      full_xml, status = Open3.capture2("unzip", "-p", out)
+      assert status.success?
+
+      # Back-button must short-circuit on Exit_code = "stdin" — the
+      # pause sentinel — before falling through to the CallStack-empty
+      # and active-frame branches. Without this the user walks past the
+      # pause into an empty Set R[a] step.
+      assert_includes full_xml, 'IF(Exit_code="stdin"',
+        "back-button must short-circuit on Exit_code = stdin"
+      assert_includes full_xml, "Nav_paused",
+        "back-button must reference Nav_paused when Exit_code = stdin"
+      assert_includes full_xml, "Save &amp; close",
+        "the pause-state back-button label should tell the human to save & close"
+
+      # The Done sheet's title and body must be formulas that flip
+      # between paused/done/in-between content. The Continue link only
+      # appears in the in-between state (Exit_code cleared + CallStack
+      # non-empty) so the human has somewhere to go after the CLI writes
+      # stdin and reopens the workbook on Done.
+      assert_includes full_xml, "Paused for stdin",
+        "Done sheet's title formula must include the paused-state label"
+      assert_includes full_xml, "You're done",
+        "Done sheet's title formula must include the done-state label"
+      assert_includes full_xml, "Continue program",
+        "Done sheet's title formula must include the in-between label"
+      assert_includes full_xml, "The CLI on your terminal is waiting",
+        "Done sheet's body must explain the pause to the human"
+      assert_includes full_xml, "Continue to the next step",
+        "Done sheet must carry a Continue link for the in-between state"
+      assert_includes full_xml,
+        'IF(AND(Exit_code&lt;&gt;"stdin", COUNTA(CallStack_irep)&gt;0)',
+        "Continue link must gate on the in-between predicate"
+    ensure
+      FileUtils.rm_f(src)
+      FileUtils.rm_f(out)
+    end
+  end
+
+  def test_done_sheet_static_when_program_does_not_use_gets
+    # Programs that never call gets get a flat static Done sheet — no
+    # formula machinery, no Continue link, just the celebratory message.
+    # Keeps the deliverable simple for the common case.
+    output, status = Open3.capture2e("ruby", BIN, "compile", DEMO, "-o", @out_path)
+    assert status.success?, "CLI failed: #{output}"
+
+    workbook_xml, status = Open3.capture2("unzip", "-p", @out_path, "xl/workbook.xml")
+    assert status.success?
+
+    refute_match(/<sheet[^>]*name="Paused"/, workbook_xml,
+                 "Paused sheet was removed — Done now handles both")
+    assert_match(/<definedName[^>]*name="Nav_paused"[^>]*>'Done'!\$A\$1/,
+                 workbook_xml,
+                 "Nav_paused must alias to Done so the formula branch stays valid")
+
+    full_xml, status = Open3.capture2("unzip", "-p", @out_path)
+    assert status.success?
+
+    # No dynamic title formula in the non-gets case — the title is the
+    # static "🎉 You're done!" string, not an =IF(...).
+    refute_includes full_xml, "Paused for stdin",
+      "non-stdin programs shouldn't carry the paused-state label on Done"
+    refute_includes full_xml, "Continue to the next step",
+      "non-stdin programs shouldn't carry the Continue link"
+  end
+
+  def test_no_stdin_section_when_gets_not_called
+    # If the program never calls `gets`, the stdout sheet must NOT carry
+    # the stdin scaffolding — keeps the deliverable focused.
+    output, status = Open3.capture2e("ruby", BIN, "compile", DEMO, "-o", @out_path)
+    assert status.success?, "CLI failed: #{output}"
+
+    workbook_xml, status = Open3.capture2("unzip", "-p", @out_path, "xl/workbook.xml")
+    assert status.success?
+
+    refute_match(/<definedName[^>]*name="Stdin_data"/, workbook_xml,
+                 "talk_demo doesn't call gets — Stdin_data must not be defined")
+    refute_match(/<definedName[^>]*name="Stdin_first_data_row"/, workbook_xml,
+                 "talk_demo doesn't call gets — Stdin_first_data_row must not be defined")
+  end
+
+  def test_chomp_emits_trailing_newline_strip
+    # `gets.chomp` is idiomatic; chomp must compile to a SET step whose
+    # formula strips a trailing CHAR(10), not dispatch to a real method.
+    src = File.join(@tmp_dir, "gets_chomp.rb")
+    out = File.join(@tmp_dir, "gets_chomp.xlsx")
+    File.write(src, "x = gets.chomp\nputs x\n")
+    begin
+      output, status = Open3.capture2e("ruby", BIN, "compile", src, "-o", out)
+      assert status.success?, "CLI failed: #{output}"
+
+      full_xml, status = Open3.capture2("unzip", "-p", out)
+      assert status.success?
+
+      assert_includes full_xml,
+        "RIGHT(Editable_R",
+        "chomp formula should test the last char with RIGHT(...)"
+      assert_includes full_xml,
+        "CHAR(10)",
+        "chomp formula should compare against CHAR(10)"
+    ensure
+      FileUtils.rm_f(src)
+      FileUtils.rm_f(out)
+    end
+  end
+
   def test_send_proc_id_block_dispatch_keeps_value_and_link
     # Contrast case: a block-dispatch SEND (BLKCALL) renders the proc_id
     # step with the receiver as the Proc — there IS a value to type and

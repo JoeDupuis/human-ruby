@@ -145,6 +145,43 @@ class TestVmGeneratorScan < Minitest::Test
     end
   end
 
+  def test_scan_flags_stdin_when_gets_called
+    Tempfile.create(["gets_scan", ".rb"]) do |f|
+      f.write("x = gets\nputs x\n")
+      f.flush
+      irep = BytecodeParser.new(f.path).parse
+      scan = VmGenerator.new(irep).generate_data[:scan]
+      assert scan[:uses_stdin],
+        "SEND :gets must set scan[:uses_stdin] (drives the stdin section in the workbook)"
+    end
+  end
+
+  def test_scan_does_not_flag_stdin_for_unrelated_programs
+    refute @scan[:uses_stdin], "talk_demo never calls `gets`"
+  end
+
+  def test_gets_is_primitive_no_synthetic_resume
+    # `gets` (SSEND0 :gets) must hit the primitive table, NOT the SEND
+    # ritual that opens a new frame — otherwise the user steps through
+    # a non-existent irep for the Kernel method.
+    Tempfile.create(["gets_primitive", ".rb"]) do |f|
+      f.write("x = gets\nputs x\n")
+      f.flush
+      irep = BytecodeParser.new(f.path).parse
+      data = VmGenerator.new(irep).generate_data
+      main = data[:frames].first
+      gets_step = main[:steps].find { |s| s[:signature].to_s.include?(":gets") }
+      refute_nil gets_step, "expected an SSEND0 :gets step"
+      refute gets_step[:synthetic], "the gets step itself isn't synthetic"
+      gets_idx = main[:steps].index(gets_step)
+      assert_operator gets_idx + 1, :<, main[:steps].length,
+        "gets must not be the final step"
+      next_step = main[:steps][gets_idx + 1]
+      refute_equal "RESUME", next_step[:op],
+        "gets primitive must NOT emit a post-return RESUME step"
+    end
+  end
+
   def test_range_inc_flags_object_heap_use
     Tempfile.create(["range_only", ".rb"]) do |f|
       f.write("r = (1..3)\nputs r\n")

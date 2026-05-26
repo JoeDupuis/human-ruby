@@ -146,7 +146,7 @@ class HumanRubyCLI
           trace: !!@options[:auto_trace]
         ).run
       else
-        SpreadsheetWatcher.new(output_path).watch
+        SpreadsheetWatcher.new(output_path, verbose: !!@options[:verbose]).watch
       end
     exit(exit_code || 0)
   end
