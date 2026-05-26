@@ -507,6 +507,29 @@ class TestOpcodes < Minitest::Test
     refute_includes body, "blank line"
   end
 
+  def test_send_rand_no_arg_emits_volatile_rand_formula
+    body = render("SEND0", ["R5", ":rand"])
+    assert_equal "Set R5 to:\t=RAND()\t{{NAV_REG:R5}}", body
+  end
+
+  def test_send_rand_on_self_uses_volatile_rand_formula
+    body = render("SSEND0", ["R3", ":rand"])
+    assert_equal "Set R3 to:\t=RAND()\t{{NAV_REG:R3}}", body
+  end
+
+  def test_send_rand_with_arg_branches_int_vs_float
+    body = render("SEND", ["R5", ":rand", "n=1"])
+    expected = "Set R5 to:\t=IFERROR(IF(Editable_R6<=0, RAND(), IF(Editable_R6=INT(Editable_R6), RANDBETWEEN(0, Editable_R6-1), RAND()*Editable_R6)), RAND())\t{{NAV_REG:R5}}"
+    assert_equal expected, body
+  end
+
+  def test_send_rand_with_two_args_falls_through_to_ritual
+    body = render("SEND", ["R5", ":rand", "n=2"])
+    refute_includes body, "=RAND()"
+    refute_includes body, "RANDBETWEEN"
+    assert_includes body, ":rand"
+  end
+
   def test_send_to_s_emits_string_coercion_formula
     body = render("SEND0", ["R5", ":to_s"])
     assert_includes body, "Set R5 to:",
