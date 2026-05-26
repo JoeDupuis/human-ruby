@@ -414,7 +414,7 @@ _OP_DELETE_PAT = re.compile(
     r"clear r\d|clear cells a, b, c of row|delete the row marked|"
     r"clear this cell|clear the notes column|leave blank —"
 )
-_OP_JUMP_PAT = re.compile(r"skip to step")
+_OP_JUMP_PAT = re.compile(r"skip to step|jump back to step")
 _OP_NAV_PAT = re.compile(
     r"skip to step|continue to step|continue executing at the instruction|"
     r"continue with the next instruction|on the next empty row of objectheap|"
