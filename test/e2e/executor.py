@@ -455,17 +455,26 @@ def execute(xlsx_path, soffice, profile, workdir, max_steps=300, trace=False):
                 break
         wb.save(xlsx_path)
 
-    # Read final stdout.
+    # Read final stdout via the Stdout_data named range — same source the
+    # CLI's spreadsheet_reader.py uses, so we don't pick up unrelated cells
+    # on the stdout sheet (like the Exit_code header row).
     wb = openpyxl.load_workbook(xlsx_path)
-    sd = wb["stdout"]
     stdout_lines = []
-    for r in range(4, sd.max_row + 1):
-        v = sd.cell(row=r, column=1).value
-        if v is None or v == "":
-            continue
-        if isinstance(v, str) and v.startswith("="):
-            continue  # formula sentinel (e.g. the link-cell in row 3)
-        stdout_lines.append(str(v))
+    dn = wb.defined_names.get("Stdout_data")
+    if dn is not None:
+        for sheet_title, cell_ref in dn.destinations:
+            ws = wb[sheet_title]
+            block = ws[cell_ref]
+            cells = block if isinstance(block, tuple) else (block,)
+            for row in cells:
+                row = row if isinstance(row, tuple) else (row,)
+                for c in row:
+                    v = c.value
+                    if v is None or v == "":
+                        continue
+                    if isinstance(v, str) and v.startswith("="):
+                        continue
+                    stdout_lines.append(str(v))
 
     return {
         "stop_reached": stop_reached,
