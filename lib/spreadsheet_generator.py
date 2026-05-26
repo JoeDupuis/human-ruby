@@ -1644,7 +1644,7 @@ def build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list):
     }
 
 
-def build_object_heap_sheet(wb, taken_names, extra_seed=None):
+def build_object_heap_sheet(wb, taken_names, extra_seed=None, blank_rows=500):
     ws = wb.create_sheet(title=safe_sheet_name("ObjectHeap", taken_names))
     widths = {"A": 14, "B": 18, "C": 32, "D": 18, "E": 18, "F": 16, "G": 22, "H": 22, "I": 14}
     for col, w in widths.items():
@@ -1729,7 +1729,7 @@ def build_object_heap_sheet(wb, taken_names, extra_seed=None):
         row += 1
 
     first_data_row = seed_start
-    for _ in range(20):
+    for _ in range(max(blank_rows, 0)):
         style_cell(ws, row, 1, "", font=NORMAL_FONT, fill=YELLOW,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         style_cell(ws, row, 2, "", font=NORMAL_FONT, fill=YELLOW,
@@ -2581,6 +2581,7 @@ def main():
     show_raw_ops = bool(data.get("show_raw_ops", True))
     hide_debug = bool(data.get("hide_debug", False))
     max_stack_depth = int(data.get("max_stack_depth", 8))
+    object_heap_size = int(data.get("object_heap_size", 500))
     scan = data.get("scan") or {}
     max_nregs = int(scan.get("max_nregs") or 1)
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
@@ -2612,7 +2613,8 @@ def main():
     object_heap_meta = None
     if uses_heap:
         object_heap_meta = build_object_heap_sheet(
-            wb, taken_names, data.get("builtin_heap_seed"))
+            wb, taken_names, data.get("builtin_heap_seed"),
+            blank_rows=object_heap_size)
 
     has_symbols = any(frame.get("symbols") for frame in data["frames"])
     if has_symbols:
