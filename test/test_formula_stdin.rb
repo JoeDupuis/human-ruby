@@ -34,7 +34,7 @@ class TestFormulaStdin < FormulaEvalTest
   def test_gets_index_returns_only_filled_line
     r = evaluate(
       source: GETS_SRC,
-      writes: { "stdout!A9" => "hello world" },
+      writes: { "stdin!A5" => "hello world" },
       locate: { gets_set: { sheet: "irep_main",
                             contains: "INDEX(Stdin_data, COUNTA(Stdin_data))",
                             nth: 0 } },
@@ -51,8 +51,8 @@ class TestFormulaStdin < FormulaEvalTest
     r = evaluate(
       source: GETS_SRC,
       writes: {
-        "stdout!A9"  => "first",
-        "stdout!A10" => "second",
+        "stdin!A5" => "first",
+        "stdin!A6" => "second",
       },
       locate: { gets_set: { sheet: "irep_main",
                             contains: "INDEX(Stdin_data, COUNTA(Stdin_data))",

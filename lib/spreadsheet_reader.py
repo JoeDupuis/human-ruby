@@ -44,8 +44,32 @@ def cells_from_named_range(wb, name):
     return values
 
 
+def stdout_column_values(wb):
+    """Read column A of the stdout sheet from `Stdout_first_data_row` down
+    to `ws.max_row`. The Stdout_data named range spans the entire column to
+    EXCEL_MAX_ROW (1,048,576 rows); resolving it directly would materialize
+    every cell. ws.max_row is the row of the last cell with data/style — for
+    a freshly-generated workbook it's the bottom of the 12 styled yellow
+    cells, and grows as the user types past them."""
+    from openpyxl.utils import range_boundaries
+
+    if "Stdout_data" not in wb.defined_names:
+        return []
+    dn = wb.defined_names["Stdout_data"]
+    dests = list(dn.destinations)
+    if not dests:
+        return []
+    sheet_title, coord = dests[0]
+    ws = wb[sheet_title]
+    min_col, min_row, _, _ = range_boundaries(coord.replace("$", ""))
+    values = []
+    for r in range(min_row, ws.max_row + 1):
+        values.append(ws.cell(row=r, column=min_col).value)
+    return values
+
+
 def collect_stdout(wb):
-    raw = cells_from_named_range(wb, "Stdout_data")
+    raw = stdout_column_values(wb)
     lines = []
     saw_value = False
     for val in raw:

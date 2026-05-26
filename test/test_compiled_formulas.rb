@@ -669,11 +669,11 @@ class TestCompiledFormulas < Minitest::Test
         "gets step 1 must instruct the human to save AND close the workbook " \
         "(Excel on macOS won't show the CLI's stdin write until reopen)"
       assert_includes full_xml,
-        'IFERROR(INDEX(Stdin_data, COUNTA(Stdin_data)), "")',
-        "gets step 2 should read INDEX(Stdin_data, COUNTA(Stdin_data))"
+        'IF(COUNTA(Stdin_data)=0, "", INDEX(Stdin_data, COUNTA(Stdin_data)))',
+        "gets step 2 should read INDEX(Stdin_data, COUNTA(Stdin_data)) with a COUNTA=0 empty-guard"
       assert_includes full_xml,
         "Stdin (each line consumed by `gets`)",
-        "stdout sheet should label the stdin section"
+        "stdin sheet should label the stdin section"
 
       # Step 1's link must be Exit_code — the watcher's pause sentinel
       # lives there, not in any new dedicated cell. The arrow is HTML-encoded

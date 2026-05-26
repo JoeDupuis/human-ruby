@@ -526,24 +526,26 @@ def execute(xlsx_path, soffice, profile, workdir, max_steps=300, trace=False,
 
     # Read final stdout via the Stdout_data named range — same source the
     # CLI's spreadsheet_reader.py uses, so we don't pick up unrelated cells
-    # on the stdout sheet (like the Exit_code header row).
+    # on the stdout sheet (like the Exit_code header row). Stdout_data spans
+    # the whole column to EXCEL_MAX_ROW; bound the scan to ws.max_row so we
+    # don't materialize a million empty cells.
+    from openpyxl.utils import range_boundaries
     wb = openpyxl.load_workbook(xlsx_path)
     stdout_lines = []
     dn = wb.defined_names.get("Stdout_data")
     if dn is not None:
-        for sheet_title, cell_ref in dn.destinations:
+        dests = list(dn.destinations)
+        if dests:
+            sheet_title, cell_ref = dests[0]
             ws = wb[sheet_title]
-            block = ws[cell_ref]
-            cells = block if isinstance(block, tuple) else (block,)
-            for row in cells:
-                row = row if isinstance(row, tuple) else (row,)
-                for c in row:
-                    v = c.value
-                    if v is None or v == "":
-                        continue
-                    if isinstance(v, str) and v.startswith("="):
-                        continue
-                    stdout_lines.append(str(v))
+            min_col, min_row, _, _ = range_boundaries(cell_ref.replace("$", ""))
+            for r in range(min_row, ws.max_row + 1):
+                v = ws.cell(row=r, column=min_col).value
+                if v is None or v == "":
+                    continue
+                if isinstance(v, str) and v.startswith("="):
+                    continue
+                stdout_lines.append(str(v))
 
     return {
         "stop_reached": stop_reached,

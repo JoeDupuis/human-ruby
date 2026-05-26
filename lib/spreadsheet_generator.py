@@ -16,6 +16,12 @@ YELLOW = PatternFill(start_color="FFD700", end_color="FFD700", fill_type="solid"
 GREY = PatternFill(start_color="D9D9D9", end_color="D9D9D9", fill_type="solid")
 WHITE = PatternFill(start_color="FFFFFF", end_color="FFFFFF", fill_type="solid")
 
+# Excel's hard maximum row count. We extend the Stdin_data and Stdout_data
+# named ranges all the way to this so a long-running program (lots of `puts`
+# or lots of `gets`) isn't capped by the 12 visible yellow cells. The yellow
+# block is a UI hint for "type here"; the actual capacity is the whole column.
+EXCEL_MAX_ROW = 1048576
+
 # Operation-type row tints. A sub-step is colored by the physical action it
 # asks the user to perform, regardless of which opcode emitted it. Applied to
 # the Description cell and the left #/↳ marker cell only — Value/paste cells
@@ -1934,7 +1940,7 @@ def place_back_button(ws, row, end_col):
     place_link_button(ws, row, end_col, back_to_active_frame_link())
 
 
-def build_stdout_sheet(wb, taken_names, inputs, uses_stdin=False):
+def build_stdout_sheet(wb, taken_names, inputs):
     ws = wb.create_sheet(title=safe_sheet_name("stdout", taken_names))
     ws.column_dimensions["A"].width = 100
 
@@ -1963,40 +1969,17 @@ def build_stdout_sheet(wb, taken_names, inputs, uses_stdin=False):
     )
     row += 2
 
-    # Stdin section — only emitted when the program calls `gets`. Each
-    # `gets` step tells the user to type the next input line into the
-    # next empty Stdin cell; step 2 of `gets` reads from
-    # INDEX(Stdin_data, COUNTA(Stdin_data)) — i.e. the latest typed row.
-    stdin_first_data_row = None
-    stdin_last_data_row = None
-    if uses_stdin:
-        style_cell(ws, row, 1, "Stdin (each line consumed by `gets`)", font=SECTION_FONT)
-        row += 1
-        style_cell(
-            ws, row, 1,
-            "Type one input line per yellow cell, in order. Each `gets` step "
-            "reads the next empty cell.",
-            font=ITALIC_FONT, alignment=WRAP_TOP,
-        )
-        row += 1
-        stdin_first_data_row = row
-        for r in range(row, row + 12):
-            style_cell(
-                ws, r, 1, "",
-                font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=WRAP_TOP,
-            )
-        stdin_last_data_row = row + 11
-        row += 13
-
     style_cell(ws, row, 1, "Stdout", font=SECTION_FONT)
     row += 1
     first_data_row = row
+    # Style only the first 12 rows as a visual hint for "type here". The
+    # actual Stdout_data named range extends all the way to EXCEL_MAX_ROW
+    # so a long-running program can keep appending past the yellow block.
     for r in range(row, row + 12):
         style_cell(
             ws, r, 1, "",
             font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=WRAP_TOP,
         )
-    last_data_row = row + 11
     row += 13
 
     if inputs:
@@ -2008,14 +1991,53 @@ def build_stdout_sheet(wb, taken_names, inputs, uses_stdin=False):
     return {
         "sheet_name": ws.title,
         "first_data_row": first_data_row,
-        "last_data_row": last_data_row,
         "exit_code_row": exit_code_row,
-        "stdin_first_data_row": stdin_first_data_row,
-        "stdin_last_data_row": stdin_last_data_row,
     }
 
 
-def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta=None, stdout_meta=None):
+def build_stdin_sheet(wb, taken_names):
+    """Dedicated stdin sheet — only created when the program calls `gets`.
+
+    Lives apart from stdout so it can grow down to the bottom of the sheet
+    without colliding with puts output. Each `gets` step tells the user to
+    type the next input line into the next empty Stdin cell; step 2 of
+    `gets` reads INDEX(Stdin_data, COUNTA(Stdin_data)) — i.e. the latest
+    typed row. The named Stdin_data range covers the whole column from
+    first_data_row to EXCEL_MAX_ROW, so the cap is the sheet itself.
+    """
+    ws = wb.create_sheet(title=safe_sheet_name("stdin", taken_names))
+    ws.column_dimensions["A"].width = 100
+
+    row = 1
+    style_cell(ws, row, 1, "stdin", font=TITLE_FONT)
+    row += 1
+    style_cell(
+        ws, row, 1,
+        "Type one input line per yellow cell, in order. Each `gets` step "
+        "reads the next empty cell. Keep appending below if you run out of "
+        "yellow rows — the CLI reads the entire column.",
+        font=ITALIC_FONT, alignment=WRAP_TOP,
+    )
+    row += 1
+    place_back_button(ws, row, end_col=1)
+    row += 1
+
+    style_cell(ws, row, 1, "Stdin (each line consumed by `gets`)", font=SECTION_FONT)
+    row += 1
+    first_data_row = row
+    for r in range(row, row + 12):
+        style_cell(
+            ws, r, 1, "",
+            font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=WRAP_TOP,
+        )
+
+    return {
+        "sheet_name": ws.title,
+        "first_data_row": first_data_row,
+    }
+
+
+def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta=None, stdout_meta=None, stdin_meta=None):
     vm_sheet = quote_sheet(vmstack_meta["sheet_name"])
     vm_first = vmstack_meta["first_data_row"]
     vm_last = vmstack_meta["last_data_row"]
@@ -2106,20 +2128,22 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
     if stdout_meta:
         sd_sheet = quote_sheet(stdout_meta["sheet_name"])
         sd_first = stdout_meta["first_data_row"]
-        sd_last = stdout_meta["last_data_row"]
+        # Cover the entire column from first_data_row to the bottom of the
+        # sheet — puts output isn't capped at the visible yellow block.
         define_workbook_name(wb, "Stdout_data",
-                             f"{sd_sheet}!$A${sd_first}:$A${sd_last}")
+                             f"{sd_sheet}!$A${sd_first}:$A${EXCEL_MAX_ROW}")
         define_workbook_name(wb, "Stdout_first_data_row",
                              str(sd_first))
         define_workbook_name(wb, "Exit_code",
                              f"{sd_sheet}!$A${stdout_meta['exit_code_row']}")
-        si_first = stdout_meta.get("stdin_first_data_row")
-        si_last = stdout_meta.get("stdin_last_data_row")
-        if si_first and si_last:
-            define_workbook_name(wb, "Stdin_data",
-                                 f"{sd_sheet}!$A${si_first}:$A${si_last}")
-            define_workbook_name(wb, "Stdin_first_data_row",
-                                 str(si_first))
+
+    if stdin_meta:
+        si_sheet = quote_sheet(stdin_meta["sheet_name"])
+        si_first = stdin_meta["first_data_row"]
+        define_workbook_name(wb, "Stdin_data",
+                             f"{si_sheet}!$A${si_first}:$A${EXCEL_MAX_ROW}")
+        define_workbook_name(wb, "Stdin_first_data_row",
+                             str(si_first))
 
 
 def define_irep_editable_names(wb, irep_meta_list):
@@ -2596,8 +2620,8 @@ def main():
 
     uses_stdin = bool(scan.get("uses_stdin"))
     stdout_meta = build_stdout_sheet(
-        wb, taken_names, data.get("inputs") or [],
-        uses_stdin=uses_stdin)
+        wb, taken_names, data.get("inputs") or [])
+    stdin_meta = build_stdin_sheet(wb, taken_names) if uses_stdin else None
     # The Done sheet doubles as the Paused landing page when uses_stdin —
     # its title/body/Continue cells flip via formulas reading Exit_code
     # and the CallStack. Nav_paused therefore aliases to the same sheet;
@@ -2607,7 +2631,7 @@ def main():
     done_sheet_name = build_done_sheet(wb, taken_names, uses_stdin=uses_stdin)
     build_prep_sheet(wb, taken_names)
 
-    define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta, stdout_meta)
+    define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta, stdout_meta, stdin_meta)
     define_irep_editable_names(wb, irep_meta_list)
     define_irep_nav_names(wb, irep_meta_list)
     define_nav_back_active_frame(wb)
@@ -2645,9 +2669,12 @@ def restore_user_values(wb, source_path, irep_meta_list):
         # CallStack col H (proc_id) is user-typed in the SEND ritual —
         # restore it so a closure-using program survives --keep-values.
         ("CallStack",  [(5, 100, [2, 3, 4, 5, 6, 7, 8])]),
-        # stdout sheet covers both the stdout cells (user-typed `puts` output)
-        # AND the stdin cells (user-typed `gets` input) — they share column A.
+        # stdout sheet — user-typed `puts` output in column A.
         ("stdout",     [(4, 400, [1])]),
+        # stdin sheet — user-typed `gets` input in column A. Only present
+        # when the program calls `gets`; restore_user_values silently skips
+        # sheets that don't exist in either source or destination workbook.
+        ("stdin",      [(4, 400, [1])]),
     ]
     for meta in irep_meta_list:
         ranges = []
