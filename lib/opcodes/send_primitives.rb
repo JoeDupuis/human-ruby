@@ -13,6 +13,7 @@ module Opcodes
       "gets" => :render_gets,
       "chomp" => :render_chomp,
       "exit" => :render_exit,
+      "rand" => :render_rand,
       "to_s" => :render_to_s,
       "to_i" => :render_to_i,
       "to_f" => :render_to_f,
@@ -170,6 +171,19 @@ module Opcodes
         "Set the Exit code cell to:\t#{code_value}\t{{NAV_EXIT}}",
         "The program is finished. Stop executing.\t\t{{NAV_CS_ACTIVE_CELLS}}"
       ].join("\n")
+    end
+
+    def render_rand(dest:, arity:, **)
+      n, _ = arity
+      return nil unless n == 0 || n == 1
+      formula =
+        if n == 0
+          "=RAND()"
+        else
+          arg = reg_at(dest, 1).sub(/^R/, "")
+          %{=IFERROR(IF(Editable_R#{arg}<=0, RAND(), IF(Editable_R#{arg}=INT(Editable_R#{arg}), RANDBETWEEN(0, Editable_R#{arg}-1), RAND()*Editable_R#{arg})), RAND())}
+        end
+      "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
     end
 
     def render_to_s(dest:, receiver_reg:, **)
