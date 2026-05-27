@@ -18,7 +18,19 @@ Runtime code (anything shipped in `lib/` or `bin/`) should use the system temp d
 
 ## Running tests
 
-Run the test suite **unsandboxed**. `test/test_cli.rb` drives the CLI through a real pseudo-terminal (`PTY.spawn`), and the sandbox blocks PTY allocation — sandboxed runs fail with `RuntimeError: can't get Master/Slave device`, which is an environment artifact, not a real failure. Run each file with `ruby -Itest -Ilib test/test_<name>.rb` (disable the sandbox), and treat a sandboxed `test_cli` error as inconclusive rather than a regression.
+Run the test suite **unsandboxed** and **inside `devenv shell`**. `test/test_cli.rb` drives the CLI through a real pseudo-terminal (`PTY.spawn`), and the sandbox blocks PTY allocation — sandboxed runs fail with `RuntimeError: can't get Master/Slave device`, which is an environment artifact, not a real failure. devenv supplies python3 + openpyxl + UTF-8 locale; without it the python shellouts crash or miscompare on encoding. Treat a sandboxed `test_cli` error as inconclusive rather than a regression.
+
+Rake tasks (the `bin/test` runner reads `NCPU`/`MT_CPU` for fork × thread parallelism; tasks just delegate):
+
+```bash
+bundle exec rake test               # fast structural suite (default, ~1m)
+bundle exec rake test:formula_eval  # LibreOffice recalc + value/color regression
+bundle exec rake test:e2e           # real CLI + executor walk
+bundle exec rake test:all           # all three, parallel — full suite ~1m
+bundle exec rake test:serial        # everything, single-threaded (~12m, debug)
+```
+
+Run a single file with `bin/test test/test_<name>.rb` (still inside devenv). `NCPU=1 MT_CPU=1` forces serial when you need a clean stack trace.
 
 ## Formula-eval tests (value + color regression)
 
@@ -31,10 +43,10 @@ Most formula tests assert the *formula text* (XML fragment) — fast and the def
 
 Rules for this test type:
 
-- **Opt-in and slow.** Gated behind `FORMULA_EVAL=1`; every case `skip`s otherwise so the default `ruby -Itest` run is unaffected (~7s per case with LibreOffice cold start — keep the set targeted, don't mirror every formula-text test here).
-- **Must run unsandboxed.** The sandbox silently blocks LibreOffice's profile/cache writes (same constraint as `test_cli`). A sandboxed run hangs/produces nothing — inconclusive, not a regression.
+- **Opt-in and slow.** Gated behind `FORMULA_EVAL=1` (or `rake test:formula_eval`); every case `skip`s otherwise so the default suite stays snappy. ~7s per case with LibreOffice cold start — keep the set targeted, don't mirror every formula-text test here.
+- **Must run unsandboxed in `devenv shell`.** The sandbox silently blocks LibreOffice's profile/cache writes (same constraint as `test_cli`). A sandboxed run hangs/produces nothing — inconclusive, not a regression. devenv provides python3+openpyxl directly; there is no nix-shell fallback anymore.
 - **Locate cells by the opcode's emitted formula text, not by row/column.** Use `locate:` (sheet + formula substring) so a layout/row shift doesn't silently retarget the assertion — the formula text is the opcode's contract.
-- **Harness:** `test/formula_eval/harness.rb` (`FormulaEval.evaluate` / `FormulaEvalTest`) + `test/formula_eval/recalc.py`. The LibreOffice profile is auto-seeded under `tmp/.lo_formula_profile`. openpyxl runs through `nix-shell -p python3Packages.openpyxl` (same fallback as `SpreadsheetBridge`).
+- **Harness:** `test/formula_eval/harness.rb` (`FormulaEval.evaluate` / `FormulaEvalTest`) + `test/formula_eval/recalc.py`. The LibreOffice profile is auto-seeded under `tmp/.lo_formula_profile_p<pid>_t<tid>` (per-process, per-thread; concurrent soffice on a shared profile deadlocks).
 - **When you add or change a dynamic formula** (anything that resolves against user-filled registers, ObjectHeap, CallStack, or drives a CF rule), add or update the matching `test_formula_<subsystem>.rb` case. Group by target sheet/subsystem, name the test by opcode.
 
 ## Excel formula trap: implicit `@` injection
