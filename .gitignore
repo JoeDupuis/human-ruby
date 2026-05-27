@@ -8,3 +8,9 @@ todo.md
 ~$*
 .codex/config.toml
 .claude/
+
+# Devenv
+/.direnv
+/.envrc
+.devenv*
+devenv.local.nix
