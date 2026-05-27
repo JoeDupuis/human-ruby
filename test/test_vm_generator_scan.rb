@@ -145,6 +145,35 @@ class TestVmGeneratorScan < Minitest::Test
     end
   end
 
+  def test_integer_times_irep_is_stitched_in
+    Tempfile.create(["times_stitch", ".rb"]) do |f|
+      f.write("3.times { |i| puts i }\n")
+      f.flush
+      irep = BytecodeParser.new(f.path).parse
+      data = VmGenerator.new(irep).generate_data
+      assert data[:frames].any? { |fr| fr[:name] == "times" },
+        "Integer#times irep must be stitched in as a top-level frame when `n.times` appears"
+      assert data[:builtin_heap_seed].any? { |row| row[0] == "obj_Integer" && row[1] == "name" && row[2] == "Integer" },
+        "obj_Integer must be seeded with Class|name|Integer on the builtin heap"
+      assert data[:builtin_heap_seed].any? { |row| row[0] == "obj_Integer" && row[1] == ":times" },
+        "obj_Integer must be seeded with :times → times irep on the builtin heap"
+    end
+  end
+
+  def test_integer_times_send_is_frame_changing
+    Tempfile.create(["times_resume", ".rb"]) do |f|
+      f.write("3.times { |i| puts i }\n")
+      f.flush
+      irep = BytecodeParser.new(f.path).parse
+      data = VmGenerator.new(irep).generate_data
+      main = data[:frames].first
+      sendb_idx = main[:steps].index { |s| s[:op] == "SENDB" && s[:signature].to_s.include?(":times") }
+      refute_nil sendb_idx, "expected a SENDB :times step"
+      assert_equal "RESUME", main[:steps][sendb_idx + 1][:op],
+        "SENDB :times must be followed by a synthetic RESUME step (frame-changing dispatch)"
+    end
+  end
+
   def test_scan_flags_stdin_when_gets_called
     Tempfile.create(["gets_scan", ".rb"]) do |f|
       f.write("x = gets\nputs x\n")

@@ -17,7 +17,8 @@ class VmGenerator
   # ObjectHeap so the normal SEND class-chain lookup resolves it.
   CORE_STEPPED = {
     "each"    => { owner: "Array", irep: "each" },
-    "__slice" => { owner: "Array", irep: "__slice" }
+    "__slice" => { owner: "Array", irep: "__slice" },
+    "times"   => { owner: "Integer", irep: "times" }
   }.freeze
 
   def initialize(irep_tree)

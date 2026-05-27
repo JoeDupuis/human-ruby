@@ -22,6 +22,7 @@ Loop, until STOP or no more substeps:
 Outputs JSON to stdout: {"stdout": [...], "steps": N, "active_irep": "...", ...}.
 """
 import argparse
+import itertools
 import json
 import os
 import re
@@ -31,8 +32,8 @@ import time
 from html.parser import HTMLParser
 
 import openpyxl
-from openpyxl.utils import range_boundaries, get_column_letter, column_index_from_string
-from openpyxl.utils.cell import coordinate_to_tuple, coordinate_from_string
+from openpyxl.utils import range_boundaries, get_column_letter
+from openpyxl.utils.cell import coordinate_to_tuple
 
 
 # ---- bg color -> action ----------------------------------------------------
@@ -374,52 +375,42 @@ def act_on_row(wb, sheet_name, row, body_col, value_col, notes_col, link_col,
                  "action": action, "body": body_text[:80],
                  "value": value_text[:40], "href": href}
 
-    suppress_stamp = False
+    # Stamp Notes FIRST, then apply the action — mirrors how a human walks
+    # the sheet (copy Value → paste into Notes, then perform whatever the
+    # row tells you to do, e.g. click the link and press Delete on the
+    # target). The stamp is the Value column copied verbatim — no fallback
+    # to `"x"` for empty values, so a row that ships without a marker
+    # leaves Notes blank and the probe stalls there, surfacing the bug
+    # instead of papering over it.
+    #
+    # When the action itself clears the row's own Notes cell as a side
+    # effect (loop-back JMP's `NOTES_CLEAR`, RETURN's "Clear notes column"
+    # cleanup via Nav_prep_notes), the stamp we just wrote gets wiped
+    # naturally — no need for a separate `did the delete cover my own
+    # notes?` check. JUMP-backward is the one case where the action
+    # doesn't touch this row but we still want the stamp undone — handled
+    # by un-stamping below when apply_jump signals it.
+    if notes_col is not None:
+        ws.cell(row=row, column=notes_col).value = value_text
+
     if action == "SKIP":
         pass
     elif action == "JUMP":
-        suppress_stamp = apply_jump(wb, sheet_name, row, href, notes_col, log_entry)
+        if apply_jump(wb, sheet_name, row, href, notes_col, log_entry):
+            # Backward jump: the preceding DELETE may not have covered
+            # this row. Un-stamp so the probe lands at the loop head.
+            if notes_col is not None:
+                ws.cell(row=row, column=notes_col).value = None
+                log_entry["suppress_stamp"] = "backward jump"
     elif action == "WRITE":
         apply_write(wb, value_text, href, grids, probes, log_entry)
     elif action == "DELETE":
         apply_delete(wb, href, grids, probes, log_entry)
-        # Loop-back DELETEs clear a notes range that covers the JMP step's
-        # own row. Stamping after the clear would leave a stale marker
-        # there, so the back-button probe lands past the loop instead of
-        # at the loop head. Skip the stamp whenever the cleared range
-        # already covers our notes cell.
-        if _delete_cleared_own_notes(href, sheet_name, row, notes_col):
-            suppress_stamp = True
-            log_entry["suppress_stamp"] = "delete cleared own notes"
     elif action == "SYNC":
         apply_sync(wb, href, sheet_name, grids, log_entry)
-
-    if notes_col is not None and not suppress_stamp:
-        stamp = value_text if value_text else "x"
-        ws.cell(row=row, column=notes_col).value = stamp
     trace_log.append(log_entry)
     if trace:
         print(json.dumps(log_entry), file=sys.stderr)
-
-
-def _delete_cleared_own_notes(href, sheet_name, current_row, notes_col):
-    if notes_col is None:
-        return False
-    kind, val = parse_href(href)
-    if kind != "cell":
-        return False
-    sheet, cell = val
-    if sheet != sheet_name:
-        return False
-    if ":" in cell:
-        min_col, min_row, max_col, max_row = range_boundaries(cell)
-    else:
-        col_letter, row_num = coordinate_from_string(cell)
-        col = column_index_from_string(col_letter)
-        min_col, max_col = col, col
-        min_row, max_row = row_num, row_num
-    return (min_col <= notes_col <= max_col
-            and min_row <= current_row <= max_row)
 
 
 def walk_prep(wb, grids, probes, trace_log, tick, trace):
@@ -440,7 +431,7 @@ def walk_prep(wb, grids, probes, trace_log, tick, trace):
             return
 
 
-def execute(xlsx_path, soffice, profile, workdir, max_steps=300, trace=False,
+def execute(xlsx_path, soffice, profile, workdir, max_steps=None, trace=False,
             pause_poll=0.5, pause_max_ticks=120):
     install_probe(xlsx_path)
     trace_log = []
@@ -448,8 +439,13 @@ def execute(xlsx_path, soffice, profile, workdir, max_steps=300, trace=False,
     last_location = None
     last_repeats = 0
     pause_ticks = 0
+    tick = -1
 
-    for tick in range(max_steps):
+    # max_steps=None → unlimited (real Ruby semantics: the program runs
+    # until STOP / Ctrl-C). Pass a positive integer to cap ticks for
+    # headless tests that need to bail on infinite loops.
+    ticks_iter = itertools.count() if max_steps is None else range(max_steps)
+    for tick in ticks_iter:
         html = soffice_html(soffice, profile, xlsx_path, workdir)
         grids = parse_html_grids(html)
 
@@ -769,7 +765,8 @@ def main():
     ap.add_argument("--soffice", required=True)
     ap.add_argument("--profile", required=True)
     ap.add_argument("--workdir", required=True)
-    ap.add_argument("--max-steps", type=int, default=300)
+    ap.add_argument("--max-steps", type=int, default=None,
+                    help="Cap the executor at N ticks (default: unlimited)")
     ap.add_argument("--trace", action="store_true")
     args = ap.parse_args()
     result = execute(args.xlsx, args.soffice, args.profile, args.workdir,

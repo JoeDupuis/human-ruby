@@ -21,7 +21,7 @@ class AutoRunner
   EXECUTOR_FLUSH_GRACE = 5
 
   def initialize(xlsx_path, out: $stdout, err: $stderr, verbose: false,
-                 max_steps: 1000, trace: false)
+                 max_steps: nil, trace: false)
     @xlsx_path = xlsx_path
     @out = out
     @err = err
@@ -124,8 +124,8 @@ class AutoRunner
       "--soffice", soffice,
       "--profile", profile,
       "--workdir", workdir,
-      "--max-steps", @max_steps.to_s,
     ]
+    args.push("--max-steps", @max_steps.to_s) if @max_steps
     args << "--trace" if @trace
 
     # Surface executor stderr to ours whenever the user has asked for any

@@ -1174,6 +1174,50 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
 
     sheet_safe = safe_defined_name(ws.title)
     initial_link = f'=HYPERLINK("#nav_{sheet_safe}_initial", "→ select Initial cells")'
+
+    # Frame-entry "resume?" sub-step. Purple by default ("Continue to
+    # step 1"), CF-flipped to yellow when this sheet IS the active
+    # frame's irep AND that frame has a `parked_at_step` set — in which
+    # case the body reads "Skip to step N" and the link points there.
+    # Same wording as the standard JMP rows ("Skip to step N" / "→ step
+    # N") so the human reads it like any other yellow jump; the
+    # purple-by-default keeps the visual difference between "frame just
+    # started, walk normally" and "frame is mid-call, jump past the
+    # setup".
+    irep_name = frame["name"]
+    irep_lit = irep_name.replace('"', '""')
+    sheet_lit = ws.title.replace("'", "''")
+    active_idx_expr = _active_frame_idx_expr()
+    active_irep_expr = _active_frame_irep_expr()
+    parked_expr = f"INDEX(CallStack_parked_at, {active_idx_expr})"
+    is_active_sheet = f'{active_irep_expr}="{irep_lit}"'
+    sheet_lookup = f'VLOOKUP({active_irep_expr}, Registry_IREPs, 2, FALSE)'
+    value_col_lookup = f'VLOOKUP({active_irep_expr}, Registry_IREPs, 6, FALSE)'
+    parked_row_lookup = (
+        f'VLOOKUP({active_irep_expr} & "|" & {parked_expr}, '
+        f"Registry_StepRows, 2, FALSE)"
+    )
+    parked_target_addr = (
+        f'"#\'" & {sheet_lookup} & "\'!" & '
+        f'ADDRESS({parked_row_lookup}, {value_col_lookup}, 4, TRUE)'
+    )
+    step1_row_expr = (
+        f'VLOOKUP("{irep_lit}" & "|1", Registry_StepRows, 2, FALSE)'
+    )
+    step1_target_expr = (
+        f'"#\'{sheet_lit}\'!" & ADDRESS({step1_row_expr}, {value_col}, 4, TRUE)'
+    )
+    resume_desc = (
+        f'=IF(AND({is_active_sheet}, {parked_expr}<>""), '
+        f'"Skip to step " & {parked_expr}, '
+        f'"Continue to step 1")'
+    )
+    resume_link = (
+        f'=IF(AND({is_active_sheet}, {parked_expr}<>""), '
+        f'HYPERLINK({parked_target_addr}, "→ step " & {parked_expr}), '
+        f'HYPERLINK({step1_target_expr}, "→ step 1 (continue)"))'
+    )
+
     entry_step = {
         "num": 0,
         "addr": 0,
@@ -1181,9 +1225,14 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
         "body": (
             "Frame entry — page in this frame's registers. Copy the Initial column "
             "(gray, formula-driven) into the Editable column (yellow) for every "
-            f"register row.\t\t{initial_link}"
+            f"register row.\t\t{initial_link}\n"
+            f"{resume_desc}\tx\t{resume_link}"
         ),
     }
+    # CF formula for the resume sub-row: purple by default → yellow when
+    # the active frame is this sheet AND it has a parked step. Stamped at
+    # render time below when we recognize the sub-row.
+    resume_cf_formula = f'AND({is_active_sheet},{parked_expr}<>"")'
     argc_col_letter = get_column_letter(argc_col)
     all_steps = [entry_step] + list(frame["steps"])
     for s in all_steps:
@@ -1262,7 +1311,14 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
             sub_desc, sub_value, sub_paste = split_substep(sub)
             raw_sub_paste = list(sub_paste)
             sub_value, sub_paste = move_value_link_to_links_column(sub_value, sub_paste)
-            sub_op_fill = classify_op_fill(sub_desc)
+            # First sub-row of the frame-entry step (num=0) is the "resume?"
+            # row — purple by default, CF flips it to yellow when the active
+            # frame parked here. The text reads "Skip to step N" on the
+            # yellow branch, which would normally trip classify_op_fill into
+            # OP_JUMP_FILL — override that here so the steady state stays
+            # purple.
+            is_resume_substep = (s.get("num") == 0 and idx == 0)
+            sub_op_fill = OP_NAV_FILL if is_resume_substep else classify_op_fill(sub_desc)
             sub_inert = is_inert_step(sub_desc, sub_value)
             inert_target = inert_target_cell(raw_sub_paste) if sub_inert else None
             sub_idem = idem_skip_for_row(
@@ -1278,18 +1334,21 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
             if show_raw_ops:
                 style_cell(ws, row, 3, "", font=OP_FONT, fill=GREY,
                            border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-            # Inert "leave blank" steps: no "x" placeholder, no link, and
-            # purple (OP_NAV_FILL / skip) as the default fill — it reads as
-            # "you can skip this, the cell is already empty as required".
-            # A CF rule below flips the row to red (OP_DELETE_FILL) when
-            # the target cell turns out non-empty (the user accidentally
-            # set it) so the human is prompted to clean it up.
+            # Inert "leave blank" steps: purple (OP_NAV_FILL / skip) as the
+            # default fill — it reads as "you can skip this, the cell is
+            # already empty as required". Value column gets the standard
+            # `"x"` marker so the user (and the executor) have something to
+            # stamp into Notes; the link is dropped in the steady state
+            # below so they can't accidentally paste the `"x"` into the
+            # target cell. A CF rule further down flips the row red when
+            # the target turns out non-empty (the user accidentally set it)
+            # so they're prompted to clean it up.
             sub_body_fill = OP_NAV_FILL if sub_inert else sub_op_fill
             style_cell(
                 ws, row, body_col, sub_body,
                 font=NORMAL_FONT, fill=sub_body_fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
             )
-            value_cell_text = "" if sub_inert else step_value_cell(sub_value)
+            value_cell_text = step_value_cell(sub_value)
             value_cell_fill = OP_NAV_FILL if sub_inert else (sub_op_fill or (GREY if sub_value else None))
             style_cell(
                 ws, row, value_col, value_cell_text,
@@ -1314,9 +1373,19 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
             sub_paste_to_render = resolve_paste_placeholders(ws.parent, ws, row, sub_paste_to_render, links_col, register_rows)
             for i, paste_val in enumerate(sub_paste_to_render):
                 cell_val = "" if (hide_debug and i >= 1) else paste_val
+                # Resume sub-row's link cell always reads as a JUMP
+                # affordance (yellow) — same convention as JMPIF/JMPNOT
+                # whose link cells are unconditionally yellow even though
+                # one branch is "continue". The body still uses
+                # purple-by-default + CF-to-yellow so the human sees the
+                # distinction between "just walking" and "actually jumping".
+                if is_resume_substep and i == 0:
+                    link_fill = OP_JUMP_FILL
+                else:
+                    link_fill = GREY if cell_val else None
                 style_cell(
                     ws, row, links_col + i, cell_val,
-                    font=NORMAL_FONT, fill=GREY if cell_val else None,
+                    font=NORMAL_FONT, fill=link_fill,
                     border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
                 )
             # CF: when the inert-step target cell is non-empty (user
@@ -1329,6 +1398,25 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
                     f"A{row}:{get_column_letter(notes_col)}{row}",
                     FormulaRule(formula=[non_empty_cond],
                                 fill=OP_DELETE_FILL, stopIfTrue=True),
+                )
+
+            # CF: the frame-entry "resume?" sub-row flips purple → yellow
+            # when this sheet IS the active frame's irep AND that frame has
+            # a `parked_at_step`. We force purple-default above (so the
+            # row reads as a non-action in the steady state); CF paints
+            # the body+value+notes block AND the link cell yellow when
+            # the active branch fires, so the human/executor treats it
+            # the same as any other yellow JUMP row.
+            if is_resume_substep:
+                ws.conditional_formatting.add(
+                    f"A{row}:{get_column_letter(notes_col)}{row}",
+                    FormulaRule(formula=[resume_cf_formula],
+                                fill=OP_JUMP_FILL, stopIfTrue=True),
+                )
+                ws.conditional_formatting.add(
+                    f"{get_column_letter(links_col)}{row}",
+                    FormulaRule(formula=[resume_cf_formula],
+                                fill=OP_JUMP_FILL, stopIfTrue=True),
                 )
             if sub_idem:
                 apply_idem_skip_cf(ws, row, body_col, notes_col, sub_idem[0])
@@ -1843,24 +1931,21 @@ def _active_frame_ready_expr():
 
 def _active_frame_target_row_expr():
     active_irep = _active_frame_irep_expr()
-    idx = _active_frame_idx_expr()
     notes_range = f"VLOOKUP({active_irep}, Registry_IREPs, 5, FALSE)"
     last_note_row = (
         f'LOOKUP(2, 1/(INDIRECT({notes_range})<>""), '
         f'ROW(INDIRECT({notes_range})))'
     )
     entry_row = f'VLOOKUP({active_irep} & "|0", Registry_StepRows, 2, FALSE)'
-    parked = f"INDEX(CallStack_parked_at, {idx})"
-    parked_row = (f'VLOOKUP({active_irep} & "|" & {parked}, '
-                  f"Registry_StepRows, 2, FALSE)")
     # Notes win once this activation has any (normal stepping). With no
-    # notes it's either a just-prepped fresh frame (parked blank → entry)
-    # or a frame that just got control back from a callee whose prep wiped
-    # the shared notes (parked set → that step).
-    return (
-        f"IFERROR({last_note_row} + 1, "
-        f'IF({parked}<>"", IFERROR({parked_row}, {entry_row}), {entry_row}))'
-    )
+    # notes the back-link lands at the *frame entry* row — never directly
+    # at the parked_at step. The entry block carries a sub-step (purple
+    # by default, yellow when `parked_at_step` is set) that points the
+    # human at the resume target. Routing straight to the middle of the
+    # frame was both jarring (no visual cue you were skipping the frame
+    # entry) and unsafe — the parked_row VLOOKUP could resolve to a stale
+    # cell when a shared sheet had leftover state from a popped frame.
+    return f"IFERROR({last_note_row} + 1, {entry_row})"
 
 
 def _active_frame_sheet_expr():
