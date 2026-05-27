@@ -1,0 +1,17 @@
+GEM
+  remote: https://rubygems.org/
+  specs:
+    minitest (5.27.0)
+    minitest-parallel_fork (2.1.1)
+      minitest (>= 5.15.0)
+
+PLATFORMS
+  arm64-darwin-24
+  ruby
+
+DEPENDENCIES
+  minitest (~> 5.25)
+  minitest-parallel_fork
+
+BUNDLED WITH
+   2.6.2

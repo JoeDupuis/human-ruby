@@ -9,8 +9,12 @@ class TestCLI < Minitest::Test
   BIN = File.expand_path("../bin/human-ruby", __dir__)
 
   def setup
-    @tmp_dir = File.join(__dir__, "..", "tmp")
-    Dir.mkdir(@tmp_dir) unless Dir.exist?(@tmp_dir)
+    @tmp_dir = File.expand_path("../tmp/test_cli_#{name}", __dir__)
+    FileUtils.mkdir_p(@tmp_dir)
+  end
+
+  def teardown
+    FileUtils.rm_rf(@tmp_dir)
   end
 
   def write_source(code)
@@ -342,9 +346,7 @@ class TestCLI < Minitest::Test
   end
 
   def run_python(script)
-    out, status = Open3.capture2e("python3", script)
-    return [out, status] if status.success?
-    Open3.capture2e("nix-shell", "-p", "python3Packages.openpyxl", "--run", "python3 #{script}")
+    Open3.capture2e("python3", script)
   end
 
   def run_pty(*args, timeout: 30)

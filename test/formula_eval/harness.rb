@@ -111,25 +111,13 @@ module FormulaEval
     [out, status]
   end
 
-  # openpyxl is not in the system python; mirror SpreadsheetBridge's fallback
-  # of running through nix-shell. Detected once per process.
+  # Requires `python3 -c "import openpyxl"` to succeed — devenv.nix
+  # provides this. Run tests inside `devenv shell` (or `direnv` if you
+  # have devenv auto-loading), never against bare system python3.
   def py_runner
-    @py_runner ||= begin
-      _, st = Open3.capture2e("python3", "-c", "import openpyxl")
-      if st.success?
-        ->(args, stdin) {
-          run_stdin!("python3", *args, stdin: stdin, label: "python3 #{args[1]}")
-        }
-      else
-        lambda do |args, stdin|
-          run_stdin!(
-            "nix-shell", "-p", "python3Packages.openpyxl", "--run",
-            (["python3", *args].map { |a| "'#{a.gsub("'", "'\\''")}'" }.join(" ")),
-            stdin: stdin, label: "nix-shell python3 #{args[1]}"
-          )
-        end
-      end
-    end
+    @py_runner ||= ->(args, stdin) {
+      run_stdin!("python3", *args, stdin: stdin, label: "python3 #{args[1]}")
+    }
   end
 
   def python(subcmd, *file_args, stdin:)
@@ -138,10 +126,17 @@ module FormulaEval
     JSON.parse(out[/\{.*\}/m] || out)
   end
 
-  def ensure_profile!
-    return if File.directory?(File.join(LO_PROFILE, "user"))
-    FileUtils.mkdir_p(File.join(LO_PROFILE, "user"))
-    File.write(File.join(LO_PROFILE, "user", "registrymodifications.xcu"), <<~XCU)
+  # One LO profile per (process, thread). Concurrent soffice on a shared
+  # profile deadlocks on the profile lock — under hybrid fork+thread we
+  # have multiple threads inside each forked child each running soffice.
+  def worker_profile
+    "#{LO_PROFILE}_p#{Process.pid}_t#{Thread.current.object_id}"
+  end
+
+  def ensure_profile!(profile = worker_profile)
+    return if File.directory?(File.join(profile, "user"))
+    FileUtils.mkdir_p(File.join(profile, "user"))
+    File.write(File.join(profile, "user", "registrymodifications.xcu"), <<~XCU)
       <?xml version="1.0" encoding="UTF-8"?>
       <oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
        <item oor:path="/org.openoffice.Office.Calc/Formula/Load"><prop oor:name="OOXMLRecalcMode" oor:op="fuse"><value>0</value></prop></item>
@@ -151,13 +146,14 @@ module FormulaEval
   end
 
   def soffice_convert(src, to, outdir)
-    ensure_profile!
+    profile = worker_profile
+    ensure_profile!(profile)
     FileUtils.mkdir_p(outdir)
     out, st = run!(
       soffice, "--headless", "--norestore", "--nologo",
-      "-env:UserInstallation=file://#{LO_PROFILE}",
+      "-env:UserInstallation=file://#{profile}",
       "--convert-to", to, "--outdir", outdir, src,
-      label: "soffice --convert-to #{to}", kill_match: LO_PROFILE
+      label: "soffice --convert-to #{to}", kill_match: profile
     )
     produced = File.join(outdir, "#{File.basename(src, '.*')}.#{to.split(':').first}")
     raise "soffice --convert-to #{to} failed:\n#{out}" unless st.success? && File.exist?(produced)
@@ -190,12 +186,11 @@ module FormulaEval
     end
     values = values.map { |r| resolved[r.to_s] || r }
     colors = colors.map { |r| resolved[r.to_s] || r }
-    @located = resolved
 
     filled = File.join(base, "filled.xlsx")
     python("fill", gen, filled, stdin: JSON.generate(writes))
 
-    rekey = ->(h) { h.transform_keys { |k| @located.key(k) || k } }
+    rekey = ->(h) { h.transform_keys { |k| resolved.key(k) || k } }
 
     recalced = soffice_convert(filled, "xlsx", File.join(base, "recalc"))
     result = { values: {}, colors: {} }

@@ -139,21 +139,6 @@ class AutoRunner
       pgroup: true,
     }
 
-    # Match the watcher's python-discovery fallback (system python first,
-    # then nix-shell with openpyxl) so users on either setup just work.
-    if system_python_has_openpyxl?
-      Process.spawn("python3", *args, **spawn_opts)
-    else
-      quoted = (["python3", *args].map { |a| "'#{a.gsub("'", "'\\''")}'" }).join(" ")
-      Process.spawn("nix-shell", "-p", "python3Packages.openpyxl",
-                    "--run", quoted, **spawn_opts)
-    end
-  end
-
-  def system_python_has_openpyxl?
-    return @system_python_has_openpyxl unless @system_python_has_openpyxl.nil?
-    require "open3"
-    _, st = Open3.capture2e("python3", "-c", "import openpyxl")
-    @system_python_has_openpyxl = st.success?
+    Process.spawn("python3", *args, **spawn_opts)
   end
 end

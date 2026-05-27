@@ -1,5 +1,7 @@
 #!/usr/bin/env ruby
 
+require "bundler/setup"
+
 root = File.expand_path("..", __dir__)
 $LOAD_PATH.unshift(File.join(root, "lib"))
 $LOAD_PATH.unshift(File.join(root, "test"))
@@ -20,5 +22,43 @@ files = Dir[File.join(root, "test", "test_*.rb")].sort if files.empty?
 
 ARGV.replace(passthrough)
 
+ncpu = Integer(ENV.fetch("NCPU", "4"))     # fork workers (across classes)
+mt_cpu = Integer(ENV.fetch("MT_CPU", "4")) # threads per worker (within a class)
+
 require "minitest/autorun"
+
+# Hybrid: minitest-parallel_fork distributes test CLASSES across worker
+# processes, and parallelize_me! threads tests WITHIN each class. The gem
+# auto-disables parallelize_me! in children — override that so big classes
+# (test_cli, test_compiled_formulas) get intra-class threading too.
+if ncpu > 1
+  require "minitest/parallel_fork"
+
+  if mt_cpu > 1
+    # Hybrid: the gem normally `suite.extend(Unparallelize)`s every class
+    # in the child so parallelize_me! becomes a no-op. We override the
+    # suite-runner to instead spin up an executor in each child, run all
+    # suites (which queue tests onto it), then drain. Big classes
+    # (test_cli) get intra-class threading on top of inter-class forks.
+    Minitest.define_singleton_method(:parallel_fork_run_test_suites) do |suites, reporter, options|
+      exec = Minitest::Parallel::Executor.new(mt_cpu)
+      exec.start  # spin up worker threads (the @pool stays nil otherwise)
+      Minitest.parallel_executor = exec
+      suites.each do |suite|
+        if Minitest::VERSION >= "6"
+          suite.run_suite(reporter, options)
+        else
+          suite.run(reporter, options)
+        end
+      end
+      exec.shutdown
+    end
+  end
+end
+
+if mt_cpu > 1
+  Minitest::Test.parallelize_me!
+  Minitest.parallel_executor = Minitest::Parallel::Executor.new(mt_cpu) if ncpu <= 1
+end
+
 files.each { |f| require f }

@@ -79,13 +79,6 @@ class SpreadsheetBridge
   end
 
   def try_python(json_input)
-    output, status = Open3.capture2e("python3", PYTHON_SCRIPT, stdin_data: json_input)
-    return [output, status] if status.success?
-
-    Open3.capture2e(
-      "nix-shell", "-p", "python3Packages.openpyxl",
-      "--run", "python3 #{PYTHON_SCRIPT}",
-      stdin_data: json_input
-    )
+    Open3.capture2e("python3", PYTHON_SCRIPT, stdin_data: json_input)
   end
 end

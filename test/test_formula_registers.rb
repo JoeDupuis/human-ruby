@@ -36,7 +36,7 @@ class TestFormulaRegisters < FormulaEvalTest
     r = evaluate(
       source: SRC,
       writes: { "Editable_R3" => 3 },
-      locate: { step1: { sheet: "irep_main", contains: '=LOWER($E$23&"")' } },
+      locate: { step1: { sheet: "irep_main", contains: '=LOWER($E$24&"")' } },
       values: [:step1],
       colors: [:step1],
     )
@@ -49,7 +49,7 @@ class TestFormulaRegisters < FormulaEvalTest
   def test_step_shows_action_and_no_skip_tint_when_register_blank
     r = evaluate(
       source: SRC,
-      locate: { step1: { sheet: "irep_main", contains: '=LOWER($E$23&"")' } },
+      locate: { step1: { sheet: "irep_main", contains: '=LOWER($E$24&"")' } },
       values: [:step1],
       colors: [:step1],
     )

@@ -15,16 +15,15 @@ require "spreadsheet_watcher"
 #      detected and that exit_code_for treats the sentinel as non-fatal.
 #
 # We deliberately don't drive the full polling loop here — that requires
-# multiple Python subprocess hops (each costing ~2s via the nix-shell
-# fallback on this machine) which makes the suite drag without proving
-# anything the e2e tests don't already cover.
+# multiple Python subprocess hops which would make the suite drag without
+# proving anything the e2e tests don't already cover.
 class TestSpreadsheetWatcherStdin < Minitest::Test
   BIN = File.expand_path("../bin/human-ruby", __dir__)
   WRITER_SCRIPT = File.expand_path("../lib/spreadsheet_writer.py", __dir__)
   READER_SCRIPT = File.expand_path("../lib/spreadsheet_reader.py", __dir__)
 
   def setup
-    @tmp_dir = File.expand_path("../tmp", __dir__)
+    @tmp_dir = File.expand_path("../tmp/test_spreadsheet_watcher_stdin_#{name}", __dir__)
     FileUtils.mkdir_p(@tmp_dir)
     @src = File.join(@tmp_dir, "watcher_stdin.rb")
     @xlsx = File.join(@tmp_dir, "watcher_stdin.xlsx")
@@ -34,8 +33,7 @@ class TestSpreadsheetWatcherStdin < Minitest::Test
   end
 
   def teardown
-    FileUtils.rm_f(@src)
-    FileUtils.rm_f(@xlsx)
+    FileUtils.rm_rf(@tmp_dir)
   end
 
   # --- writer script -------------------------------------------------------
@@ -104,7 +102,7 @@ class TestSpreadsheetWatcherStdin < Minitest::Test
     err_io = StringIO.new
     watcher = SpreadsheetWatcher.new(
       @xlsx, out: out_io, err: err_io, stdin: fake_stdin,
-      reopen_on_stdin: false,
+      reopen_on_stdin: false, poll_interval: 0.01,
     )
 
     # Stub mtime + read_state so we don't actually hit Python.
@@ -113,16 +111,10 @@ class TestSpreadsheetWatcherStdin < Minitest::Test
     watcher.define_singleton_method(:read_state) do
       { "ok" => true, "stdout" => [], "done" => false, "exit_code" => "stdin" }
     end
-    # Speed up the loop's sleep so we don't wait on the 0.5s poll.
-    SpreadsheetWatcher.send(:remove_const, :POLL_INTERVAL)
-    SpreadsheetWatcher.const_set(:POLL_INTERVAL, 0.01)
 
     exit_code = nil
     Timeout.timeout(5) { exit_code = watcher.watch }
     assert_equal 0, exit_code, "EOF stdin must produce exit 0"
-  ensure
-    SpreadsheetWatcher.send(:remove_const, :POLL_INTERVAL)
-    SpreadsheetWatcher.const_set(:POLL_INTERVAL, 0.5)
   end
 
   private
@@ -174,24 +166,13 @@ class TestSpreadsheetWatcherStdin < Minitest::Test
   end
 
   def run_py(script_path, stdin_data)
-    out, status = Open3.capture2(
-      "python3", script_path, stdin_data: stdin_data, err: File::NULL,
-    )
-    return [out, status] if status.success?
     Open3.capture2(
-      "nix-shell", "-p", "python3Packages.openpyxl",
-      "--run", "python3 #{script_path}",
-      stdin_data: stdin_data, err: File::NULL,
+      "python3", script_path, stdin_data: stdin_data, err: File::NULL,
     )
   end
 
   def run_py_inline(script, *args)
-    out, status = Open3.capture2e("python3", "-c", script, *args)
-    return [out, status] if status.success?
-    Open3.capture2e(
-      "nix-shell", "-p", "python3Packages.openpyxl",
-      "--run", "python3 -c #{Shellwords.escape(script)} #{args.map { |a| Shellwords.escape(a) }.join(' ')}",
-    )
+    Open3.capture2e("python3", "-c", script, *args)
   end
 end
 

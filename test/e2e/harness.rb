@@ -50,24 +50,24 @@ module E2ERun
   # Returns [stdout, stderr, status]. Keeping streams separate matters: the
   # executor's --trace logs go to stderr while the final result JSON is on
   # stdout. Merging them (capture2e) corrupts the JSON parse.
+  #
+  # Requires `python3 -c "import openpyxl"` to succeed — devenv.nix
+  # provides this. Run tests inside `devenv shell`.
   def py_runner
-    @py_runner ||= begin
-      _, st = Open3.capture2e("python3", "-c", "import openpyxl")
-      if st.success?
-        ->(args) { Open3.capture3("python3", *args) }
-      else
-        lambda do |args|
-          quoted = (["python3", *args].map { |a| "'#{a.gsub("'", "'\\''")}'" }).join(" ")
-          Open3.capture3("nix-shell", "-p", "python3Packages.openpyxl", "--run", quoted)
-        end
-      end
-    end
+    @py_runner ||= ->(args) { Open3.capture3("python3", *args) }
   end
 
-  def ensure_profile!
-    return if File.directory?(File.join(LO_PROFILE, "user"))
-    FileUtils.mkdir_p(File.join(LO_PROFILE, "user"))
-    File.write(File.join(LO_PROFILE, "user", "registrymodifications.xcu"), <<~XCU)
+  # One LO profile per (process, thread). Concurrent soffice on a shared
+  # profile deadlocks on the profile lock — under hybrid fork+thread we
+  # have multiple threads inside each forked child each running soffice.
+  def worker_profile
+    "#{LO_PROFILE}_p#{Process.pid}_t#{Thread.current.object_id}"
+  end
+
+  def ensure_profile!(profile = worker_profile)
+    return if File.directory?(File.join(profile, "user"))
+    FileUtils.mkdir_p(File.join(profile, "user"))
+    File.write(File.join(profile, "user", "registrymodifications.xcu"), <<~XCU)
       <?xml version="1.0" encoding="UTF-8"?>
       <oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
        <item oor:path="/org.openoffice.Office.Calc/Formula/Load"><prop oor:name="OOXMLRecalcMode" oor:op="fuse"><value>0</value></prop></item>
@@ -172,7 +172,7 @@ module E2ERun
       EXECUTOR,
       "--xlsx", xlsx,
       "--soffice", soffice,
-      "--profile", LO_PROFILE,
+      "--profile", worker_profile,
       "--workdir", File.join(base, "recalc"),
       "--max-steps", max_steps.to_s,
     ]

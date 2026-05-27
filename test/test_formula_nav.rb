@@ -119,7 +119,7 @@ class TestFormulaNav < FormulaEvalTest
       source: SRC,
       writes: frame,
       locate: {
-        step2: { sheet: "_prep", contains: "2. This frame is already marked ready", nth: 0 },
+        step2: { sheet: "_prep", contains: "3. This frame is already marked ready", nth: 0 },
       },
       colors: [:step2],
     )

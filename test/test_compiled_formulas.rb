@@ -12,13 +12,13 @@ class TestCompiledFormulas < Minitest::Test
   DEMO = File.expand_path("../examples/talk_demo.rb", __dir__)
 
   def setup
-    @tmp_dir = File.expand_path("../tmp", __dir__)
+    @tmp_dir = File.expand_path("../tmp/test_compiled_formulas_#{name}", __dir__)
     FileUtils.mkdir_p(@tmp_dir)
     @out_path = File.join(@tmp_dir, "talk_demo_e2e.xlsx")
   end
 
   def teardown
-    FileUtils.rm_f(@out_path)
+    FileUtils.rm_rf(@tmp_dir)
   end
 
   def test_talk_demo_compiles_and_emits_expected_v2_sheets
@@ -130,7 +130,7 @@ class TestCompiledFormulas < Minitest::Test
     assert_includes full_xml, "IF(AND(NOT(ISBLANK(",
       "Set steps should be rewritten to the idempotent-skip =IF formula"
     # `Clear Rn.` steps flip on emptiness.
-    assert_includes full_xml, "is already empty &#8212; continue to next step",
+    assert_includes full_xml, "is already empty — continue to next step",
       "Clear steps should render the already-empty skip sentence"
     assert_includes full_xml, 'already holds " &amp; ',
       "Set skip sentence should splice the live value via concatenation"
@@ -154,7 +154,7 @@ class TestCompiledFormulas < Minitest::Test
     # clear, but its destination is the new CallStack row (not a register),
     # so it skips on ISBLANK of that dynamic cell via INDIRECT.
     assert_includes full_xml,
-      %q{`parked_at_step` is already empty &#8212; continue to next step},
+      %q{`parked_at_step` is already empty — continue to next step},
       "the ritual's parked_at_step clear should flip to a skip sentence"
     assert_match(
       %r{<cfRule type="expression"[^>]*><formula>ISBLANK\(INDIRECT\("CallStack!E"},
@@ -312,10 +312,6 @@ class TestCompiledFormulas < Minitest::Test
         print("OK", names)
       PY
       out_check, st = Open3.capture2e("python3", script)
-      unless st.success?
-        out_check, st = Open3.capture2e("nix-shell", "-p", "python3Packages.openpyxl",
-                                         "--run", "python3 #{script}")
-      end
       assert st.success?, "registry check failed: #{out_check}"
     ensure
       FileUtils.rm_f(src)
@@ -361,9 +357,6 @@ class TestCompiledFormulas < Minitest::Test
         print("OK")
       PY
       check_out, st = Open3.capture2e("python3", script)
-      unless st.success?
-        check_out, st = Open3.capture2e("nix-shell", "-p", "python3Packages.openpyxl", "--run", "python3 #{script}")
-      end
       assert st.success?, "check failed: #{check_out}"
     ensure
       FileUtils.rm_f(src)
@@ -421,12 +414,6 @@ class TestCompiledFormulas < Minitest::Test
         print("OK", sheet, r, fill)
       PY
       out_check, st = Open3.capture2e("python3", check_script)
-      unless st.success?
-        out_check, st = Open3.capture2e(
-          "nix-shell", "-p", "python3Packages.openpyxl",
-          "--run", "python3 #{check_script}"
-        )
-      end
       assert st.success?, "snapshot-color check failed: #{out_check}"
     ensure
       FileUtils.rm_f(src)
@@ -631,10 +618,6 @@ class TestCompiledFormulas < Minitest::Test
         print("OK", len(hits), "inert step(s) verified")
       PY
       check_out, st = Open3.capture2e("python3", script)
-      unless st.success?
-        check_out, st = Open3.capture2e("nix-shell", "-p", "python3Packages.openpyxl",
-                                         "--run", "python3 #{script}")
-      end
       assert st.success?, "inert-step check failed: #{check_out}"
     ensure
       FileUtils.rm_f(src)
@@ -868,10 +851,6 @@ class TestCompiledFormulas < Minitest::Test
         print("OK", len(hits), "non-inert proc_id step(s) verified")
       PY
       check_out, st = Open3.capture2e("python3", script)
-      unless st.success?
-        check_out, st = Open3.capture2e("nix-shell", "-p", "python3Packages.openpyxl",
-                                         "--run", "python3 #{script}")
-      end
       assert st.success?, "non-inert proc_id check failed: #{check_out}"
     ensure
       FileUtils.rm_f(src)

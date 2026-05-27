@@ -13,11 +13,13 @@ class SpreadsheetWatcher
   STDIN_REQUEST = "stdin".freeze
 
   def initialize(path, out: $stdout, err: $stderr, stdin: $stdin,
-                 reopen_on_stdin: true, verbose: false)
+                 reopen_on_stdin: true, verbose: false,
+                 poll_interval: POLL_INTERVAL)
     @path = path
     @out = out
     @err = err
     @stdin_io = stdin
+    @poll_interval = poll_interval
     # `reopen_on_stdin` nudges the GUI app (macOS `open`) to refresh the
     # workbook after we write the stdin line. That's only useful when
     # there's an actual TTY/user — under a pipe (tests, scripts), the
@@ -32,7 +34,7 @@ class SpreadsheetWatcher
 
   def watch
     loop do
-      sleep POLL_INTERVAL
+      sleep @poll_interval
       mtime = safe_mtime
       next unless mtime && mtime != @last_mtime
 
@@ -123,32 +125,18 @@ class SpreadsheetWatcher
   end
 
   def run_reader(payload)
-    # Suppress stderr on the system-python attempt — when openpyxl isn't
-    # installed there it raises a noisy traceback that we silently fall
-    # back from. Real errors surface via JSON `ok: false`.
-    output, status = Open3.capture2(
-      "python3", READER_SCRIPT,
-      stdin_data: payload, err: File::NULL
-    )
-    return [output, status] if status.success?
-
+    # Real errors surface via JSON `ok: false`; stderr stays muted so a
+    # noisy traceback from a misconfigured shell doesn't leak into the
+    # watcher's normal output.
     Open3.capture2(
-      "nix-shell", "-p", "python3Packages.openpyxl",
-      "--run", "python3 #{READER_SCRIPT}",
+      "python3", READER_SCRIPT,
       stdin_data: payload, err: File::NULL
     )
   end
 
   def run_writer(payload)
-    output, status = Open3.capture2(
-      "python3", WRITER_SCRIPT,
-      stdin_data: payload, err: File::NULL
-    )
-    return [output, status] if status.success?
-
     Open3.capture2(
-      "nix-shell", "-p", "python3Packages.openpyxl",
-      "--run", "python3 #{WRITER_SCRIPT}",
+      "python3", WRITER_SCRIPT,
       stdin_data: payload, err: File::NULL
     )
   end
