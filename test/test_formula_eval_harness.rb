@@ -2,13 +2,18 @@ require_relative "formula_eval/harness"
 
 class TestFormulaEvalHarness < Minitest::Test
   def test_run_bang_kills_and_raises_loudly_on_timeout
+    # Unique fractional duration so the ps check below only matches THIS
+    # test's sleep — the sibling test_run_stdin_bang_times_out_too also
+    # spawns sleep 30 in parallel (threaded class run), and a plain
+    # "sleep 30" grep would race against its still-being-killed process.
+    unique = "30.#{Process.pid}#{Thread.current.object_id}"
     t = Time.now
     err = assert_raises(RuntimeError) do
-      FormulaEval.run!("sleep", "30", label: "self-test", timeout: 1)
+      FormulaEval.run!("sleep", unique, label: "self-test", timeout: 1)
     end
     assert_operator (Time.now - t), :<, 6, "timeout must fire promptly"
     assert_match(/FORMULA-EVAL TIMEOUT: self-test exceeded 1s/, err.message)
-    assert_equal 0, `ps -ax`.lines.count { |l| l.include?("sleep 30") },
+    assert_equal 0, `ps -ax`.lines.count { |l| l.include?("sleep #{unique}") },
       "the killed process group must leave no orphan child"
   end
 

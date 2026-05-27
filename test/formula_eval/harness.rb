@@ -166,7 +166,13 @@ module FormulaEval
   def evaluate(source:, writes: {}, values: [], colors: [], locate: {}, compile_flags: [])
     FileUtils.mkdir_p(WORK_DIR)
     tag  = Digest::SHA1.hexdigest([source, writes, locate, compile_flags].inspect)[0, 12]
-    base = File.join(WORK_DIR, tag)
+    # Suffix the base with worker identity. Tests that share source/writes
+    # (e.g., the HELPER_SRC suite in test_formula_objectheap.rb, where only
+    # `values:`/`colors:` differ) would otherwise collide under hybrid
+    # fork+thread parallelism — one thread's `rm_rf(base)` wipes another's
+    # `filled.xlsx` mid-evaluate.
+    worker = "p#{Process.pid}_t#{Thread.current.object_id}"
+    base = File.join(WORK_DIR, "#{tag}_#{worker}")
     FileUtils.rm_rf(base)
     FileUtils.mkdir_p(base)
 
