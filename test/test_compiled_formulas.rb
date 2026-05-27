@@ -503,8 +503,10 @@ class TestCompiledFormulas < Minitest::Test
   def test_send_proc_id_leave_blank_step_has_skip_color_and_conditional_link
     # `proc_id (leave blank — no Proc obj_id for method calls):` is an
     # inert verification step for plain method calls. Requirements:
-    #   * No "x" placeholder in the value cell (the marker reads as
-    #     "paste this into the target" — wrong cue).
+    #   * Value cell holds the standard "x" marker (so the user and the
+    #     executor have something to stamp into Notes — empty value cells
+    #     made the row unwalkable for humans and hid bugs from the
+    #     executor's value→Notes stamping).
     #   * Base fill = OP_NAV_FILL (purple #E2DAF0, the "skip" color) on
     #     body/value/notes — not grey, which doesn't convey skip-able.
     #   * A CF rule that flips the row to OP_DELETE_FILL (red #F0B8B0)
@@ -514,7 +516,8 @@ class TestCompiledFormulas < Minitest::Test
     #     made a mistake.
     #   * The navigation link is gated: blank when target is empty
     #     (nothing to navigate to), wired up when target is non-empty
-    #     (so the user can jump there to clean up).
+    #     (so the user can jump there to clean up). With no link in the
+    #     steady state, the "x" marker can't lead the user astray.
     src = File.join(@tmp_dir, "proc_id_inert.rb")
     out = File.join(@tmp_dir, "proc_id_inert.xlsx")
     File.write(src, "def f; end\nf\n")
@@ -576,9 +579,13 @@ class TestCompiledFormulas < Minitest::Test
         for h in hits:
             ctx = f"{h['name']}!row{h['r']}"
 
-            # No "x" placeholder.
-            assert h["val"] in (None, ""), (
-                f"{ctx}: inert step must not display the 'x' placeholder, "
+            # The standard "x" marker — same as every other purple/SKIP
+            # row, so humans have something to paste into Notes and the
+            # executor's value→Notes stamping doesn't have to fall back.
+            # Safe because the link is gated below (no link in the steady
+            # state → no place for "x" to be misdirected to).
+            assert h["val"] == "x", (
+                f"{ctx}: inert step must display the standard 'x' marker, "
                 f"got {h['val']!r}"
             )
 

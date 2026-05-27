@@ -768,9 +768,17 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "Drop the items where the block result is truthy"
   end
 
-  def test_sendb_times
+  def test_sendb_times_dispatches_through_send_ritual
     body = render("SENDB", ["R5", ":times", "n=0"])
-    assert_includes body, "from `0` up to (but not including) the value in R5"
+    refute_includes body, "from `0` up to (but not including)"
+    assert_includes body, "Switch to CallStack"
+    assert_includes body, "|:times"
+  end
+
+  def test_send_ritual_includes_primitive_class_fallback
+    body = render("SENDB", ["R5", ":times", "n=0"])
+    assert_includes body, "Class|name|"
+    assert_includes body, "\"Integer\""
   end
 
   def test_sendb_find

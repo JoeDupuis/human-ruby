@@ -196,7 +196,16 @@ module Opcodes
       class_obj_id = "INDEX(ObjectHeap_obj_id, MATCH(\"Class|name|\" & #{receiver_class_name}, ObjectHeap_class_key_value, 0))"
       via_class = "INDEX(ObjectHeap_value, MATCH(#{class_obj_id} & \"|#{key_lit}\", ObjectHeap_lookup_key, 0))"
 
-      combined = "IFERROR(#{direct}, #{via_class})"
+      # Primitive fallback: receivers that aren't heap-resident (Integer
+      # literals, Strings, Symbols, etc.) have no row in ObjectHeap_obj_id,
+      # so via_class fails on the inner MATCH. Infer the class name from
+      # the value's spreadsheet type and look the method up on that class
+      # — `obj_Integer | :times`, etc., seeded by stitch_core_methods.
+      prim_class_name = primitive_class_name_expr(receiver)
+      prim_class_obj_id = "INDEX(ObjectHeap_obj_id, MATCH(\"Class|name|\" & #{prim_class_name}, ObjectHeap_class_key_value, 0))"
+      via_primitive = "INDEX(ObjectHeap_value, MATCH(#{prim_class_obj_id} & \"|#{key_lit}\", ObjectHeap_lookup_key, 0))"
+
+      combined = "IFERROR(#{direct}, IFERROR(#{via_class}, #{via_primitive}))"
 
       # Proc#call: `foo.call` compiles to a plain SEND :call, not BLKCALL.
       # Procs have no `:call` method row on heap, so the lookups above
@@ -218,6 +227,15 @@ module Opcodes
       else
         "(look up #{method_sym} on ObjectHeap)"
       end
+    end
+
+    # Spreadsheet expression that returns the Ruby class name for a
+    # non-heap (primitive) receiver. The class returned must match the
+    # `Class|name|<name>` seed we lay on ObjectHeap so the third arm of
+    # the SEND lookup chain can find the method.
+    def primitive_class_name_expr(receiver)
+      r = receiver
+      %{IF(LEFT(#{r}&"",1)=":","Symbol",IF(ISNUMBER(#{r}),IF(INT(#{r})=#{r},"Integer","Float"),IF(#{r}="nil","NilClass",IF(#{r}="true","TrueClass",IF(#{r}="false","FalseClass","String")))))}
     end
 
     def build_kwarg_pack_lines(start_step, dest, n, nk, new_frame_id_expr)

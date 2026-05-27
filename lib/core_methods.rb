@@ -34,3 +34,17 @@ class Array
     result
   end
 end
+
+# Source: mruby/mrblib/numeric.rb (Integer#times, ISO 15.2.8.3.22)
+class Integer
+  def times(&block)
+    return to_enum(:times) unless block
+
+    i = 0
+    while i < self
+      yield i
+      i += 1
+    end
+    self
+  end
+end

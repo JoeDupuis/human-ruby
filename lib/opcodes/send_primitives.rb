@@ -36,18 +36,17 @@ module Opcodes
       ">=" => :render_ge
     }.freeze
 
-    # NOTE: `each` is deliberately NOT short-circuited. Array#each is real
-    # Ruby (mruby/mrblib/array.rb) — it is stitched in as a real irep and
-    # dispatched through the normal SEND ritual + BLKCALL, so the human
-    # steps the genuine `while`/`yield` loop. The others stay primitives
-    # until they get the same treatment.
+    # NOTE: `each` and `times` are deliberately NOT short-circuited.
+    # Array#each and Integer#times are real Ruby (mruby/mrblib/*.rb) —
+    # they're stitched in as real ireps and dispatched through the normal
+    # SEND ritual + BLKCALL, so the human steps the genuine `while`/`yield`
+    # loop. The others stay primitives until they get the same treatment.
     ITERATION_PRIMITIVES = {
       "map" => :render_map,
       "collect" => :render_map,
       "select" => :render_select,
       "filter" => :render_select,
       "reject" => :render_reject,
-      "times" => :render_times,
       "find" => :render_find,
       "detect" => :render_find
     }.freeze
@@ -349,10 +348,6 @@ module Opcodes
 
     def render_reject(dest:, receiver_phrase:, **)
       "For each item in #{receiver_phrase}, run the block with that item. Drop the items where the block result is truthy. Put the remaining items as a new array in #{dest}.\t\t{{NAV_REG:#{dest}}}"
-    end
-
-    def render_times(dest:, receiver_phrase:, **)
-      "For each whole number from `0` up to (but not including) #{receiver_phrase}, run the block with that number. When done, put the original number back in #{dest}."
     end
 
     def render_add(dest:, **kwargs); render_arith(dest: dest, sym: "+", excel_op: "+"); end

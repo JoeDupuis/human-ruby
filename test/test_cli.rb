@@ -824,12 +824,11 @@ class TestCLI < Minitest::Test
     File.write(verify_script, <<~PY)
       from openpyxl import load_workbook
 
-      # Inert "leave blank" steps (e.g. the SEND ritual's proc_id row on
-      # plain method calls) deliberately omit the `x` placeholder AND the
-      # navigation link — the placeholder reads as "click here and paste
-      # x into the register", which is exactly the wrong cue. Skip those
-      # rows when asserting that ordinary empty value cells fall back to
-      # the `x` visual.
+      # Every step row (including inert "leave blank" rows) must carry an
+      # `x` marker in the Value column — gives the user something to paste
+      # into Notes, and matches what the executor reads when it stamps
+      # value→Notes verbatim. The link is dropped in the steady state for
+      # inert rows so the `x` can't be misdirected into the target cell.
       def is_inert(desc):
           return isinstance(desc, str) and "(leave blank" in desc
 
@@ -849,26 +848,26 @@ class TestCLI < Minitest::Test
           desc_col = value_col - 1
           checked = 0
           saw_x = False
-          saw_inert_blank = False
+          saw_inert_x = False
           for r in range(header_row + 1, ws.max_row + 1):
               marker = ws.cell(row=r, column=1).value
               if marker in (None, ""):
                   break
               desc = ws.cell(row=r, column=desc_col).value
               value = ws.cell(row=r, column=value_col).value
-              if is_inert(desc):
-                  assert value in (None, ""), (
-                      f"inert step at row {r} must have an EMPTY value cell, "
-                      f"got {value!r} (description: {desc!r})"
-                  )
-                  saw_inert_blank = True
-                  continue
               assert value not in (None, ""), f"empty Value cell at row {r}"
-              saw_x = saw_x or value == "x"
+              if is_inert(desc):
+                  assert value == "x", (
+                      f"inert step at row {r} must carry the standard 'x' "
+                      f"marker, got {value!r} (description: {desc!r})"
+                  )
+                  saw_inert_x = True
+              else:
+                  saw_x = saw_x or value == "x"
               checked += 1
           assert checked, "no step rows checked"
           assert saw_x, "no x placeholder found"
-          assert saw_inert_blank, (
+          assert saw_inert_x, (
               "expected at least one inert 'leave blank' row in `def greet; 1; end; greet` "
               "(the SEND ritual's proc_id substep) — none found"
           )
