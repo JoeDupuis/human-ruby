@@ -5,13 +5,16 @@ $LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
 require "bytecode_parser"
 require "spreadsheet_bridge"
 require "spreadsheet_watcher"
+require "human_ruby/extensions"
 require "optparse"
 require "fileutils"
 
 class HumanRubyCLI
+  STOCK_EXTENSIONS_GLOB = File.expand_path("../lib/extensions/*.rb", __dir__)
+
   def initialize(args)
     @args = args
-    @options = { show_raw_ops: true, hide_debug: false }
+    @options = { show_raw_ops: true, hide_debug: false, requires: [] }
   end
 
   def run
@@ -20,9 +23,11 @@ class HumanRubyCLI
     case command
     when "compile"
       parse_compile_options
+      load_extensions
       compile_xlsx
     when "run"
       parse_run_options
+      load_extensions
       run_program
     else
       abort "Usage: human-ruby [run|compile] program.rb [options]"
@@ -54,6 +59,7 @@ class HumanRubyCLI
       opts.on("--object-heap-size N", Integer, "Pre-allocate N blank rows on the ObjectHeap (default: 500)") { |n| @options[:object_heap_size] = n }
       opts.on("--keep-values", "Preserve user-edited cell values from the existing output file (VMStack/ObjectHeap/CallStack/irep registers)") { @options[:keep_values] = true }
       opts.on("-f", "--force", "Overwrite an existing output file without prompting to preserve user-edited values") { @options[:force] = true }
+      opts.on("-r", "--require FILE", "Load an extension Ruby file (repeatable; loaded after the stock extensions so it may override)") { |f| @options[:requires] << f }
     end
     parser.parse!(@args)
     @source = @args.shift
@@ -102,6 +108,7 @@ class HumanRubyCLI
       opts.on("--auto", "Run the program automatically via the dumb executor (no manual stepping; requires LibreOffice)") { @options[:auto] = true }
       opts.on("--auto-max-steps N", Integer, "Cap the auto-executor at N ticks (default: unlimited; use for headless tests that need to bail on infinite loops)") { |n| @options[:auto_max_steps] = n }
       opts.on("--auto-trace", "Stream the auto-executor's per-tick trace to stderr") { @options[:auto_trace] = true }
+      opts.on("-r", "--require FILE", "Load an extension Ruby file (repeatable; loaded after the stock extensions so it may override)") { |f| @options[:requires] << f }
     end
     parser.parse!(@args)
     @source = @args.shift
@@ -153,6 +160,15 @@ class HumanRubyCLI
         SpreadsheetWatcher.new(output_path, verbose: !!@options[:verbose]).watch
       end
     exit(exit_code || 0)
+  end
+
+  def load_extensions
+    Dir[STOCK_EXTENSIONS_GLOB].sort.each { |f| require f }
+    (@options[:requires] || []).each do |path|
+      resolved = File.expand_path(path, Dir.pwd)
+      abort "human-ruby: -r file not found: #{path}" unless File.exist?(resolved)
+      require resolved
+    end
   end
 
   def prompt_existing_output(path)

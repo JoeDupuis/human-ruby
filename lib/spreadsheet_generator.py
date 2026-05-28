@@ -999,6 +999,8 @@ _CS_NEW_FRAME_ROW_AFTER_IREP = (
 _CS_ACTIVE_ROW = "(MATCH(MAX(CallStack_frame_id), CallStack_frame_id, 0) + CallStack_first_data_row - 1)"
 _STDOUT_NEXT_ROW = "(COUNTA(Stdout_data) + Stdout_first_data_row)"
 _STDIN_NEXT_ROW = "(COUNTA(Stdin_data) + Stdin_first_data_row)"
+_EXTENSION_KIND_NEXT_ROW = "(COUNTA(Extension_kind) + Extension_first_data_row)"
+_EXTENSION_ARGS_NEXT_ROW = "(COUNTA(Extension_args) + Extension_first_data_row)"
 
 NAV_TOKEN_CONFIG = {
     "{{NAV_HEAP_NEXT}}":   ("ObjectHeap", "A", "→ next ObjectHeap row", _HEAP_NEXT_ROW),
@@ -1018,6 +1020,8 @@ NAV_TOKEN_CONFIG = {
     "{{NAV_NEXT_FID}}":    ("CallStack",  "C", "→ NextFrameId counter", "4"),
     "{{NAV_STDOUT_NEXT}}": ("stdout",     "A", "→ next stdout row",     _STDOUT_NEXT_ROW),
     "{{NAV_STDIN_NEXT}}":  ("stdout",     "A", "→ next stdin row",      _STDIN_NEXT_ROW),
+    "{{NAV_EXTENSION_KIND_NEXT}}": ("extension", "A", "→ next extension kind cell", _EXTENSION_KIND_NEXT_ROW),
+    "{{NAV_EXTENSION_ARGS_NEXT}}": ("extension", "B", "→ next extension args cell", _EXTENSION_ARGS_NEXT_ROW),
 }
 
 
@@ -1053,6 +1057,8 @@ def resolve_nav_token(val):
         return '=HYPERLINK("#CallStack_active_data_cells", "→ select ▶ row cells")'
     if val == "{{NAV_EXIT}}":
         return '=HYPERLINK("#Exit_code", "→ exit-code cell")'
+    if val == "{{NAV_CRASH}}":
+        return '=HYPERLINK("#\'Crash\'!A1", "→ Crash sheet")'
     m = HEAP_LAST_RE.match(val)
     if m:
         col = m.group(1)
@@ -2122,7 +2128,113 @@ def build_stdin_sheet(wb, taken_names):
     }
 
 
-def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta=None, stdout_meta=None, stdin_meta=None):
+def build_extension_sheet(wb, taken_names):
+    """Hidden bridge sheet for the extension ABI — only created when the
+    program calls a registered extension (File.read, ENV.fetch, …).
+
+    Four columns, each spanning the whole column to EXCEL_MAX_ROW via the
+    named range so a long program can keep appending past the visible
+    yellow block:
+
+      A  kind       — `Class.method` of the extension being requested.
+      B  args       — pipe-joined arg values (v1 limitation: no `|` in args).
+      C  response   — the CLI watcher writes the result string here.
+      D  error      — the watcher writes an error message here on failure.
+
+    Each extension appends a new row in A/B; the watcher writes the parallel
+    row in C or D. `render_extension`'s response read uses
+    `INDEX(Extension_response, COUNTA(Extension_response))` — same shape as
+    the gets primitive's stdin read.
+    """
+    ws = wb.create_sheet(title=safe_sheet_name("extension", taken_names))
+    ws.sheet_state = "hidden"
+    for col_letter, width in (("A", 24), ("B", 80), ("C", 80), ("D", 80)):
+        ws.column_dimensions[col_letter].width = width
+
+    row = 1
+    style_cell(ws, row, 1, "extension", font=TITLE_FONT)
+    row += 1
+    style_cell(
+        ws, row, 1,
+        "Bridge sheet for the extension ABI. Each row is one extension: "
+        "columns A/B carry the request (kind + args); the CLI watcher "
+        "writes the answer back into C (response) or D (error).",
+        font=ITALIC_FONT, alignment=WRAP_TOP,
+    )
+    row += 1
+    place_back_button(ws, row, end_col=4)
+    row += 1
+
+    headers = [("A", "kind"), ("B", "args"), ("C", "response"), ("D", "error")]
+    for i, (_letter, label) in enumerate(headers, start=1):
+        style_cell(ws, row, i, label, font=SECTION_FONT)
+    row += 1
+    first_data_row = row
+    for r in range(row, row + 12):
+        for col in range(1, 5):
+            style_cell(
+                ws, r, col, "",
+                font=NORMAL_FONT, fill=YELLOW, border=THIN_BORDER, alignment=WRAP_TOP,
+            )
+
+    return {
+        "sheet_name": ws.title,
+        "first_data_row": first_data_row,
+    }
+
+
+def build_crash_sheet(wb, taken_names):
+    """Landing page when a extension handler raises — only created when the
+    program uses extensions.
+
+    The body cell reads the latest Extension_kind / Extension_args /
+    Extension_error row via INDEX(_, COUNTA(Extension_error)) and shows the
+    failing call with its error message. The "Clear the CallStack to
+    stop" button is the user's halt action — same NAV_CS_ACTIVE_CELLS
+    target as a normal end-of-program clear.
+
+    This page is reached via the dynamic error-gate substep in
+    `render_extension`: on success it's a purple skip, on error it's a
+    yellow forward jump to here. Real Ruby `rescue` semantics are
+    deferred to v2; v1 halts.
+    """
+    title = safe_sheet_name("Crash", taken_names)
+    ws = wb.create_sheet(title=title)
+    ws.sheet_view.showGridLines = False
+    ws.column_dimensions["A"].width = 120
+
+    ws.merge_cells("A2:A4")
+    style_cell(
+        ws, 2, 1, "💥 Extension failed",
+        font=Font(name="Arial", bold=True, size=54, color="B71C1C"),
+        alignment=CENTER,
+    )
+    for r in (2, 3, 4):
+        ws.row_dimensions[r].height = 56
+
+    body_formula = (
+        '=IFERROR("The extension " & INDEX(Extension_kind, COUNTA(Extension_error)) '
+        '& "(" & INDEX(Extension_args, COUNTA(Extension_error)) & ") raised: " '
+        '& INDEX(Extension_error, COUNTA(Extension_error)), '
+        '"(no extension error recorded yet)")'
+    )
+    style_cell(
+        ws, 6, 1, body_formula,
+        font=NORMAL_FONT, alignment=WRAP_CENTER,
+    )
+    ws.row_dimensions[6].height = 80
+
+    halt_link = '=HYPERLINK("#CallStack_active_data_cells", "→ Clear the CallStack to stop the program")'
+    style_cell(
+        ws, 8, 1, halt_link,
+        font=BACK_BUTTON_FONT, alignment=CENTER,
+    )
+    ws.row_dimensions[8].height = 32
+
+    return {"sheet_name": title}
+
+
+def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta=None, stdout_meta=None, stdin_meta=None, extension_meta=None):
     vm_sheet = quote_sheet(vmstack_meta["sheet_name"])
     vm_first = vmstack_meta["first_data_row"]
     vm_last = vmstack_meta["last_data_row"]
@@ -2229,6 +2341,20 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
                              f"{si_sheet}!$A${si_first}:$A${EXCEL_MAX_ROW}")
         define_workbook_name(wb, "Stdin_first_data_row",
                              str(si_first))
+
+    if extension_meta:
+        sc_sheet = quote_sheet(extension_meta["sheet_name"])
+        sc_first = extension_meta["first_data_row"]
+        define_workbook_name(wb, "Extension_kind",
+                             f"{sc_sheet}!$A${sc_first}:$A${EXCEL_MAX_ROW}")
+        define_workbook_name(wb, "Extension_args",
+                             f"{sc_sheet}!$B${sc_first}:$B${EXCEL_MAX_ROW}")
+        define_workbook_name(wb, "Extension_response",
+                             f"{sc_sheet}!$C${sc_first}:$C${EXCEL_MAX_ROW}")
+        define_workbook_name(wb, "Extension_error",
+                             f"{sc_sheet}!$D${sc_first}:$D${EXCEL_MAX_ROW}")
+        define_workbook_name(wb, "Extension_first_data_row",
+                             str(sc_first))
 
 
 def define_irep_editable_names(wb, irep_meta_list):
@@ -2413,47 +2539,75 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth):
     return ws
 
 
-def build_done_sheet(wb, taken_names, uses_stdin=False):
+def build_done_sheet(wb, taken_names, uses_stdin=False, uses_extension=False):
     """The end-of-program landing page — and, when the program calls
-    `gets`, also the pause landing page. One sheet, three states driven
-    by formulas reading Exit_code and CallStack_irep:
+    `gets` or a extension, also the pause landing page. One sheet, up to
+    four states driven by formulas reading Exit_code and CallStack_irep:
 
       * Exit_code = "stdin"   → "⏸ Paused for stdin — save & close".
+      * Exit_code = "extension" → "⏸ Paused for extension — save & close".
       * CallStack empty       → "🎉 You're done!".
       * Otherwise (in-between)→ "↩ Continue program" with a link to
                                  Nav_back_active_frame — fires after
                                  the CLI clears Exit_code and the human
                                  reopens to this sheet.
 
-    Without uses_stdin the workbook can never reach the pause or in-between
-    states, so we emit a flat static "You're done!" and skip the
-    formula machinery."""
+    Without uses_stdin/uses_extension the workbook can never reach the
+    pause or in-between states, so we emit a flat static "You're done!"
+    and skip the formula machinery."""
+    needs_pause = uses_stdin or uses_extension
     ws = wb.create_sheet(title=safe_sheet_name("Done", taken_names))
     ws.sheet_view.showGridLines = False
     ws.column_dimensions["A"].width = 120
 
     ws.merge_cells("A2:A4")
-    if uses_stdin:
-        # Title flips between the three states. Excel renders the IF
-        # branches' literal strings — emoji and dashes round-trip fine.
-        title_formula = (
-            '=IF(Exit_code="stdin", "⏸ Paused for stdin", '
-            'IF(COUNTA(CallStack_irep)=0, "🎉 You\'re done!", '
-            '"↩ Continue program"))'
-        )
+    if needs_pause:
+        # Title flips between the states. Excel renders the IF branches'
+        # literal strings — emoji and dashes round-trip fine. We nest
+        # the extension branch only when the program actually has them so
+        # we never reference Exit_code's extension value on a gets-only
+        # workbook (always "" → harmless, but cleaner to omit).
+        if uses_stdin and uses_extension:
+            title_formula = (
+                '=IF(Exit_code="stdin", "⏸ Paused for stdin", '
+                'IF(Exit_code="extension", "⏸ Paused for extension", '
+                'IF(COUNTA(CallStack_irep)=0, "🎉 You\'re done!", '
+                '"↩ Continue program")))'
+            )
+        elif uses_stdin:
+            title_formula = (
+                '=IF(Exit_code="stdin", "⏸ Paused for stdin", '
+                'IF(COUNTA(CallStack_irep)=0, "🎉 You\'re done!", '
+                '"↩ Continue program"))'
+            )
+        else:
+            title_formula = (
+                '=IF(Exit_code="extension", "⏸ Paused for extension", '
+                'IF(COUNTA(CallStack_irep)=0, "🎉 You\'re done!", '
+                '"↩ Continue program"))'
+            )
         style_cell(
             ws, 2, 1, title_formula,
             font=Font(name="Arial", bold=True, size=54, color="2E7D32"),
             alignment=CENTER,
         )
-        # Paint the title orange during the pause, green for done, blue
-        # for the in-between resume state. Each CF rule fires on its
-        # own state's predicate; first match wins.
+        # Paint the title orange during any pause, blue for the
+        # in-between resume state, green for done. Each CF rule fires on
+        # its own state's predicate; first match wins.
         orange_fill = PatternFill(start_color="FFE0B2", end_color="FFE0B2", fill_type="solid")
         blue_fill = PatternFill(start_color="D6E4F0", end_color="D6E4F0", fill_type="solid")
+        pause_predicates = []
+        if uses_stdin:
+            pause_predicates.append('Exit_code="stdin"')
+        if uses_extension:
+            pause_predicates.append('Exit_code="extension"')
+        pause_predicate = (
+            pause_predicates[0] if len(pause_predicates) == 1
+            else f'OR({", ".join(pause_predicates)})'
+        )
         ws.conditional_formatting.add(
             "A2:A4",
-            FormulaRule(formula=['Exit_code="stdin"'], fill=orange_fill,
+            FormulaRule(formula=[pause_predicate], fill=orange_fill,
                         stopIfTrue=True),
         )
         ws.conditional_formatting.add(
@@ -2471,14 +2625,37 @@ def build_done_sheet(wb, taken_names, uses_stdin=False):
         ws.row_dimensions[r].height = 56
 
     ws.merge_cells("A6:A6")
-    if uses_stdin:
-        body_formula = (
-            '=IF(Exit_code="stdin", '
-            '"Save the file (Cmd+S) and close the workbook (Cmd+W). The CLI on your terminal is waiting for a line of input — type your input and press Enter. The workbook will reopen automatically with the value filled in.", '
-            'IF(COUNTA(CallStack_irep)=0, '
-            '"You just ran an entire Ruby program by hand, one step at a time. There\'s nothing left to do — take a bow!", '
-            '"The CLI wrote your input back into the workbook. Click below to continue executing the program."))'
+    if needs_pause:
+        done_branch = (
+            '"You just ran an entire Ruby program by hand, one step at a '
+            'time. There\'s nothing left to do — take a bow!"'
         )
+        continue_branch = (
+            '"The CLI wrote the answer back into the workbook. Click below '
+            'to continue executing the program."'
+        )
+        stdin_body = (
+            '"Save the file (Cmd+S) and close the workbook (Cmd+W). The CLI on your terminal is waiting for a line of input — type your input and press Enter. The workbook will reopen automatically with the value filled in."'
+        )
+        extension_body = (
+            '"Save the file (Cmd+S) and close the workbook (Cmd+W). The CLI is running the extension and will write the result back before reopening."'
+        )
+        if uses_stdin and uses_extension:
+            body_formula = (
+                f'=IF(Exit_code="stdin", {stdin_body}, '
+                f'IF(Exit_code="extension", {extension_body}, '
+                f'IF(COUNTA(CallStack_irep)=0, {done_branch}, {continue_branch})))'
+            )
+        elif uses_stdin:
+            body_formula = (
+                f'=IF(Exit_code="stdin", {stdin_body}, '
+                f'IF(COUNTA(CallStack_irep)=0, {done_branch}, {continue_branch}))'
+            )
+        else:
+            body_formula = (
+                f'=IF(Exit_code="extension", {extension_body}, '
+                f'IF(COUNTA(CallStack_irep)=0, {done_branch}, {continue_branch}))'
+            )
         style_cell(
             ws, 6, 1, body_formula,
             font=NORMAL_FONT, alignment=WRAP_CENTER,
@@ -2494,11 +2671,21 @@ def build_done_sheet(wb, taken_names, uses_stdin=False):
         ws.row_dimensions[6].height = 32
 
     # Continue link — only visible in the in-between state (after CLI
-    # writes stdin and clears Exit_code, but before the user finishes
-    # the program). Otherwise the cell renders as "" so nothing to click.
-    if uses_stdin:
+    # writes the answer and clears Exit_code, but before the user
+    # finishes the program). Otherwise the cell renders as "" so
+    # nothing to click.
+    if needs_pause:
+        not_paused_predicates = []
+        if uses_stdin:
+            not_paused_predicates.append('Exit_code<>"stdin"')
+        if uses_extension:
+            not_paused_predicates.append('Exit_code<>"extension"')
+        not_paused = (
+            not_paused_predicates[0] if len(not_paused_predicates) == 1
+            else f'AND({", ".join(not_paused_predicates)})'
+        )
         continue_formula = (
-            '=IF(AND(Exit_code<>"stdin", COUNTA(CallStack_irep)>0), '
+            f'=IF(AND({not_paused}, COUNTA(CallStack_irep)>0), '
             'HYPERLINK("#Nav_back_active_frame", "→ Continue to the next step"), '
             '"")'
         )
@@ -2706,19 +2893,24 @@ def main():
         build_symbol_pool_sheet(wb, taken_names, data["frames"])
 
     uses_stdin = bool(scan.get("uses_stdin"))
+    uses_extension = bool(scan.get("uses_extension"))
     stdout_meta = build_stdout_sheet(
         wb, taken_names, data.get("inputs") or [])
     stdin_meta = build_stdin_sheet(wb, taken_names) if uses_stdin else None
-    # The Done sheet doubles as the Paused landing page when uses_stdin —
-    # its title/body/Continue cells flip via formulas reading Exit_code
-    # and the CallStack. Nav_paused therefore aliases to the same sheet;
-    # the back-button's Exit_code="stdin" branch lands on Done's paused
-    # content, and the in-between (post-CLI-write) state shows a
-    # Continue link there for the human to pick up the program.
-    done_sheet_name = build_done_sheet(wb, taken_names, uses_stdin=uses_stdin)
+    extension_meta = build_extension_sheet(wb, taken_names) if uses_extension else None
+    # The Done sheet doubles as the Paused landing page when uses_stdin or
+    # uses_extension — its title/body/Continue cells flip via formulas
+    # reading Exit_code and the CallStack. Nav_paused therefore aliases
+    # to the same sheet; the back-button's Exit_code branches land on
+    # Done's paused content, and the in-between (post-CLI-write) state
+    # shows a Continue link there for the human to pick up the program.
+    done_sheet_name = build_done_sheet(
+        wb, taken_names, uses_stdin=uses_stdin, uses_extension=uses_extension)
+    if uses_extension:
+        build_crash_sheet(wb, taken_names)
     build_prep_sheet(wb, taken_names)
 
-    define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta, stdout_meta, stdin_meta)
+    define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta, stdout_meta, stdin_meta, extension_meta)
     define_irep_editable_names(wb, irep_meta_list)
     define_irep_nav_names(wb, irep_meta_list)
     define_nav_back_active_frame(wb)

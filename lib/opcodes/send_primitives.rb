@@ -1,5 +1,6 @@
 require_relative "arith_ops"
 require_relative "range_slice"
+require_relative "../human_ruby/extensions"
 
 module Opcodes
   module SendPrimitives
@@ -51,12 +52,35 @@ module Opcodes
       "detect" => :render_find
     }.freeze
 
-    def primitive_phrase(sym, dest:, receiver_phrase:, arity:, receiver_reg: nil, with_block: false)
+    def primitive_phrase(sym, dest:, receiver_phrase:, arity:, receiver_reg: nil, receiver_class: nil, with_block: false)
       key = sym.to_s.sub(/^:/, "")
+      if !with_block && receiver_class
+        entry = HumanRuby::Extensions.lookup(
+          receiver_class: receiver_class,
+          method: key.to_sym,
+          arity: arity[0]
+        )
+        return render_extension(entry, dest: dest) if entry
+      end
       table = with_block ? ITERATION_PRIMITIVES : PRIMITIVES
       name = table[key]
       return nil unless name
       __send__(name, dest: dest, receiver_phrase: receiver_phrase, arity: arity, receiver_reg: receiver_reg)
+    end
+
+    # Receiver-class lookbehind for extension dispatch. Returns the class
+    # name (e.g. "File") when the most recent writer to `reg` was a
+    # GETCONST/GETMCNST loading a constant; nil otherwise. Used by SEND
+    # and SEND0 to ask `Extensions.lookup` whether this call site should
+    # become a registered extension instead of the normal SEND ritual.
+    # v1 limitation: only the *immediate* class-load is recognized.
+    # Aliases like `f = File; f.read(...)` go through the normal send
+    # ritual because there is no in-scope GETCONST writing R[a].
+    def const_class_for_receiver(reg)
+      writer = previous_writer_of(reg)
+      return nil unless writer
+      return nil unless %w[GETCONST GETMCNST].include?(writer[:op])
+      writer[:args][1].to_s.sub(/^:/, "")
     end
 
     private
@@ -144,6 +168,80 @@ module Opcodes
     # column" and implicit-intersects to the formula's row, returning 0 from
     # an empty cell instead of "". Guarding on COUNTA=0 keeps the empty
     # case displaying "" as the user expects.
+    # Registered-extension dispatch — the human-ruby analog of mruby's
+    # C-extension API. Emits five substeps that mirror the `gets`
+    # pause/resume shape but talk to a registry of arbitrary Ruby
+    # handlers (lib/extensions/*.rb) instead of stdin.
+    #
+    #   1. Write the extension kind ("File.read") into the next empty
+    #      Extension_kind cell.
+    #   2. Write the joined args into the next empty Extension_args cell.
+    #   3. Paste the `extension` sentinel into Exit_code; save and CLOSE.
+    #      The watcher reads the latest kind/args row, dispatches to the
+    #      handler, writes the result into Extension_response (or the
+    #      message into Extension_error on failure), clears Exit_code,
+    #      reopens.
+    #   4. Dynamic error gate. The description and link are formulas
+    #      that flip based on whether the watcher wrote into
+    #      Extension_error: on success the row reads "No extension error —
+    #      continue ↓" with no link; on failure it reads "Extension
+    #      failed — open the Crash sheet" with a link to the Crash
+    #      sheet. The user follows the link, lands on Crash, clicks
+    #      "Clear the CallStack to stop the program" and the program
+    #      halts. v1 has no real `rescue` semantics — defer to v2.
+    #   5. After reopen, set R[dest] to the response value, with type
+    #      coercion driven by `entry.returns` (:string / :integer /
+    #      :boolean / :nil).
+    #
+    # Revisit caveat: each formula uses COUNTA(Extension_kind) to locate
+    # "this extension's row". The kind column grows by one per extension,
+    # so COUNTA always points at the LATEST row. Re-walking an earlier
+    # extension's step 5 will read the newest row's response — same
+    # visual rewind as `render_gets` and acceptable for v1.
+    def render_extension(entry, dest:)
+      dest_n = dest.sub(/^R/, "").to_i
+      args_formula = build_extension_args_formula(entry.arity, dest_n)
+      kind_text = entry.kind.gsub('"', '""')
+
+      has_error_expr = %{IFERROR(INDEX(Extension_error, COUNTA(Extension_kind)), "")<>""}
+      error_desc_branch = %{"4. `#{kind_text}` failed — open the Crash sheet to read the error and halt the program."}
+      ok_desc_branch    = %{"4. No extension error — continue to the next step ↓."}
+      gate_desc = %{=IF(#{has_error_expr},#{error_desc_branch},#{ok_desc_branch})}
+      gate_link = %{=IF(#{has_error_expr},HYPERLINK("#'Crash'!A1","→ Crash sheet"),"")}
+
+      response_expr = build_extension_response_formula(entry.returns)
+
+      [
+        %{1. On the `extension` sheet, write the kind into the next empty cell (column A):\t#{entry.kind}\t{{NAV_EXTENSION_KIND_NEXT}}},
+        %{2. On the `extension` sheet, write the args into the next empty cell (column B):\t#{args_formula}\t{{NAV_EXTENSION_ARGS_NEXT}}},
+        %{3. Pause for extension — paste the sentinel below into the Exit code cell, then save and CLOSE the workbook. The CLI will run `#{entry.kind}` and write the result back before reopening.\textension\t{{NAV_EXIT}}},
+        %{#{gate_desc}\t\t#{gate_link}},
+        %{5. Set #{dest} to:\t#{response_expr}\t{{NAV_REG:#{dest}}}}
+      ].join("\n")
+    end
+
+    def build_extension_args_formula(arity, dest_n)
+      case arity
+      when 0
+        '""'
+      when 1
+        "=Editable_R#{dest_n + 1}"
+      else
+        pieces = (1..arity).map { |i| "Editable_R#{dest_n + i}" }
+        "=" + pieces.join(' & "|" & ')
+      end
+    end
+
+    def build_extension_response_formula(returns)
+      latest = "INDEX(Extension_response, COUNTA(Extension_kind))"
+      case returns
+      when :integer then %{=IFERROR(VALUE(#{latest}), 0)}
+      when :boolean then %{=#{latest}="true"}
+      when :nil     then '=""'
+      else               %{=IF(COUNTA(Extension_response)=0, "", #{latest})}
+      end
+    end
+
     def render_gets(dest:, arity:, **)
       [
         "Pause for stdin — paste the sentinel below into the Exit code cell, then save and CLOSE the workbook. The CLI will prompt you for a line on the terminal and write it back here before reopening.\tstdin\t{{NAV_EXIT}}",

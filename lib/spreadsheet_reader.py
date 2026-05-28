@@ -98,6 +98,44 @@ def explicit_exit_code(wb):
     return raw[0] if raw else None
 
 
+def latest_extension_request(wb):
+    """Return the latest (kind, args) pair from the Extension sheet —
+    i.e. the request the watcher needs to dispatch right now. Returns
+    `{"kind": <str>, "args": <str>}` or None if the workbook has no
+    Extension sheet or no requests yet. `args` is the raw pipe-joined
+    string; the watcher splits it."""
+    from openpyxl.utils import range_boundaries
+
+    if "Extension_kind" not in wb.defined_names:
+        return None
+    dn_k = wb.defined_names["Extension_kind"]
+    dn_a = wb.defined_names["Extension_args"]
+    k_dests = list(dn_k.destinations)
+    a_dests = list(dn_a.destinations)
+    if not k_dests or not a_dests:
+        return None
+    ks, kc = k_dests[0]
+    as_, ac = a_dests[0]
+    kws = wb[ks]
+    aws = wb[as_]
+    k_min_col, k_min_row, _, _ = range_boundaries(kc.replace("$", ""))
+    a_min_col, a_min_row, _, _ = range_boundaries(ac.replace("$", ""))
+    last_kind = None
+    last_args = None
+    last_row = None
+    for r in range(k_min_row, kws.max_row + 1):
+        v = kws.cell(row=r, column=k_min_col).value
+        if v not in (None, ""):
+            last_kind = v
+            last_row = r
+    if last_kind is None or last_row is None:
+        return None
+    a_row = a_min_row + (last_row - k_min_row)
+    val = aws.cell(row=a_row, column=a_min_col).value
+    last_args = "" if val is None else str(val)
+    return {"kind": str(last_kind), "args": last_args}
+
+
 def main():
     payload = json.load(sys.stdin)
     path = payload["path"]
@@ -110,10 +148,11 @@ def main():
         lines = collect_stdout(wb)
         done = callstack_empty(wb)
         exit_code = explicit_exit_code(wb)
+        extension = latest_extension_request(wb)
     finally:
         wb.close()
     json.dump({"ok": True, "stdout": lines, "done": done,
-               "exit_code": exit_code}, sys.stdout)
+               "exit_code": exit_code, "extension": extension}, sys.stdout)
 
 
 if __name__ == "__main__":

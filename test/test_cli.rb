@@ -886,4 +886,44 @@ class TestCLI < Minitest::Test
     FileUtils.rm_f(no_raw_path)
     File.delete(verify_script) if verify_script && File.exist?(verify_script)
   end
+
+  def test_compile_with_require_loads_extension_and_builds_extension_sheet
+    ext = File.join(@tmp_dir, "ext.rb")
+    File.write(ext, <<~RUBY)
+      require "human_ruby/extensions"
+      HumanRuby::Extensions.register(
+        receiver: "ENV", method: :fetch, arity: 1
+      ) { |args| ENV.fetch(args[0], "") }
+    RUBY
+
+    source = write_source('puts ENV.fetch("PATH")')
+    out_path = File.join(@tmp_dir, "with_require.xlsx")
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path, "-r", ext)
+    assert status.success?, "CLI failed: #{output}"
+    assert_valid_xlsx(out_path, contains: ["extension", "Extension_kind", "Crash"])
+  ensure
+    File.delete(source) if source && File.exist?(source)
+    FileUtils.rm_f(out_path)
+  end
+
+  def test_compile_with_require_aborts_when_file_missing
+    source = write_source("puts 1")
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-r",
+                                     File.join(@tmp_dir, "definitely_not_here.rb"))
+    refute status.success?
+    assert_match(/file not found/i, output)
+  ensure
+    File.delete(source) if source && File.exist?(source)
+  end
+
+  def test_compile_loads_stock_file_read_extension_into_workbook
+    source = write_source('puts File.read("./Gemfile")')
+    out_path = File.join(@tmp_dir, "stock_extension.xlsx")
+    output, status = Open3.capture2e("ruby", BIN, "compile", source, "-o", out_path)
+    assert status.success?, "CLI failed: #{output}"
+    assert_valid_xlsx(out_path, contains: ["extension", "Extension_kind", "Crash", "File.read"])
+  ensure
+    File.delete(source) if source && File.exist?(source)
+    FileUtils.rm_f(out_path)
+  end
 end

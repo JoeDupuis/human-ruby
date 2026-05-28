@@ -70,6 +70,32 @@ module Opcodes
       @context[:previous_instruction]
     end
 
+    def instructions
+      @context[:instructions] || []
+    end
+
+    def instruction_index
+      @context[:instruction_index]
+    end
+
+    # Walk back through the instruction stream from the current index and
+    # return the most recent instruction that wrote to `reg` (or nil if
+    # none did, or if the context didn't thread the full instruction
+    # list). Used by the extension-dispatch lookbehind so an intervening
+    # arg load (e.g. `STRING R3` between `GETCONST R2 :File` and
+    # `SEND R2 :read`) doesn't break the receiver-class detection.
+    def previous_writer_of(reg)
+      idx = instruction_index
+      return nil unless idx && idx > 0
+      reg_s = reg.to_s
+      (idx - 1).downto(0) do |k|
+        inst = instructions[k]
+        dest = inst && inst[:args] && inst[:args][0]
+        return inst if dest.to_s == reg_s
+      end
+      nil
+    end
+
     # Returns a lambda that produces a reference to Editable_R<n> that is
     # safe to embed in a formula which may be pasted to another sheet.
     # Editable_R<n> is sheet-scoped to its irep sheet — without a sheet

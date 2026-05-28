@@ -1,6 +1,7 @@
 require "set"
 require_relative "opcodes/base"
 require_relative "bytecode_parser"
+require_relative "human_ruby/extensions"
 Dir[File.join(__dir__, "opcodes", "*.rb")].each { |f| require f unless f.end_with?("base.rb") }
 
 class VmGenerator
@@ -89,10 +90,11 @@ class VmGenerator
     uses_hashes = false
     uses_argv = false
     uses_stdin = false
+    uses_extension = false
 
     @frames.each do |frame|
       max_nregs = frame[:nregs] if frame[:nregs] > max_nregs
-      frame[:steps].each do |s|
+      frame[:steps].each_with_index do |s, i|
         op = s[:op]
         uses_heap ||= HEAP_OPS.include?(op)
         uses_strings ||= STRING_OPS.include?(op)
@@ -102,6 +104,7 @@ class VmGenerator
         if SEND_OPS.include?(op)
           method = s[:signature].to_s.split(/\s+/)[2]
           uses_stdin = true if method == ":gets"
+          uses_extension ||= matches_registered_extension?(frame[:steps], i)
         end
 
         case op
@@ -131,8 +134,41 @@ class VmGenerator
       uses_arrays: uses_arrays,
       uses_hashes: uses_hashes,
       uses_argv: uses_argv,
-      uses_stdin: uses_stdin
+      uses_stdin: uses_stdin,
+      uses_extension: uses_extension
     }
+  end
+
+  # True when the SEND-family step at `steps[i]` would dispatch to a
+  # registered extension — i.e. the most recent prior step that *wrote*
+  # the SEND's receiver register was a GETCONST/GETMCNST loading a
+  # class-name constant, and the (Class, method, arity) tuple matches an
+  # entry in HumanRuby::Extensions. Mirrors the receiver-class lookbehind
+  # that `render_extension` uses at render time so the Extension sheet is
+  # only built when at least one call site will actually emit a extension
+  # ritual. Walks past intervening arg loads (e.g. STRING R3) because
+  # those don't clobber the receiver register.
+  def matches_registered_extension?(steps, i)
+    return false if i.zero?
+    send_parts = steps[i][:signature].to_s.split(/\s+/)
+    send_dest = send_parts[1]
+    method_sym = send_parts[2]
+    arity_str = send_parts[3]
+    return false unless send_dest && method_sym && arity_str
+    method_name = method_sym.to_s.sub(/^:/, "").to_sym
+    arity = arity_str.sub(/^n=/, "").split("|").first
+    return false unless arity =~ /\A\d+\z/
+    arity_n = arity.to_i
+
+    (i - 1).downto(0) do |k|
+      prev = steps[k]
+      prev_parts = prev[:signature].to_s.split(/\s+/)
+      next unless prev_parts[1] == send_dest
+      return false unless %w[GETCONST GETMCNST].include?(prev[:op])
+      const_name = prev_parts[2].to_s.sub(/^:/, "")
+      return !HumanRuby::Extensions.lookup(receiver_class: const_name, method: method_name, arity: arity_n).nil?
+    end
+    false
   end
 
 
@@ -232,6 +268,8 @@ class VmGenerator
           pool: irep[:pools],
           captured_slots: captured_slots,
           previous_instruction: i > 0 ? irep[:instructions][i - 1] : nil,
+          instructions: irep[:instructions],
+          instruction_index: i,
           scan: nil
         }
         handler = handler_class.new(inst, context)
@@ -251,7 +289,7 @@ class VmGenerator
       }
       display_num += 1
 
-      if frame_changing?(inst, prev: i > 0 ? instructions[i - 1] : nil)
+      if frame_changing?(inst, prev: i > 0 ? instructions[i - 1] : nil, instructions: instructions, index: i)
         dest = inst[:args] && inst[:args][0]
         steps << {
           num: display_num,
@@ -278,16 +316,46 @@ class VmGenerator
     instructions.each_with_index do |inst, i|
       map[inst[:addr]] = num
       num += 1
-      num += 1 if frame_changing?(inst, prev: i > 0 ? instructions[i - 1] : nil)
+      num += 1 if frame_changing?(inst, prev: i > 0 ? instructions[i - 1] : nil, instructions: instructions, index: i)
     end
     map
   end
 
-  def frame_changing?(inst, prev: nil)
+  def frame_changing?(inst, prev: nil, instructions: nil, index: nil)
     return true if inst[:op] == "BLKCALL"
     return true if getidx_range_slice?(inst, prev)
     return true if send_aref_range_slice?(inst, prev)
+    return false if dispatches_to_registered_extension?(inst, instructions, index)
     frame_changing_send?(inst)
+  end
+
+  # Extensions dispatched via the registry are *inlined* — `render_extension`
+  # emits substeps that pause + read back, but no real frame is pushed
+  # on CallStack/VMStack. So the standard "RESUME after RETURN" sync
+  # would overwrite R[dest] with the stale VMStack value. Skip the
+  # frame-change for any SEND-family op whose receiver register's most
+  # recent writer is a GETCONST/GETMCNST whose constant + (method, arity)
+  # tuple is registered in HumanRuby::Extensions. Mirrors the renderer's
+  # lookbehind in `SendPrimitives#const_class_for_receiver`.
+  def dispatches_to_registered_extension?(inst, instructions, index)
+    return false unless instructions && index && SEND_OPS.include?(inst[:op])
+    method_arg = inst[:args] && inst[:args][1]
+    return false unless method_arg
+    method_name = method_arg.to_s.sub(/^:/, "").to_sym
+    arity_arg = inst[:args] && inst[:args][2]
+    arity_str = arity_arg.to_s.sub(/^n=/, "").split("|").first
+    return false unless arity_str =~ /\A\d+\z/
+    arity_n = arity_str.to_i
+    recv_reg = inst[:args][0].to_s
+    (index - 1).downto(0) do |k|
+      prev_inst = instructions[k]
+      prev_dest = prev_inst[:args] && prev_inst[:args][0]
+      next unless prev_dest.to_s == recv_reg
+      return false unless %w[GETCONST GETMCNST].include?(prev_inst[:op])
+      const_name = prev_inst[:args][1].to_s.sub(/^:/, "")
+      return !HumanRuby::Extensions.lookup(receiver_class: const_name, method: method_name, arity: arity_n).nil?
+    end
+    false
   end
 
   RANGE_BUILDERS = %w[RANGE_INC RANGE_EXC].freeze
