@@ -9,6 +9,10 @@ todo.md
 .codex/config.toml
 .claude/
 
+# Generated workbooks (keep the recalc baseline)
+*.xlsx
+!docs/v1_baseline.xlsx
+
 # Devenv
 /.direnv
 /.envrc
