@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What --mturk does behind the scenes</title>
+<style>
+  :root{
+    --ink:#1d2330; --muted:#6b7280; --line:#d8dee9; --bg:#f6f8fb; --card:#fff;
+    --blue:#3b6ea5; --green:#2e8b6b; --purple:#6b4ea5; --amber:#b9881f;
+    --blue-l:#e7eef7; --green-l:#e6f5ee; --purple-l:#efeaf7; --ink-l:#eceff3;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:1040px;margin:0 auto;padding:36px 24px 80px}
+  h1{font-size:27px;margin:0 0 4px}
+  .sub{color:var(--muted);margin:0 0 20px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;overflow-x:auto}
+  code{font-family:"SF Mono",ui-monospace,Menlo,monospace}
+  .legend{display:flex;gap:18px;flex-wrap:wrap;margin:14px 2px 0;font-size:13px;color:var(--muted)}
+  .legend b{font-weight:600}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:3px;vertical-align:middle;margin-right:5px}
+
+  .poll{margin-top:26px;border-left:5px solid var(--amber);background:#fffdf3;border-radius:0 12px 12px 0;padding:16px 20px}
+  .poll h2{margin:0 0 8px;font-size:18px}
+  .poll p{margin:6px 0}
+  .pill{display:inline-block;background:var(--amber);color:#fff;font-size:12px;font-weight:700;border-radius:999px;padding:2px 9px}
+
+  .recap{margin-top:26px;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .recap .b{border:1px solid var(--line);border-radius:11px;padding:12px 14px;background:#fff}
+  .recap .b h3{margin:0 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+  .recap .b p{margin:0;font-size:14px}
+  @media(max-width:720px){.recap{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>What <code>--mturk</code> does behind the scenes</h1>
+  <p class="sub">One run of <code>human-ruby run hi.rb --mturk</code> — the exact order, and the one place we poll.</p>
+
+  <div class="card">
+  <svg viewBox="0 0 980 610" width="100%" role="img" aria-label="Sequence diagram of the MTurk run">
+    <defs>
+      <marker id="ah" markerWidth="10" markerHeight="10" refX="7.5" refY="3" orient="auto">
+        <path d="M0,0 L7.5,3 L0,6 z" fill="#5b6677"/>
+      </marker>
+      <marker id="ahp" markerWidth="10" markerHeight="10" refX="7.5" refY="3" orient="auto">
+        <path d="M0,0 L7.5,3 L0,6 z" fill="#6b4ea5"/>
+      </marker>
+    </defs>
+
+    <!-- actor headers -->
+    <g font-size="13" font-weight="700" text-anchor="middle">
+      <rect x="35"  y="22" width="150" height="42" rx="9" fill="#eceff3" stroke="#1d2330"/>
+      <text x="110" y="42" fill="#1d2330">CLI (host)</text>
+      <text x="110" y="57" fill="#6b7280" font-weight="400" font-size="11">mturk_runner</text>
+
+      <rect x="305" y="22" width="150" height="42" rx="9" fill="#e7eef7" stroke="#3b6ea5"/>
+      <text x="380" y="42" fill="#3b6ea5">Graph / OneDrive</text>
+      <text x="380" y="57" fill="#6b7280" font-weight="400" font-size="11">the sheet lives here</text>
+
+      <rect x="565" y="22" width="150" height="42" rx="9" fill="#e6f5ee" stroke="#2e8b6b"/>
+      <text x="640" y="42" fill="#2e8b6b">Mechanical Turk</text>
+      <text x="640" y="57" fill="#6b7280" font-weight="400" font-size="11">Sandbox</text>
+
+      <rect x="805" y="22" width="150" height="42" rx="9" fill="#efeaf7" stroke="#6b4ea5"/>
+      <text x="880" y="42" fill="#6b4ea5">Worker (human)</text>
+      <text x="880" y="57" fill="#6b7280" font-weight="400" font-size="11">you, this time</text>
+    </g>
+
+    <!-- lifelines -->
+    <g stroke-dasharray="3 4" stroke="#c2c9d6">
+      <line x1="110" y1="64" x2="110" y2="600"/>
+      <line x1="380" y1="64" x2="380" y2="600"/>
+      <line x1="640" y1="64" x2="640" y2="600"/>
+      <line x1="880" y1="64" x2="880" y2="600"/>
+    </g>
+
+    <!-- poll band -->
+    <rect x="64" y="232" width="872" height="118" rx="10" fill="#fffaf0" stroke="#b9881f" stroke-dasharray="5 4"/>
+    <text x="78" y="250" font-size="12" font-weight="800" fill="#b9881f">⟳ POLL LOOP — every 5s until the worker submits (the only waiting/polling)</text>
+
+    <!-- number gutter -->
+    <g font-size="11" font-weight="700" fill="#fff" text-anchor="middle">
+      <g><circle cx="22" cy="92"  r="11" fill="#5b6677"/><text x="22" y="96">1</text></g>
+      <g><circle cx="22" cy="132" r="11" fill="#5b6677"/><text x="22" y="136">2</text></g>
+      <g><circle cx="22" cy="170" r="11" fill="#5b6677"/><text x="22" y="174">3</text></g>
+      <g><circle cx="22" cy="208" r="11" fill="#5b6677"/><text x="22" y="212">4</text></g>
+      <g><circle cx="22" cy="284" r="11" fill="#b9881f"/><text x="22" y="288">5</text></g>
+      <g><circle cx="22" cy="316" r="11" fill="#6b4ea5"/><text x="22" y="320">6</text></g>
+      <g><circle cx="22" cy="340" r="11" fill="#6b4ea5"/><text x="22" y="344">7</text></g>
+      <g><circle cx="22" cy="390" r="11" fill="#5b6677"/><text x="22" y="394">8</text></g>
+      <g><circle cx="22" cy="426" r="11" fill="#5b6677"/><text x="22" y="430">9</text></g>
+      <g><circle cx="22" cy="462" r="11" fill="#5b6677"/><text x="22" y="466">10</text></g>
+      <g><circle cx="22" cy="500" r="11" fill="#5b6677"/><text x="22" y="504">11</text></g>
+      <g><circle cx="22" cy="534" r="11" fill="#5b6677"/><text x="22" y="538">12</text></g>
+      <g><circle cx="22" cy="572" r="11" fill="#5b6677"/><text x="22" y="576">13</text></g>
+    </g>
+
+    <!-- step labels + arrows -->
+    <g font-size="12.5" fill="#1d2330">
+      <!-- 1 self compile -->
+      <rect x="46" y="80" width="128" height="24" rx="6" fill="#eceff3" stroke="#9aa3b2"/>
+      <text x="110" y="96" text-anchor="middle">compile .rb → .xlsx</text>
+
+      <!-- 2 upload -->
+      <text x="245" y="126" text-anchor="middle">upload xlsx → item_id</text>
+      <line x1="110" y1="132" x2="378" y2="132" stroke="#5b6677" stroke-width="2" marker-end="url(#ah)"/>
+
+      <!-- 3 create link -->
+      <text x="245" y="164" text-anchor="middle">create anonymous edit link → URL</text>
+      <line x1="110" y1="170" x2="378" y2="170" stroke="#5b6677" stroke-width="2" marker-end="url(#ah)"/>
+
+      <!-- 4 create HIT -->
+      <text x="375" y="202" text-anchor="middle">create HIT (HTMLQuestion embeds the URL) → hit_id</text>
+      <line x1="110" y1="208" x2="638" y2="208" stroke="#5b6677" stroke-width="2" marker-end="url(#ah)"/>
+
+      <!-- 5 poll -->
+      <text x="375" y="278" text-anchor="middle" fill="#8a6a1a">list assignments — “submitted yet?”</text>
+      <line x1="110" y1="284" x2="638" y2="284" stroke="#b9881f" stroke-width="2" marker-end="url(#ah)"/>
+
+      <!-- 6 worker edits -->
+      <text x="630" y="310" text-anchor="middle" fill="#6b4ea5">edits the sheet in Excel-for-web (meanwhile)</text>
+      <line x1="878" y1="316" x2="382" y2="316" stroke="#6b4ea5" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#ahp)"/>
+
+      <!-- 7 worker submit -->
+      <text x="760" y="334" text-anchor="middle" fill="#6b4ea5">submit HIT</text>
+      <line x1="878" y1="340" x2="642" y2="340" stroke="#6b4ea5" stroke-width="2" marker-end="url(#ahp)"/>
+
+      <!-- 8 revoke -->
+      <text x="245" y="384" text-anchor="middle">revoke link (lock — no live session)</text>
+      <line x1="110" y1="390" x2="378" y2="390" stroke="#5b6677" stroke-width="2" marker-end="url(#ah)"/>
+
+      <!-- 9 approve -->
+      <text x="375" y="420" text-anchor="middle">approve assignment</text>
+      <line x1="110" y1="426" x2="638" y2="426" stroke="#5b6677" stroke-width="2" marker-end="url(#ah)"/>
+
+      <!-- 10 download -->
+      <text x="245" y="456" text-anchor="middle">download sheet — read ONCE (not polled)</text>
+      <line x1="110" y1="462" x2="378" y2="462" stroke="#5b6677" stroke-width="2" marker-end="url(#ah)"/>
+
+      <!-- 11 self reader -->
+      <rect x="34" y="488" width="152" height="24" rx="6" fill="#eceff3" stroke="#9aa3b2"/>
+      <text x="110" y="504" text-anchor="middle">reader.py → {stdout, done, exit}</text>
+
+      <!-- 12 self stream -->
+      <rect x="40" y="522" width="140" height="24" rx="6" fill="#e6f5ee" stroke="#2e8b6b"/>
+      <text x="110" y="538" text-anchor="middle">print “hello from a turk”</text>
+
+      <!-- 13 branch -->
+      <rect x="20" y="560" width="180" height="24" rx="6" fill="#fff6e0" stroke="#b9881f"/>
+      <text x="110" y="576" text-anchor="middle" font-size="11.5">done → exit 0   |   pause → write + loop ↑</text>
+    </g>
+  </svg>
+  </div>
+
+  <div class="legend">
+    <span><span class="dot" style="background:#1d2330"></span><b>CLI</b> drives everything</span>
+    <span><span class="dot" style="background:#3b6ea5"></span><b>Graph/OneDrive</b> stores the sheet</span>
+    <span><span class="dot" style="background:#2e8b6b"></span><b>MTurk</b> sources the human</span>
+    <span><span class="dot" style="background:#6b4ea5"></span><b>Worker</b> does the steps</span>
+  </div>
+
+  <div class="poll">
+    <h2>Do we poll? <span class="pill">yes — exactly one loop</span></h2>
+    <p><b>The only polling is step 5:</b> the CLI asks MTurk <code>list_assignments</code> every <b>5 seconds</b> — “has the worker submitted yet?” — and blocks there until they do. That's the whole wait.</p>
+    <p><b>We do <i>not</i> poll the sheet.</b> The sheet is downloaded and read <b>once per segment</b> (step 10), triggered <i>by</i> the submission — event-driven, not a loop. Contrast with local manual mode, which polls the file's mtime every 0.5s; MTurk mode polls the <i>HIT</i> instead.</p>
+    <p>Because a pause <i>is</i> a task boundary, there's no live writing and no continuous file-watching — we only touch the sheet at the boundaries (read after submit; write the response before the next HIT).</p>
+  </div>
+
+  <div class="recap">
+    <div class="b"><h3>Once, up front</h3><p>compile → upload → (steps 1–2). The xlsx now lives in OneDrive.</p></div>
+    <div class="b"><h3>Per segment (repeats)</h3><p>link → post HIT → <b>poll for submit</b> → revoke → approve → read once → stream → branch (steps 3–13).</p></div>
+    <div class="b"><h3>hello.rb = one segment</h3><p>No <code>gets</code>/extension pauses, so the loop ran once and hit <b>done</b> → exit 0.</p></div>
+    <div class="b"><h3>A program with a pause</h3><p>At a <code>stdin</code>/extension stop, step 13 writes the response into the now-idle sheet and loops to a fresh HIT — same diagram again.</p></div>
+  </div>
+</div>
+</body>
+</html>

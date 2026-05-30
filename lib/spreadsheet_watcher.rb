@@ -1,28 +1,22 @@
 require "json"
 require "open3"
 require_relative "human_ruby/extensions"
+require_relative "sheet_store"
+require_relative "pause_handler"
+require_relative "vm_sentinels"
 
 class SpreadsheetWatcher
-  READER_SCRIPT = File.join(File.expand_path("..", __FILE__), "spreadsheet_reader.py")
-  WRITER_SCRIPT = File.join(File.expand_path("..", __FILE__), "spreadsheet_writer.py")
-  EXTENSION_WRITER_SCRIPT = File.join(File.expand_path("..", __FILE__), "extension_response_writer.py")
-  POLL_INTERVAL = 0.5
-  # Sentinel the `gets` primitive writes into Exit_code to pause the
-  # program for terminal stdin. MRI's `exit "stdin"` raises TypeError
-  # (no implicit String→Integer), so a numeric string is the only thing
-  # a correct Ruby program can ever land in Exit_code via `exit N` — any
-  # non-numeric value is unambiguously a watcher sentinel.
-  STDIN_REQUEST = "stdin".freeze
-  # Sibling sentinel for the registered-extension dispatcher. Same safety
-  # argument as STDIN_REQUEST — `exit "extension"` raises TypeError in
-  # MRI, so the literal can only land in Exit_code via the extension
-  # primitive's render path.
-  EXTENSION_REQUEST = "extension".freeze
+  include HumanRuby::VmSentinels
 
-  def initialize(path, out: $stdout, err: $stderr, stdin: $stdin,
+  READER_SCRIPT = File.join(File.expand_path("..", __FILE__), "spreadsheet_reader.py")
+  POLL_INTERVAL = 0.5
+
+  def initialize(path = nil, store: nil, out: $stdout, err: $stderr, stdin: $stdin,
                  reopen_on_stdin: true, verbose: false,
                  poll_interval: POLL_INTERVAL)
-    @path = path
+    raise ArgumentError, "SpreadsheetWatcher requires a path or store:" if store.nil? && path.nil?
+    @store = store || HumanRuby::LocalStore.new(path)
+    @path = @store.path
     @out = out
     @err = err
     @stdin_io = stdin
@@ -37,6 +31,7 @@ class SpreadsheetWatcher
     @verbose = verbose
     @printed = 0
     @last_mtime = nil
+    @pause = HumanRuby::PauseHandler.new
   end
 
   def watch
@@ -75,38 +70,18 @@ class SpreadsheetWatcher
     end
   end
 
-  # `human-ruby`'s process exit code mirrors the program's: 0 by default,
-  # or whatever the program passed to `exit N`. The pause sentinels
-  # (stdin, extension) are signal values, not real exits — treat them as 0
-  # if they ever leak through (e.g. the writer failed and we're
-  # terminating).
-  def exit_code_for(value)
-    return 0 if value.nil? || value == ""
-    return 0 if [STDIN_REQUEST, EXTENSION_REQUEST].include?(value.to_s)
-    int = Integer(value.to_s, exception: false)
-    return 0 unless int
-    int & 0xff
-  end
-
   private
 
   def handle_stdin_request
     @err.puts "human-ruby: paused for stdin (close the workbook if it's still open)" if @verbose
     line = @stdin_io.gets
     return false if line.nil?
-    line = line.chomp
-    payload = JSON.generate(path: @path, line: line)
-    output, status = run_writer(payload)
-    unless status.success?
-      @err.puts "human-ruby: spreadsheet_writer failed: #{output}"
+    result = @pause.write_stdin(@path, line.chomp)
+    unless result.ok
+      @err.puts "human-ruby: spreadsheet_writer error: #{result.error}"
       return false
     end
-    result = parse_writer_result(output)
-    unless result && result["ok"]
-      msg = result && result["error"] ? result["error"] : output
-      @err.puts "human-ruby: spreadsheet_writer error: #{msg}"
-      return false
-    end
+    @store.commit
     @last_mtime = nil  # our write changed mtime; force a re-read next tick
     reopen_workbook if @reopen_on_stdin
     true
@@ -114,52 +89,18 @@ class SpreadsheetWatcher
 
   def handle_extension_request(request)
     @err.puts "human-ruby: paused for extension (close the workbook if it's still open)" if @verbose
-    response = ""
-    error = ""
     kind = request && request["kind"]
     args_str = request && request["args"]
-    if kind.nil? || kind == ""
-      error = "watcher: no extension request recorded in the workbook"
-    else
-      entry = HumanRuby::Extensions.by_kind(kind.to_s)
-      if entry.nil?
-        error = "no registered extension for kind=#{kind.inspect} (load it with -r)"
-      else
-        # v1 wire format: args is a pipe-joined string. An empty string
-        # means zero args (compiles down to ""), so split("|", -1) would
-        # give [""] which the handler would see as one-arg-blank.
-        # Normalize to [] for the zero-args case.
-        args = args_str.to_s.empty? ? [] : args_str.to_s.split("|", -1)
-        begin
-          result = entry.handler.call(args)
-          response = result.nil? ? "" : result.to_s
-        rescue StandardError => e
-          error = "#{e.class}: #{e.message}"
-        end
-      end
-    end
-
-    payload = JSON.generate(path: @path, response: response, error: error)
-    output, status = run_extension_writer(payload)
-    unless status.success?
-      @err.puts "human-ruby: extension_response_writer failed: #{output}"
+    response, error = @pause.dispatch_extension(kind, args_str)
+    result = @pause.write_extension(@path, response, error)
+    unless result.ok
+      @err.puts "human-ruby: extension_response_writer error: #{result.error}"
       return false
     end
-    parsed = parse_writer_result(output)
-    unless parsed && parsed["ok"]
-      msg = parsed && parsed["error"] ? parsed["error"] : output
-      @err.puts "human-ruby: extension_response_writer error: #{msg}"
-      return false
-    end
+    @store.commit
     @last_mtime = nil
     reopen_workbook if @reopen_on_stdin
     true
-  end
-
-  def parse_writer_result(output)
-    JSON.parse(output)
-  rescue JSON::ParserError
-    nil
   end
 
   def reopen_workbook
@@ -172,12 +113,11 @@ class SpreadsheetWatcher
   end
 
   def safe_mtime
-    File.mtime(@path)
-  rescue Errno::ENOENT
-    nil
+    @store.version
   end
 
   def read_state
+    @store.refresh
     payload = JSON.generate(path: @path)
     output, status = run_reader(payload)
     return nil unless status.success?
@@ -192,20 +132,6 @@ class SpreadsheetWatcher
     # watcher's normal output.
     Open3.capture2(
       "python3", READER_SCRIPT,
-      stdin_data: payload, err: File::NULL
-    )
-  end
-
-  def run_writer(payload)
-    Open3.capture2(
-      "python3", WRITER_SCRIPT,
-      stdin_data: payload, err: File::NULL
-    )
-  end
-
-  def run_extension_writer(payload)
-    Open3.capture2(
-      "python3", EXTENSION_WRITER_SCRIPT,
       stdin_data: payload, err: File::NULL
     )
   end

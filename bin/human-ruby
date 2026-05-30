@@ -106,6 +106,9 @@ class HumanRubyCLI
       opts.on("--object-heap-size N", Integer, "Pre-allocate N blank rows on the ObjectHeap (default: 500)") { |n| @options[:object_heap_size] = n }
       opts.on("--keep-values", "Preserve user-edited cell values from an existing output file") { @options[:keep_values] = true }
       opts.on("--auto", "Run the program automatically via the dumb executor (no manual stepping; requires LibreOffice)") { @options[:auto] = true }
+      opts.on("--mturk", "Run the program via a human worker on Amazon Mechanical Turk (Sandbox)") { @options[:mturk] = true }
+      opts.on("--aws-profile NAME", "AWS named profile holding the MTurk credentials (default: AWS default chain)") { |p| @options[:aws_profile] = p }
+      opts.on("--mturk-folder NAME", "OneDrive folder to upload job sheets into (default: human-ruby)") { |f| @options[:mturk_folder] = f }
       opts.on("--auto-max-steps N", Integer, "Cap the auto-executor at N ticks (default: unlimited; use for headless tests that need to bail on infinite loops)") { |n| @options[:auto_max_steps] = n }
       opts.on("--auto-trace", "Stream the auto-executor's per-tick trace to stderr") { @options[:auto_trace] = true }
       opts.on("-r", "--require FILE", "Load an extension Ruby file (repeatable; loaded after the stock extensions so it may override)") { |f| @options[:requires] << f }
@@ -114,6 +117,7 @@ class HumanRubyCLI
     @source = @args.shift
     abort "Usage: human-ruby [run] program.rb [options]" unless @source
     @options[:open] = false if @options[:auto] && @options[:open].nil?
+    @options[:open] = false if @options[:mturk] && @options[:open].nil?
     @options[:open] = true if @options[:open].nil?
   end
 
@@ -136,7 +140,9 @@ class HumanRubyCLI
 
     if @options[:verbose]
       $stderr.puts "human-ruby: workbook ready at #{output_path}"
-      if @options[:auto]
+      if @options[:mturk]
+        $stderr.puts "human-ruby: --mturk mode — provisioning the sheet and posting a Mechanical Turk (Sandbox) HIT."
+      elsif @options[:auto]
         $stderr.puts "human-ruby: --auto mode — driving the workbook via the dumb executor."
       else
         $stderr.puts "human-ruby: streaming `stdout` sheet — save the file to flush output, " \
@@ -146,7 +152,9 @@ class HumanRubyCLI
     open_file(output_path) if @options[:open]
 
     exit_code =
-      if @options[:auto]
+      if @options[:mturk]
+        run_on_mturk(output_path)
+      elsif @options[:auto]
         require "auto_runner"
         AutoRunner.new(
           output_path,
@@ -160,6 +168,20 @@ class HumanRubyCLI
         SpreadsheetWatcher.new(output_path, verbose: !!@options[:verbose]).watch
       end
     exit(exit_code || 0)
+  end
+
+  def run_on_mturk(output_path)
+    require "human_ruby/graph_client"
+    require "mturk_client"
+    require "mturk_runner"
+    graph = HumanRuby::GraphClient.new
+    graph.authenticate!
+    mturk = HumanRuby::MTurkClient.new(sandbox: true, profile: @options[:aws_profile])
+    HumanRuby::MTurkRunner.new(
+      output_path, graph: graph, mturk: mturk,
+      folder: @options[:mturk_folder] || ENV["HUMAN_RUBY_MTURK_FOLDER"] || "human-ruby",
+      verbose: !!@options[:verbose]
+    ).run
   end
 
   def load_extensions

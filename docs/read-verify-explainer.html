@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phase 1 — the read &amp; verify side</title>
+<style>
+  :root{
+    --blue:#D6E4F0; --green:#B7E3CE; --red:#F0B8B0; --purple:#E2DAF0; --yellow:#FFEB9C;
+    --ink:#1d2330; --muted:#6b7280; --line:#d8dee9; --bg:#f6f8fb; --card:#fff;
+    --blue-d:#3b6ea5; --green-d:#2e8b6b; --red-d:#c0524a; --amber-d:#b9881f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  .wrap{max-width:1040px;margin:0 auto;padding:40px 28px 80px}
+  h1{font-size:30px;margin:0 0 4px}
+  h2{font-size:21px;margin:46px 0 14px;display:flex;align-items:center;gap:10px}
+  h2 .n{font-size:13px;background:var(--ink);color:#fff;width:26px;height:26px;border-radius:50%;
+    display:inline-grid;place-items:center;font-weight:700}
+  .sub{color:var(--muted);margin:0 0 8px;font-size:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px 24px;
+    box-shadow:0 1px 2px rgba(20,30,50,.04)}
+  code,.mono{font-family:"SF Mono",ui-monospace,Menlo,Consolas,monospace}
+  .tag{font-size:12px;font-weight:700;letter-spacing:.04em;padding:3px 9px;border-radius:999px;text-transform:uppercase}
+  .tag.proven{background:var(--green);color:var(--green-d)}
+  .tag.next{background:var(--yellow);color:var(--amber-d)}
+  .lead{font-size:17px}
+  .big{font-size:19px;font-weight:600}
+
+  /* pipeline */
+  .pipe{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;margin-top:6px}
+  .stage{flex:1 1 0;min-width:120px;border:1.5px solid var(--line);border-radius:12px;padding:12px 12px 14px;
+    background:#fff;position:relative;text-align:center}
+  .stage.ok{border-color:var(--green-d);background:#f3fbf6}
+  .stage.todo{border-color:var(--amber-d);background:#fffdf3}
+  .stage .t{font-weight:700;font-size:14px;margin-bottom:3px}
+  .stage .d{font-size:12px;color:var(--muted);line-height:1.35}
+  .stage .badge{position:absolute;top:-10px;left:50%;transform:translateX(-50%);
+    font-size:10px;font-weight:800;padding:2px 8px;border-radius:999px}
+  .stage.ok .badge{background:var(--green-d);color:#fff}
+  .stage.todo .badge{background:var(--amber-d);color:#fff}
+  .arrow{align-self:center;color:var(--muted);font-size:20px;padding:0 1px}
+
+  /* diff grid */
+  .diff{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin-top:8px}
+  .col h3{margin:0 0 10px;font-size:14px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+  .rows{display:flex;flex-direction:column;gap:6px}
+  .row{display:grid;grid-template-columns:34px 1fr 78px;gap:8px;align-items:center;
+    border:1px solid var(--line);border-radius:9px;padding:7px 10px;background:#fff}
+  .row .step{font-size:12px;color:var(--muted);text-align:center}
+  .row .cell{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:13px}
+  .row .cell b{color:var(--blue-d)}
+  .row .val{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:13px;text-align:right;font-weight:700}
+  .row.match{border-color:var(--green-d);background:#f3fbf6}
+  .row.diverge{border-color:var(--red-d);background:#fdf2f1}
+  .row.empty{border-style:dashed;color:#aab1bd;background:#fbfcfe}
+  .row.empty .val{color:#c2c8d2;font-weight:400}
+  .stat{display:inline-block;font-size:11px;font-weight:800;border-radius:999px;padding:2px 7px;margin-left:2px}
+  .stat.m{background:var(--green);color:var(--green-d)}
+  .stat.x{background:var(--red);color:var(--red-d)}
+  .stat.e{background:#eef1f6;color:#9aa2af}
+
+  .concl{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:8px}
+  .concl .c{border:1px solid var(--line);border-radius:12px;padding:14px 14px 16px;background:#fff}
+  .concl .c .k{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:6px}
+  .concl .c .v{font-size:15px;font-weight:600;line-height:1.3}
+  .concl .c.good{border-color:var(--green-d);background:#f3fbf6}
+
+  .crux{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:8px}
+  .ctile{border:1px solid var(--line);border-radius:12px;padding:18px 18px 20px}
+  .ctile.set{background:var(--blue)}
+  .ctile.sync{background:var(--green)}
+  .ctile h4{margin:0 0 6px;font-size:16px}
+  .chip{display:inline-block;font:13px/1 "SF Mono",ui-monospace,Menlo,monospace;background:#fff;
+    border:1px solid rgba(0,0,0,.12);border-radius:7px;padding:7px 10px;margin:6px 6px 0 0}
+  .verdict{margin-top:12px;font-size:14px;font-weight:700}
+  .verdict.ez{color:var(--green-d)} .verdict.q{color:var(--red-d)}
+  .note{margin-top:6px;font-size:13px;color:#46506a}
+
+  .callout{margin-top:30px;border-left:5px solid var(--ink);background:#fff;border-radius:0 12px 12px 0;
+    padding:16px 20px}
+  .callout .q{font-weight:700;font-size:16px}
+  @media(max-width:780px){.diff,.crux{grid-template-columns:1fr}.concl{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>Phase 1 — the read &amp; verify side</h1>
+  <p class="sub">How we check a human's filled spreadsheet against the VM we already trust.</p>
+
+  <h2><span class="n">1</span> The full loop — and where we are</h2>
+  <div class="card">
+    <div class="pipe">
+      <div class="stage ok"><span class="badge">done</span><div class="t">Compile</div><div class="d"><code>.rb</code> → <code>.xlsx</code></div></div>
+      <div class="arrow">›</div>
+      <div class="stage ok"><span class="badge">done</span><div class="t">Upload + link</div><div class="d">anonymous edit URL</div></div>
+      <div class="arrow">›</div>
+      <div class="stage ok"><span class="badge">done</span><div class="t">Human edits</div><div class="d">in Excel-for-web</div></div>
+      <div class="arrow">›</div>
+      <div class="stage ok"><span class="badge">done</span><div class="t">Download</div><div class="d">the filled file</div></div>
+      <div class="arrow">›</div>
+      <div class="stage todo"><span class="badge">next</span><div class="t">Read state</div><div class="d">what did they fill?</div></div>
+      <div class="arrow">›</div>
+      <div class="stage todo"><span class="badge">next</span><div class="t">Diff vs golden</div><div class="d">right or wrong?</div></div>
+      <div class="arrow">›</div>
+      <div class="stage todo"><span class="badge">next</span><div class="t">Resume CLI</div><div class="d">hand back result</div></div>
+    </div>
+    <p class="sub" style="margin-top:16px;margin-bottom:0">
+      The <span class="tag proven">proven</span> half you just tested by hand. The <span class="tag next">next</span> half is reading the human's answer and judging it.
+    </p>
+  </div>
+
+  <h2><span class="n">2</span> The key idea: the "golden master" is just a list of writes</h2>
+  <div class="card">
+    <p class="lead" style="margin-top:0">
+      Our executor (<code>spreadsheet_executor.py</code>) can run the whole program correctly on its own.
+      Doing that once produces a <b>script of every cell a correct person should fill, and with what value</b>:
+    </p>
+    <div class="rows" style="max-width:520px">
+      <div class="row"><div class="step">#1</div><div class="cell"><b>R1</b> on irep_main</div><div class="val">5</div></div>
+      <div class="row"><div class="step">#2</div><div class="cell"><b>R2</b> on irep_main</div><div class="val">3</div></div>
+      <div class="row"><div class="step">#3</div><div class="cell"><b>R1</b> on irep_main</div><div class="val">8</div></div>
+      <div class="row"><div class="step">#4</div><div class="cell"><b>Stdout</b> line 1</div><div class="val">"8"</div></div>
+    </div>
+    <p class="big" style="margin-bottom:0">A human's job is to reproduce that script by hand. So "verify" = <i>did the values they typed match this list?</i></p>
+  </div>
+
+  <h2><span class="n">3</span> Verify = line up their cells against the golden list</h2>
+  <div class="card">
+    <div class="diff">
+      <div class="col">
+        <h3>Golden (computed, trusted)</h3>
+        <div class="rows">
+          <div class="row"><div class="step">#1</div><div class="cell"><b>R1</b></div><div class="val">5</div></div>
+          <div class="row"><div class="step">#2</div><div class="cell"><b>R2</b></div><div class="val">3</div></div>
+          <div class="row"><div class="step">#3</div><div class="cell"><b>R1</b></div><div class="val">8</div></div>
+          <div class="row"><div class="step">#4</div><div class="cell"><b>Out</b></div><div class="val">"8"</div></div>
+        </div>
+      </div>
+      <div class="col">
+        <h3>Human's sheet (downloaded)</h3>
+        <div class="rows">
+          <div class="row match"><div class="step">#1</div><div class="cell">typed</div><div class="val">5 <span class="stat m">match</span></div></div>
+          <div class="row match"><div class="step">#2</div><div class="cell">typed</div><div class="val">3 <span class="stat m">match</span></div></div>
+          <div class="row diverge"><div class="step">#3</div><div class="cell">typed</div><div class="val">7 <span class="stat x">wrong</span></div></div>
+          <div class="row empty"><div class="step">#4</div><div class="cell">blank</div><div class="val">— <span class="stat e">empty</span></div></div>
+        </div>
+      </div>
+    </div>
+    <p class="sub" style="margin-bottom:0;margin-top:18px">
+      Reading each cell's <b>typed value</b> and comparing to the golden value tells us everything — no need to re-run the spreadsheet's formulas.
+    </p>
+  </div>
+
+  <h2><span class="n">4</span> What that one comparison gives us — for free</h2>
+  <div class="concl">
+    <div class="c good"><div class="k">Progress</div><div class="v">2 of 4 steps correct — we know exactly how far they got</div></div>
+    <div class="c"><div class="k">Divergence</div><div class="v">Step&nbsp;#3: expected <code>8</code>, got <code>7</code> — the exact wrong cell</div></div>
+    <div class="c"><div class="k">Stuck?</div><div class="v">If "steps correct" stops growing for N min → flag stuck</div></div>
+    <div class="c"><div class="k">Result</div><div class="v">When all match to the end, the answer <i>is</i> golden's — we return that</div></div>
+  </div>
+
+  <h2><span class="n">5</span> The one catch I want to pin down first</h2>
+  <p class="sub">Two of the substep types put different things in a cell. That decides whether reading "typed values" is enough.</p>
+  <div class="crux">
+    <div class="ctile set">
+      <h4>Blue "Set" step</h4>
+      <div>Human reads a value and types it in.</div>
+      <span class="chip">R1 ⟵ 8</span>
+      <div class="verdict ez">→ cell holds a literal <code>8</code></div>
+      <div class="note">Trivial to read back. Compare to golden directly.</div>
+    </div>
+    <div class="ctile sync">
+      <h4>Green "Sync" step</h4>
+      <div>Human copies a reference cell and pastes into an editable one.</div>
+      <span class="chip">copy ▸ paste</span>
+      <div class="verdict q">→ paste may carry a <code>=formula</code>, not a value</div>
+      <div class="note">If so, that cell needs a recompute to read its value — or the instruction must say "paste&nbsp;values".</div>
+    </div>
+  </div>
+
+  <div class="callout">
+    <div class="q">The question that decides the design:</div>
+    <p style="margin:8px 0 0">
+      When a human does each substep, does every verified cell end up holding a <b>literal value</b> (then the read side is a dead-simple value-diff, no LibreOffice in the loop),
+      or do "Sync" cells hold <b>formulas</b> (then we either recompute, or change the instructions to paste values)?
+      I can answer it by reading the executor's <code>apply_write</code> / <code>apply_sync</code> code and the file you just round-tripped.
+    </p>
+  </div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pluggable architecture — one core, two seams</title>
+<style>
+  :root{
+    --blue:#D6E4F0; --green:#B7E3CE; --red:#F0B8B0; --purple:#E2DAF0; --yellow:#FFEB9C;
+    --ink:#1d2330; --muted:#6b7280; --line:#d8dee9; --bg:#f6f8fb; --card:#fff;
+    --blue-d:#3b6ea5; --green-d:#2e8b6b; --purple-d:#6b4ea5; --amber-d:#b9881f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:1080px;margin:0 auto;padding:40px 28px 90px}
+  h1{font-size:29px;margin:0 0 4px}
+  h2{font-size:20px;margin:44px 0 12px;display:flex;align-items:center;gap:10px}
+  h2 .n{font-size:13px;background:var(--ink);color:#fff;width:26px;height:26px;border-radius:50%;
+    display:inline-grid;place-items:center;font-weight:700}
+  .sub{color:var(--muted);margin:0 0 8px}
+  code,.mono{font-family:"SF Mono",ui-monospace,Menlo,Consolas,monospace}
+  .future{font-size:11px;font-weight:700;color:var(--purple-d);background:var(--purple);
+    border-radius:999px;padding:1px 7px;vertical-align:middle}
+
+  /* hero stack */
+  .stack{display:flex;flex-direction:column;gap:0;border:1px solid var(--line);border-radius:16px;overflow:hidden;background:#fff}
+  .band{padding:18px 20px;border-bottom:1px solid var(--line)}
+  .band:last-child{border-bottom:0}
+  .band .lab{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700;margin-bottom:10px}
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{border:1.5px solid var(--line);border-radius:10px;padding:8px 12px;font-size:13px;background:#fff}
+  .chip b{font-family:"SF Mono",monospace;font-size:12px}
+  .chip .who{display:block;color:var(--muted);font-size:11px;margin-top:2px}
+  .seamband{background:linear-gradient(#fff,#fbfcff)}
+  .seamcols{display:grid;grid-template-columns:1fr 56px 1fr;gap:0;align-items:stretch}
+  .seam{border:1.5px dashed;border-radius:12px;padding:14px}
+  .seam.left{border-color:var(--blue-d)}
+  .seam.right{border-color:var(--green-d)}
+  .seam h3{margin:0 0 4px;font-size:14px}
+  .seam .desc{font-size:12px;color:var(--muted);margin-bottom:10px}
+  .seam .opts{display:flex;flex-direction:column;gap:6px}
+  .opt{border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:13px;background:#fff;display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .opt.live{font-weight:600}
+  .opt.left.live{background:var(--blue)}
+  .opt.right.live{background:var(--green)}
+  .times{display:grid;place-items:center;font-size:26px;color:var(--muted);font-weight:700}
+  .core{background:var(--ink);color:#fff;border-radius:12px;padding:16px 18px}
+  .core .lab{color:#aeb8cc}
+  .core .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+  .core .pill{background:#2b3346;border:1px solid #3a4356;border-radius:8px;padding:6px 10px;font-size:12.5px;font-family:"SF Mono",monospace}
+  .core .contract{background:#34406b}
+  .down{display:grid;place-items:center;color:var(--muted);font-size:22px;padding:4px 0}
+
+  table{border-collapse:collapse;width:100%;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:14px}
+  th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line)}
+  th{background:#eef2f8;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+  tr:last-child td{border-bottom:0}
+  td code{font-size:12.5px}
+  .tag{font-size:11px;font-weight:700;border-radius:999px;padding:1px 7px}
+  .tag.now{background:var(--green);color:var(--green-d)}
+  .tag.have{background:var(--blue);color:var(--blue-d)}
+  .tag.soon{background:var(--purple);color:var(--purple-d)}
+
+  .ifaces{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  pre{margin:0;background:#0f1525;color:#e6ebf5;border-radius:12px;padding:16px 18px;overflow:auto;
+    font:13px/1.5 "SF Mono",ui-monospace,Menlo,monospace}
+  pre .c{color:#8895b0}
+  pre .k{color:#7fd1b9}
+  pre .s{color:#e3c08d}
+  .ititle{font-weight:700;font-size:14px;margin:0 0 6px}
+  .ititle .where{color:var(--muted);font-weight:400;font-size:12px}
+
+  .loop{counter-reset:s;display:flex;flex-direction:column;gap:8px;margin-top:6px}
+  .loop .l{display:grid;grid-template-columns:26px 1fr;gap:10px;align-items:start;
+    border:1px solid var(--line);border-radius:10px;padding:9px 12px;background:#fff}
+  .loop .l::before{counter-increment:s;content:counter(s);background:var(--ink);color:#fff;
+    width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700}
+  .loop .l .t{font-size:14px}
+  .loop .l .t b{color:var(--blue-d)}
+  .loop .l .t code{font-size:12.5px}
+  .note{margin-top:16px;border-left:5px solid var(--ink);background:#fff;border-radius:0 12px 12px 0;padding:14px 18px;font-size:14.5px}
+  @media(max-width:820px){.ifaces{grid-template-columns:1fr}.seamcols{grid-template-columns:1fr;gap:10px}.times{transform:rotate(90deg)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>One core, two swappable seams</h1>
+  <p class="sub"><code>--auto</code>, manual, and <code>--mturk</code> are the same machine with different parts. A new worker site = a small adapter.</p>
+
+  <h2><span class="n">1</span> The shape</h2>
+  <div class="stack">
+    <div class="band">
+      <div class="lab">CLI flag picks a Runner</div>
+      <div class="chips">
+        <div class="chip"><b>(default)</b><span class="who">manual — you edit locally</span></div>
+        <div class="chip"><b>--auto</b><span class="who">the dumb executor drives</span></div>
+        <div class="chip"><b>--mturk</b><span class="who">remote human, segmented HITs</span></div>
+        <div class="chip"><b>--platform=…</b> <span class="future">later</span><span class="who">any other site</span></div>
+      </div>
+    </div>
+
+    <div class="band seamband">
+      <div class="lab">Each Runner = pick one from each seam</div>
+      <div class="seamcols">
+        <div class="seam left">
+          <h3>① SheetStore <span class="future" style="background:#eef2f8;color:#6b7280">where the sheet lives</span></h3>
+          <div class="desc">read state · write a response · detect change</div>
+          <div class="opts">
+            <div class="opt left live">LocalStore <span class="tag have">have</span></div>
+            <div class="opt left live">OneDriveStore <span class="tag now">building</span></div>
+            <div class="opt left">GoogleSheetsStore <span class="tag soon">later</span></div>
+          </div>
+        </div>
+        <div class="times">×</div>
+        <div class="seam right">
+          <h3>② Advancer <span class="future" style="background:#eef2f8;color:#6b7280">who moves the sheet forward</span></h3>
+          <div class="desc">local driver, or a remote-human <b>Platform</b> adapter</div>
+          <div class="opts">
+            <div class="opt right live">Desktop human <span class="tag have">have</span></div>
+            <div class="opt right live">Executor <span class="tag have">have</span></div>
+            <div class="opt right live">MTurk <i>(Platform)</i> <span class="tag now">building</span></div>
+            <div class="opt right">Prolific / Audience <i>(Platform)</i> <span class="tag soon">later</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="down">↓ both seams talk to ↓</div>
+
+    <div class="band">
+      <div class="core">
+        <div class="lab">CORE ENGINE — never changes</div>
+        <div class="row">
+          <span class="pill">Workbook <span style="color:#8895b0">(SpreadsheetBridge)</span></span>
+          <span class="pill contract">Exit_code contract: <b>stdin</b> · <b>extension</b> · <b>done</b></span>
+          <span class="pill">reader / writer helpers <span style="color:#8895b0">(python)</span></span>
+          <span class="pill">PauseHandler</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2><span class="n">2</span> The existing modes are just combinations</h2>
+  <table>
+    <tr><th>Mode</th><th>① SheetStore</th><th>② Advancer</th><th>Lives where</th><th></th></tr>
+    <tr><td><code>(default)</code> manual</td><td>LocalStore</td><td>Desktop human</td><td>your disk</td><td><span class="tag have">today</span></td></tr>
+    <tr><td><code>--auto</code></td><td>LocalStore</td><td>Executor</td><td>your disk</td><td><span class="tag have">today</span></td></tr>
+    <tr><td><code>--mturk</code></td><td>OneDriveStore</td><td>MTurk <code>Platform</code></td><td>OneDrive</td><td><span class="tag now">building</span></td></tr>
+    <tr><td><code>--platform=audience</code></td><td>OneDrive / Google</td><td>Custom <code>Platform</code></td><td>cloud</td><td><span class="tag soon">later</span></td></tr>
+  </table>
+  <p class="sub" style="margin-top:10px">Same workbook, same pause/done contract, same stdout streaming in every row. Only the two seam choices change.</p>
+
+  <h2><span class="n">3</span> The two seams, as code</h2>
+  <div class="ifaces">
+    <div>
+      <p class="ititle">① SheetStore <span class="where">— where the bytes live</span></p>
+      <pre><span class="c"># LocalStore (today) · OneDriveStore (now) · Google (later)</span>
+<span class="k">def</span> changed?      <span class="c"># new worker edits?</span>
+<span class="k">def</span> path          <span class="c"># local copy for python helpers</span>
+<span class="k">def</span> publish_link   <span class="c"># anonymous edit URL (cloud)</span>
+<span class="k">def</span> commit         <span class="c"># persist our write (upload)</span>
+<span class="k">def</span> lock           <span class="c"># revoke link / freeze</span></pre>
+    </div>
+    <div>
+      <p class="ititle">② Platform <span class="where">— a new SITE = implement these 4</span></p>
+      <pre><span class="c"># MTurk (now) · Prolific · Audience app · …</span>
+<span class="k">def</span> present(link:, instructions:)  <span class="c"># offer the task</span>
+<span class="k">def</span> await_handoff(handle)          <span class="c"># until they submit</span>
+<span class="k">def</span> settle(handle, ok:)            <span class="c"># approve / pay</span>
+<span class="k">def</span> teardown(handle)               <span class="c"># cancel on abort</span></pre>
+    </div>
+  </div>
+  <p class="sub" style="margin-top:10px">Swapping MTurk for another site is writing one <code>Platform</code> class. The core, the store, and the segment loop don't move.</p>
+
+  <h2><span class="n">4</span> How <code>--mturk</code> drives them (the segment loop)</h2>
+  <div class="loop">
+    <div class="l"><div class="t"><b>store</b>.publish_link → <b>platform</b>.present(link) <code class="c"># post the HIT</code></div></div>
+    <div class="l"><div class="t"><b>platform</b>.await_handoff → worker runs to a STOP point and submits</div></div>
+    <div class="l"><div class="t"><b>store</b>.lock <code class="c"># revoke — no live session now, safe to write</code></div></div>
+    <div class="l"><div class="t">read <b>store</b>.path → stream stdout → check the <b>Exit_code</b> contract:</div></div>
+    <div class="l"><div class="t"><b>pause</b> → <b>PauseHandler</b> writes the answer → <b>store</b>.commit → <b>platform</b>.settle → loop</div></div>
+    <div class="l"><div class="t"><b>done</b> → <b>platform</b>.settle → return the program's exit code</div></div>
+  </div>
+
+  <div class="note">
+    <b>How we get there without a rewrite:</b> the only refactor to existing code is adding the <code>SheetStore</code> seam to the watcher (<code>LocalStore</code> = today's exact behavior). <code>PauseHandler</code> is lifted out of the watcher so both it and the new runner share it. <code>--auto</code> and manual keep working untouched. <code>PlatformRunner</code> + <code>MTurkPlatform</code> are <i>additive</i>. A future site never touches any of this — it just implements the 4-method <code>Platform</code>.
+  </div>
+
+</div>
+</body>
+</html>
