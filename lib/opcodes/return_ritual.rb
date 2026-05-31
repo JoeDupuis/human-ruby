@@ -33,17 +33,17 @@ module Opcodes
       step += 1
 
       callstack_count = "COUNTA(CallStack_irep)"
-      # The active row on CallStack BECOMES the caller after the delete step,
-      # so MAX(frame_id) yields the caller id at the steps that follow.
-      caller_id = "IFERROR(MAX(CallStack_frame_id), 0)"
-      caller_match = "MATCH(#{caller_id}, CallStack_frame_id, 0)"
-      caller_irep = "INDEX(CallStack_irep, #{caller_match})"
-      caller_parked = "INDEX(CallStack_parked_at, #{caller_match})"
-      sheet_lookup = "VLOOKUP(#{caller_irep}, Registry_IREPs, 2, FALSE)"
-      value_col = "VLOOKUP(#{caller_irep}, Registry_IREPs, 6, FALSE)"
-      step_row_at = %(VLOOKUP(#{caller_irep} & "|" & #{caller_parked}, Registry_StepRows, 2, FALSE))
-      entry_row_at = %(VLOOKUP(#{caller_irep} & "|0", Registry_StepRows, 2, FALSE))
 
+      # Clearing the caller's stale notes is the last RETURN step. There is
+      # NO explicit "resume → jump to caller" step: once the ▶ row is deleted
+      # the caller becomes the active frame, and the top-of-sheet "back to
+      # active frame" link routes there (or shows "🎉 You're done!" when the
+      # stack is empty). The terminal "Stop executing." cue is the program's
+      # STOP step. The auto-executor navigates the same way, via
+      # Nav_back_active_frame — not a per-step hyperlink. (Clearing notes
+      # still matters: the shared irep notes can't track several activations,
+      # so a resuming caller's back-link must not read the just-returned
+      # callee's leftover notes — see test_return_clears_caller_notes.)
       clear_notes_step = step
       clear_notes_desc =
         "=IF(#{callstack_count} = 0," \
@@ -54,22 +54,6 @@ module Opcodes
         "=IF(#{callstack_count} = 0, \"\"," \
         " HYPERLINK(\"#Nav_prep_notes\", \"→ select Notes to delete\"))"
       lines << "#{clear_notes_desc}\t#{clear_notes_link}"
-      step += 1
-
-      resume_step = step
-      desc_formula =
-        "=IF(#{callstack_count} = 0, " \
-        "\"#{resume_step}. No caller — the program ends here. Stop executing.\"," \
-        " IFERROR(IF(#{caller_parked}=\"\"," \
-        " \"#{resume_step}. Resume at frame entry of sheet irep_\" & #{caller_irep} & \". Click here to jump:\"," \
-        " \"#{resume_step}. Resume on step \" & #{caller_parked} & \" of sheet irep_\" & #{caller_irep} & \". Click here to jump:\")," \
-        " \"#{resume_step}. Resume on the caller's parked step. Click here to jump:\"))"
-      link_formula =
-        "=IF(#{callstack_count} = 0, \"\"," \
-        " IFERROR(IF(#{caller_parked}=\"\"," \
-        " HYPERLINK(\"#'\" & #{sheet_lookup} & \"'!\" & ADDRESS(#{entry_row_at}, #{value_col}, 4, TRUE), \"→ jump to frame entry\")," \
-        " HYPERLINK(\"#'\" & #{sheet_lookup} & \"'!\" & ADDRESS(#{step_row_at}, #{value_col}, 4, TRUE), \"→ jump to step\")), \"\"))"
-      lines << "#{desc_formula}\t#{link_formula}"
 
       lines.join("\n")
     end

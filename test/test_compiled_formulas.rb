@@ -626,6 +626,266 @@ class TestCompiledFormulas < Minitest::Test
     end
   end
 
+  def test_conditional_jump_continue_branch_is_purple_skip_with_no_link
+    # A conditional jump (JMPIF/JMPNOT/JMPNIL) is dynamic: its fall-through
+    # ("Continue to step N") is a SINGLE-step skip — the next step is the row
+    # directly below, so it's purple with NO link. Its "Skip to step M"
+    # branch is a MULTI-step skip — the user jumps forward over intervening
+    # steps (whose notes must be settled), so it's a yellow jump WITH a link.
+    # The row is therefore purple-by-default and CF-flips to yellow exactly
+    # when the skip branch fires; the link is blank on the continue branch.
+    src = File.join(@tmp_dir, "cond_jump.rb")
+    out = File.join(@tmp_dir, "cond_jump.xlsx")
+    # `if`/`else` -> JMPNOT, `while` -> JMPIF, `&.` -> JMPNIL: all three kinds.
+    File.write(src, <<~RUBY)
+      x = 5
+      if x > 3
+        puts "big"
+      end
+      i = 0
+      while i < 3
+        i = i + 1
+      end
+      y = x&.to_s
+    RUBY
+    output, status = Open3.capture2e("ruby", BIN, "compile", src, "-o", out)
+    assert status.success?, "CLI failed compiling conditional-jump program: #{output}"
+
+    script = File.join(@tmp_dir, "check_cond_jump.py")
+    File.write(script, <<~PY)
+      from openpyxl import load_workbook
+      from openpyxl.utils import range_boundaries
+
+      wb = load_workbook(#{out.inspect}, data_only=False)
+      NAV = "E2DAF0"; JUMP = "FFEB9C"
+      BODY_COL, VALUE_COL, LINK_COL = 4, 5, 9
+
+      def fill_rgb(cell):
+          f = cell.fill
+          if not f or f.fill_type != "solid":
+              return None
+          rgb = f.start_color.rgb
+          return rgb.upper() if isinstance(rgb, str) else None
+
+      def cf_fills_for_cell(ws, col, r):
+          out = []
+          for cf_range, rules in ws.conditional_formatting._cf_rules.items():
+              sqref = str(cf_range.sqref if hasattr(cf_range, "sqref") else cf_range)
+              covered = False
+              for part in sqref.split():
+                  try:
+                      mnc, mnr, mxc, mxr = range_boundaries(part)
+                  except Exception:
+                      continue
+                  if mnc <= col <= (mxc or mnc) and mnr <= r <= (mxr or mnr):
+                      covered = True
+                      break
+              if not covered:
+                  continue
+              for rule in rules:
+                  fill = rule.dxf.fill if rule.dxf and rule.dxf.fill else None
+                  color = fill.bgColor.rgb if fill and fill.bgColor else None
+                  if isinstance(color, str):
+                      color = color.upper()
+                  out.append(color)
+          return out
+
+      def ends(c, suf):
+          return bool(c) and c.endswith(suf)
+
+      hits = []
+      for name in wb.sheetnames:
+          if not name.startswith("irep_"):
+              continue
+          ws = wb[name]
+          for r in range(1, ws.max_row + 1):
+              desc = ws.cell(row=r, column=BODY_COL).value
+              # A conditional-jump desc carries BOTH branch sentences and reads
+              # the register (Editable_R...), distinguishing it from the frame
+              # -entry resume row (which reads CallStack_parked_at).
+              if not isinstance(desc, str):
+                  continue
+              if "Continue to step" not in desc or "Skip to step" not in desc:
+                  continue
+              if "Editable_R" not in desc:
+                  continue
+              hits.append({
+                  "ctx": f"{name}!row{r}",
+                  "desc": desc,
+                  "body_fill": fill_rgb(ws.cell(row=r, column=BODY_COL)),
+                  "link": ws.cell(row=r, column=LINK_COL).value,
+                  "link_cf": cf_fills_for_cell(ws, LINK_COL, r),
+                  "body_cf": cf_fills_for_cell(ws, BODY_COL, r),
+              })
+
+      assert hits, "no conditional-jump (JMPIF/JMPNOT/JMPNIL) row found"
+      for h in hits:
+          ctx = h["ctx"]
+          # Purple by default (single-step continue is the steady presentation).
+          assert ends(h["body_fill"], NAV), (
+              f"{ctx}: conditional-jump body must be purple ({NAV}) by default, "
+              f"got {h['body_fill']!r} — desc {h['desc']!r}"
+          )
+          link = h["link"]
+          assert isinstance(link, str) and link.startswith("=IF("), (
+              f"{ctx}: jump link must be an =IF(...) gated formula, got {link!r}"
+          )
+          # Exactly one HYPERLINK (the multi-step skip branch); the
+          # single-step continue branch is empty and the "(continue)" link is
+          # gone.
+          assert link.count("HYPERLINK(") == 1, (
+              f"{ctx}: only the skip branch links — found "
+              f"{link.count('HYPERLINK(')} HYPERLINKs in {link!r}"
+          )
+          assert "(continue)" not in link, (
+              f"{ctx}: the single-step 'Continue to step N' branch must not "
+              f"link, got {link!r}"
+          )
+          # Both the row and the link cell flip to yellow (OP_JUMP_FILL) when
+          # the multi-step skip branch is taken.
+          assert any(ends(c, JUMP) for c in h["body_cf"]), (
+              f"{ctx}: body needs a CF rule flipping to yellow ({JUMP}) on the "
+              f"skip branch, got {h['body_cf']!r}"
+          )
+          assert any(ends(c, JUMP) for c in h["link_cf"]), (
+              f"{ctx}: link cell needs a CF rule flipping to yellow ({JUMP}) on "
+              f"the skip branch, got {h['link_cf']!r}"
+          )
+
+      print("OK", len(hits), "conditional-jump row(s) verified")
+    PY
+    check_out, st = Open3.capture2e("python3", script)
+    assert st.success?, "conditional-jump check failed: #{check_out}"
+  ensure
+    FileUtils.rm_f(File.join(@tmp_dir, "check_cond_jump.py"))
+  end
+
+  def test_frame_entry_resume_step_has_no_link_when_purple
+    # The (frame entry) "resume?" sub-row is purple-by-default ("Continue
+    # to step 1") and CF-flips to yellow ("Skip to step N") only when this
+    # sheet IS the active frame AND that frame parked here. Per the substep
+    # taxonomy a PURPLE skip NEVER carries a link — so in the default
+    # (continue) state the link cell must be empty, with the HYPERLINK
+    # surfacing only on the yellow (parked) branch. Regression guard: the
+    # row used to emit a yellow link to step 1 even while purple.
+    output, status = Open3.capture2e("ruby", BIN, "compile", DEMO, "-o", @out_path)
+    assert status.success?, "CLI failed compiling talk_demo.rb: #{output}"
+
+    script = File.join(@tmp_dir, "check_resume_link.py")
+    File.write(script, <<~PY)
+      from openpyxl import load_workbook
+      from openpyxl.utils import range_boundaries
+
+      wb = load_workbook(#{@out_path.inspect}, data_only=False)
+      NAV = "E2DAF0"    # OP_NAV_FILL  (purple skip)
+      JUMP = "FFEB9C"   # OP_JUMP_FILL (yellow jump)
+      BODY_COL, VALUE_COL, LINK_COL = 4, 5, 9
+
+      def fill_rgb(cell):
+          f = cell.fill
+          if not f or f.fill_type != "solid":
+              return None
+          rgb = f.start_color.rgb
+          return rgb.upper() if isinstance(rgb, str) else None
+
+      def cf_fills_for_cell(ws, col, r):
+          out = []
+          for cf_range, rules in ws.conditional_formatting._cf_rules.items():
+              sqref = str(cf_range.sqref if hasattr(cf_range, "sqref") else cf_range)
+              covered = False
+              for part in sqref.split():
+                  try:
+                      mnc, mnr, mxc, mxr = range_boundaries(part)
+                  except Exception:
+                      continue
+                  if mnc <= col <= (mxc or mnc) and mnr <= r <= (mxr or mnr):
+                      covered = True
+                      break
+              if not covered:
+                  continue
+              for rule in rules:
+                  fill = rule.dxf.fill if rule.dxf and rule.dxf.fill else None
+                  color = fill.bgColor.rgb if fill and fill.bgColor else None
+                  if isinstance(color, str):
+                      color = color.upper()
+                  out.append((str(rule.formula), color))
+          return out
+
+      hits = []
+      for name in wb.sheetnames:
+          if not name.startswith("irep_"):
+              continue
+          ws = wb[name]
+          for r in range(1, ws.max_row + 1):
+              desc = ws.cell(row=r, column=BODY_COL).value
+              # The frame-entry resume desc is the only "Continue to step 1"
+              # row that reads the parked register (JMP fall-through rows read
+              # Editable_R, not CallStack_parked_at).
+              if not isinstance(desc, str):
+                  continue
+              if "Continue to step 1" not in desc or "CallStack_parked_at" not in desc:
+                  continue
+              hits.append({
+                  "ctx": f"{name}!row{r}",
+                  "body_fill": fill_rgb(ws.cell(row=r, column=BODY_COL)),
+                  "link": ws.cell(row=r, column=LINK_COL).value,
+                  "link_fill": fill_rgb(ws.cell(row=r, column=LINK_COL)),
+                  "link_cf": cf_fills_for_cell(ws, LINK_COL, r),
+              })
+
+      assert hits, "no (frame entry) resume sub-row found in any irep sheet"
+      for h in hits:
+          ctx = h["ctx"]
+
+          # The default (steady) state is purple.
+          assert h["body_fill"] and h["body_fill"].endswith(NAV), (
+              f"{ctx}: resume body must be purple ({NAV}) by default, got {h['body_fill']!r}"
+          )
+
+          link = h["link"]
+          assert isinstance(link, str) and link.startswith("=IF("), (
+              f"{ctx}: resume link must be an =IF(...) gated formula, got {link!r}"
+          )
+          # Purple (continue) branch carries NO link — only the yellow
+          # (parked) branch links. So exactly one HYPERLINK, and the
+          # "(continue)" link is gone entirely.
+          assert link.count("HYPERLINK(") == 1, (
+              f"{ctx}: purple resume row must emit a link only on the parked "
+              f"(yellow) branch — found {link.count('HYPERLINK(')} HYPERLINKs in {link!r}"
+          )
+          assert "(continue)" not in link, (
+              f"{ctx}: the purple 'Continue to step 1' branch must not link "
+              f"anywhere, got {link!r}"
+          )
+          assert link.rstrip().endswith('"")'), (
+              f"{ctx}: the false/purple branch of the resume link must be the "
+              f'empty string (""), got {link!r}'
+          )
+
+          # Base link fill must NOT be the unconditional yellow jump — it
+          # matches the purple row and only flips yellow via CF when parked.
+          assert not (h["link_fill"] and h["link_fill"].endswith(JUMP)), (
+              f"{ctx}: resume link cell must not be solid-yellow ({JUMP}) by "
+              f"default — that signals a jump affordance on a purple skip"
+          )
+
+          # The yellow jump must still appear when the frame actually parked
+          # here: a CF rule covering the link cell flips it to OP_JUMP_FILL.
+          jump_rules = [f for f, c in h["link_cf"] if c and c.endswith(JUMP)]
+          assert jump_rules, (
+              f"{ctx}: resume link cell needs a CF rule flipping it to "
+              f"OP_JUMP_FILL ({JUMP}) so the jump still surfaces when parked, "
+              f"got {h['link_cf']!r}"
+          )
+
+      print("OK", len(hits), "resume row(s) verified")
+    PY
+    check_out, st = Open3.capture2e("python3", script)
+    assert st.success?, "resume-link check failed: #{check_out}"
+  ensure
+    FileUtils.rm_f(File.join(@tmp_dir, "check_resume_link.py"))
+  end
+
   def test_gets_emits_exit_code_pause_and_index_formula
     # `gets` is a *pause*: step 1 has the human paste the `stdin` sentinel
     # into Exit_code (the watcher treats it as a pause signal); step 2 is

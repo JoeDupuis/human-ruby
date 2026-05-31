@@ -162,8 +162,15 @@ class TestOpcodes < Minitest::Test
       "EXEC must not increment NextFrameId — _prep does it on the new frame"
     refute_includes body, "{{NAV_NEXT_FID}}",
       "EXEC must not navigate to the NextFrameId counter"
-    # Sanity: EXEC still ends with the jump-to-child-sheet step.
-    assert_includes body, "jump to the"
+    # EXEC has no explicit "jump to the child sheet" step — like SEND, it
+    # relies on the top-of-sheet "back to active frame" link once the new
+    # frame is the active one. Its last step writes return_into_reg.
+    refute_includes body, "jump to the",
+      "EXEC must not emit a jump-to-child-sheet step (top-of-sheet link routes there)"
+    refute_includes body, "Begin at step 0",
+      "EXEC must not spell out frame entry — that's the top-of-sheet link's job"
+    assert_includes body, "9. return_into_reg:",
+      "EXEC must end at step 9 (return_into_reg)"
   end
 
   def test_send_packs_kwargs_to_object_heap_when_nk_positive
@@ -429,35 +436,39 @@ class TestOpcodes < Minitest::Test
     assert_includes body, "▶"
   end
 
-  def test_return_step4_treats_count_zero_as_no_caller
-    # Step 4 evaluates AFTER step 3 deletes the ▶ row. Post-delete:
-    # - count == 0 → main returned, program ends.
-    # - count >= 1 → caller is now active; resume there. (count == 1 used to
-    #   wrongly trigger "no caller" when bob returns to main.)
+  def test_return_clear_notes_treats_count_zero_as_no_caller
+    # The clear-notes step (the last RETURN step) evaluates AFTER step 3
+    # deletes the ▶ row. Post-delete count == 0 means main returned and
+    # there's nothing to clear; count >= 1 means a caller is now active and
+    # its leftover notes must be cleared.
     body = render("RETURN", ["R3"])
     assert_includes body, "COUNTA(CallStack_irep) = 0"
     refute_includes body, "COUNTA(CallStack_irep) <= 1"
-    # caller_id should resolve to MAX(frame_id) so post-step-3 the active
-    # row IS the caller.
-    assert_includes body, "MAX(CallStack_frame_id)"
+    assert_includes body, "No caller — nothing to clear."
   end
 
-  def test_return_clears_caller_notes_before_resuming
+  def test_return_clears_caller_notes_and_has_no_resume_jump_step
     # The shared irep notes can't track several activations. _prep clears
     # them on entry; RETURN must clear them on the way out too, or the
     # resuming caller's back-link reads the just-returned callee's leftover
-    # notes instead of its parked position (recursion gets stuck).
+    # notes instead of its parked position (recursion gets stuck). There is
+    # NO explicit "resume → jump to caller" step: the top-of-sheet "back to
+    # active frame" link (which the auto-executor uses too) routes there
+    # once the ▶ row is deleted, so clear-notes is the final RETURN step.
     body = render("RETURN", ["R3"])
     lines = body.lines.map(&:rstrip)
     clear_idx = lines.index { |l| l.include?("Clear the notes column of the sheet you're returning to") }
-    resume_idx = lines.index { |l| l.include?("Resume on step") || l.include?("Resume at frame entry") }
     refute_nil clear_idx, "RETURN must have a notes-clear step"
-    refute_nil resume_idx, "RETURN must have a resume step"
-    assert clear_idx < resume_idx, "notes must be cleared BEFORE the resume jump"
     assert_includes body, 'HYPERLINK("#Nav_prep_notes", "→ select Notes to delete")'
-    # Resume step renumbered to 5 (clear-notes is 4).
-    assert_includes body, "5. Resume on step"
-    refute_includes body, "4. Resume on step"
+    refute_includes body, "Resume on step",
+      "RETURN must not emit an explicit resume-jump step"
+    refute_includes body, "Resume at frame entry",
+      "RETURN must not emit an explicit resume-jump step"
+    refute_includes body, "Click here to jump",
+      "RETURN must not emit an explicit resume-jump link"
+    # clear-notes is the last non-blank step.
+    assert_equal clear_idx, lines.rindex { |l| !l.strip.empty? },
+      "clear-notes must be the final RETURN step"
   end
 
   def test_retnil

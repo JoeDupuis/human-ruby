@@ -451,6 +451,14 @@ def classify_op_fill(desc):
         return OP_DELETE_FILL
     if "copy the returning column" in t or "copy the initial column" in t:
         return OP_SYNC_FILL
+    # A conditional jump's desc carries BOTH branch sentences
+    # (=IF(...,"Continue to step N","Skip to step M")). Its steady
+    # presentation is the single-step fall-through — purple. A CF rule
+    # (added in resolve_step_link_placeholders) flips it yellow only when
+    # the multi-step "Skip to step M" branch is taken. Pure "skip to step"
+    # / "jump back to step" descriptions (unconditional jumps) stay yellow.
+    if "continue to step" in t and "skip to step" in t:
+        return OP_NAV_FILL
     if _OP_JUMP_PAT.search(t):
         return OP_JUMP_FILL
     if _OP_NAV_PAT.search(t):
@@ -964,16 +972,37 @@ def resolve_step_link_placeholders(ws, value_col, link_col, first_row, last_row,
             if target_row is None or next_row is None:
                 cell.value = f"(no step {target_num})" if target_row is None else f"(no step {next_num})"
                 continue
-            cell.fill = OP_JUMP_FILL
-            cell.font = STEP_JUMP_LINK_FONT
             jump = f'HYPERLINK("#\'{sheet_name}\'!{value_col_letter}{target_row}", "→ step {target_num}")'
-            cont = f'HYPERLINK("#\'{sheet_name}\'!{value_col_letter}{next_row}", "→ step {next_num} (continue)")'
-            if kind == "truthy":
-                cell.value = f'=IF({_falsy_test(reg_n)}, {cont}, {jump})'
-            elif kind == "falsy":
-                cell.value = f'=IF({_falsy_test(reg_n)}, {jump}, {cont})'
-            elif kind == "nil":
-                cell.value = f'=IF({_nil_test(reg_n)}, {jump}, {cont})'
+            # The "Continue to step N" fall-through is a SINGLE-step skip: the
+            # next step is the row directly below, so there's nothing to jump
+            # to and no skipped-over notes to settle — purple, NO link. Only
+            # the multi-step "Skip to step M" branch links (yellow). skip_cond
+            # is the register test under which the jump actually fires; it
+            # matches the desc's "Skip to step M" branch exactly.
+            if kind == "truthy":      # JMPIF: jumps when truthy (= NOT falsy)
+                skip_cond = f"NOT({_falsy_test(reg_n)})"
+                cell.value = f'=IF({_falsy_test(reg_n)}, "", {jump})'
+            elif kind == "falsy":     # JMPNOT: jumps when falsy
+                skip_cond = _falsy_test(reg_n)
+                cell.value = f'=IF({_falsy_test(reg_n)}, {jump}, "")'
+            elif kind == "nil":       # JMPNIL: jumps when nil
+                skip_cond = _nil_test(reg_n)
+                cell.value = f'=IF({_nil_test(reg_n)}, {jump}, "")'
+            else:
+                skip_cond = None
+            # Purple by default (single-step continue); CF flips the row and
+            # this link cell to yellow exactly when the multi-step skip fires.
+            cell.fill = OP_NAV_FILL
+            cell.font = STEP_JUMP_LINK_FONT
+            if skip_cond and notes_col is not None:
+                ws.conditional_formatting.add(
+                    f"A{r}:{get_column_letter(notes_col)}{r}",
+                    FormulaRule(formula=[skip_cond], fill=OP_JUMP_FILL, stopIfTrue=True),
+                )
+                ws.conditional_formatting.add(
+                    f"{get_column_letter(link_col)}{r}",
+                    FormulaRule(formula=[skip_cond], fill=OP_JUMP_FILL, stopIfTrue=True),
+                )
             continue
 
 
@@ -1192,7 +1221,6 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
     # setup".
     irep_name = frame["name"]
     irep_lit = irep_name.replace('"', '""')
-    sheet_lit = ws.title.replace("'", "''")
     active_idx_expr = _active_frame_idx_expr()
     active_irep_expr = _active_frame_irep_expr()
     parked_expr = f"INDEX(CallStack_parked_at, {active_idx_expr})"
@@ -1207,21 +1235,19 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
         f'"#\'" & {sheet_lookup} & "\'!" & '
         f'ADDRESS({parked_row_lookup}, {value_col_lookup}, 4, TRUE)'
     )
-    step1_row_expr = (
-        f'VLOOKUP("{irep_lit}" & "|1", Registry_StepRows, 2, FALSE)'
-    )
-    step1_target_expr = (
-        f'"#\'{sheet_lit}\'!" & ADDRESS({step1_row_expr}, {value_col}, 4, TRUE)'
-    )
     resume_desc = (
         f'=IF(AND({is_active_sheet}, {parked_expr}<>""), '
         f'"Skip to step " & {parked_expr}, '
         f'"Continue to step 1")'
     )
+    # Purple (default "Continue to step 1") branch carries NO link — per
+    # the substep taxonomy a purple skip never links anywhere; step 1 is
+    # simply the next row, so the user walks down. The HYPERLINK only
+    # appears on the yellow (parked) branch, where it's a real jump.
     resume_link = (
         f'=IF(AND({is_active_sheet}, {parked_expr}<>""), '
         f'HYPERLINK({parked_target_addr}, "→ step " & {parked_expr}), '
-        f'HYPERLINK({step1_target_expr}, "→ step 1 (continue)"))'
+        f'"")'
     )
 
     entry_step = {
@@ -1379,14 +1405,14 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
             sub_paste_to_render = resolve_paste_placeholders(ws.parent, ws, row, sub_paste_to_render, links_col, register_rows)
             for i, paste_val in enumerate(sub_paste_to_render):
                 cell_val = "" if (hide_debug and i >= 1) else paste_val
-                # Resume sub-row's link cell always reads as a JUMP
-                # affordance (yellow) — same convention as JMPIF/JMPNOT
-                # whose link cells are unconditionally yellow even though
-                # one branch is "continue". The body still uses
-                # purple-by-default + CF-to-yellow so the human sees the
-                # distinction between "just walking" and "actually jumping".
+                # Resume sub-row's link cell is purple-by-default, matching
+                # the rest of the row: in the steady ("Continue to step 1")
+                # state it's a skip with an empty link, so it must not read
+                # as a jump affordance. The CF rule below flips it to yellow
+                # (OP_JUMP_FILL) — and the formula reveals its HYPERLINK —
+                # only when this frame actually parked here.
                 if is_resume_substep and i == 0:
-                    link_fill = OP_JUMP_FILL
+                    link_fill = OP_NAV_FILL
                 else:
                     link_fill = GREY if cell_val else None
                 style_cell(

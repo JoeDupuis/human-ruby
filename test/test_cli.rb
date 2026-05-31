@@ -710,10 +710,21 @@ class TestCLI < Minitest::Test
               value = ws.cell(row=r, column=value_col).value
               link = ws.cell(row=r, column=links_col).value
               assert not (isinstance(value, str) and "HYPERLINK" in value and "→ step" in value), value
+              # The frame-entry resume row also links to a step's value column,
+              # but it is a purple skip by default (yellow only via CF when the
+              # frame actually parked here) and its link is blank in that
+              # steady state. Its contract is covered by
+              # TestCompiledFormulas#test_frame_entry_resume_step_has_no_link_when_purple,
+              # so exclude it from this always-yellow JMP-link assertion.
+              if isinstance(link, str) and "CallStack_parked_at" in link:
+                  continue
               if isinstance(link, str) and "HYPERLINK" in link and "→ step" in link:
                   assert value == "x", f"row {r} Value should be x, got {value!r}"
-                  fill = ws.cell(row=r, column=links_col).fill.fgColor.rgb
-                  assert fill and fill.endswith("FFEB9C"), f"row {r} step link fill should be yellow, got {fill!r}"
+                  # Conditional-jump links are purple by default (single-step
+                  # continue) and CF-flip to yellow only on the multi-step
+                  # skip branch; that color contract is owned by
+                  # TestCompiledFormulas#test_conditional_jump_continue_branch_is_purple_skip_with_no_link.
+                  # Here we only pin the link target column (value col, not A).
                   formulas.append(link)
           assert formulas, f"no step jump hyperlinks found in {path}"
           return formulas

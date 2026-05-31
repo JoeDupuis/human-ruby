@@ -27,14 +27,15 @@ module Opcodes
       new_frame_id = "=CallStack_next_frame_id"
       new_base = "=INDEX(CallStack_base, #{caller_row}) + #{a_n}*8"
 
-      child_key = child_label.to_s.gsub('"', '""')
-      child_irep = %{"#{child_key}"}
-      sheet_lookup = %{VLOOKUP(#{child_irep}, Registry_IREPs, 2, FALSE)}
-      entry_row = %{VLOOKUP(#{child_irep} & "|0", Registry_StepRows, 2, FALSE)}
-      value_col = %{VLOOKUP(#{child_irep}, Registry_IREPs, 6, FALSE)}
-      resume_link = %{=IFERROR(HYPERLINK("#'" & #{sheet_lookup} & "'!" & ADDRESS(#{entry_row}, #{value_col}, 4, TRUE), "→ " & #{sheet_lookup}), "(child irep not found)")}
       vmstack_link = %{=HYPERLINK("#VMStack_returning", "→ select Returning cells")}
 
+      # No explicit "jump to the child sheet" step: once the new frame's row
+      # is written (parked_at cleared → it becomes the active frame), the
+      # top-of-sheet "back to active frame" link routes there (via _prep,
+      # which advances NextFrameId and marks the frame ready). This mirrors
+      # the SEND ritual, which likewise ends without a jump step and relies
+      # on that link. The auto-executor navigates the same way, via
+      # Nav_back_active_frame — not a per-step hyperlink.
       <<~STEPS.strip
         1. Switch to CallStack and set these on the row marked ▶:\t\t{{SELECT_VALUES}}\t{{NAV_CS_PARKED}}\t#{next_step}\t\t#{dest}
         1a. parked_at_step (column E):\t#{next_step}\t{{NAV_CS_PARKED}}
@@ -47,7 +48,6 @@ module Opcodes
         7. parked_at_step: clear this cell — it must stay empty (this becomes the active frame).\t\t{{NAV_CS_NEXT_E}}
         8. proc_id: leave blank — class/module body frames have no Proc obj_id on heap.\t\t{{NAV_CS_NEXT_F}}
         9. return_into_reg:\t#{dest}\t{{NAV_CS_NEXT_G}}
-        10. Click the link on the right to jump to the `#{child_label}` sheet. Begin at step 0 (frame entry). NextFrameId will be advanced by the _prep sheet that gates the new frame.\t#{resume_link}
       STEPS
     end
   end
