@@ -12,13 +12,28 @@ module Opcodes
       cur = step_number
       tail = suffix.empty? ? "" : " #{suffix}"
       if target && cur && target < cur
-        <<~BODY.strip
-          Loop back (backward jump). First clear the notes column for this iteration's steps (#{target}–#{cur}) so the sheet keeps tracking where you are.\t{{NOTES_CLEAR:#{target}:#{cur}}}
-          Jump back to step #{target}.#{tail}\t{{STEP_LINK:#{target}}}
-        BODY
+        lines = []
+        # Fixed-size segments: a call-free loop (e.g. `while i < n; i += 1; end`,
+        # whose body is inline primitives) never advances the frame counter, so
+        # the segment fence would never fire and a worker could grind it forever.
+        # Bump the counter once per loop turn so the loop counts toward the chunk
+        # size. This runs FIRST (the step's header), before the note-clear that
+        # rewinds the loop — and it sits inside the NOTES_CLEAR range, so its own
+        # mark is wiped each turn and it re-fires. The fence is then evaluated by
+        # the back-button when the rewind lands the user at the loop top, a clean
+        # resumable boundary (never mid-rewind). Off (segment_frames == 0) emits
+        # nothing, so non-segmented workbooks are unchanged.
+        lines << loop_counter_bump_line if segment_frames.positive?
+        lines << "Loop back (backward jump). First clear the notes column for this iteration's steps (#{target}–#{cur}) so the sheet keeps tracking where you are.\t{{NOTES_CLEAR:#{target}:#{cur}}}"
+        lines << "Jump back to step #{target}.#{tail}\t{{STEP_LINK:#{target}}}"
+        lines.join("\n")
       elsif target
         "Skip to step #{target}.#{tail}\t{{STEP_LINK:#{target}}}"
       end
+    end
+
+    def loop_counter_bump_line
+      %{Set NextFrameId (the work counter) to the value on the right — this loop turn counts toward the segment size.\t=CallStack_next_frame_id + 1\t=HYPERLINK("#Nav_prep_next_fid", "→ NextFrameId cell")}
     end
   end
 end

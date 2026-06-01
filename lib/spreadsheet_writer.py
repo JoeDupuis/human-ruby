@@ -74,16 +74,41 @@ def clear_exit_code(wb):
     wb[ws_title][coord.replace("$", "")] = None
 
 
+def write_segment_base(wb, value):
+    """Set `Segment_base_fid` to `value` — the work-odometer reading at the
+    start of the next fixed-size segment. Raises if the workbook wasn't
+    compiled with --segment-frames (no such name)."""
+    dest = named_range_dest(wb, "Segment_base_fid")
+    if dest is None:
+        raise KeyError("Segment_base_fid named range not found — was the "
+                       "program compiled without --segment-frames?")
+    ws_title, coord = dest
+    wb[ws_title][coord.replace("$", "")] = int(value)
+
+
 def main():
+    """Two modes, dispatched by payload keys:
+
+    * stdin (`{"path", "line"}`): write the line into the next Stdin_data
+      cell and clear Exit_code (the gets pause/resume).
+    * segment seed (`{"path", "segment_base_fid": N}`): set Segment_base_fid
+      to N and clear Exit_code, so the next fixed-size segment starts a fresh
+      frame budget and doesn't reopen onto the "submit" sentinel.
+    """
     try:
         payload = json.load(sys.stdin)
         path = payload["path"]
-        # `gets` returns the line *without* the trailing newline (our
-        # cell-based model can't preserve it cleanly). The watcher chomps
-        # before sending, but be defensive — strip a stray "\n" too.
-        line = payload["line"]
-        if isinstance(line, str) and line.endswith("\n"):
-            line = line[:-1]
+        segment_mode = "segment_base_fid" in payload
+        if segment_mode:
+            base = payload["segment_base_fid"]
+            line = None
+        else:
+            # `gets` returns the line *without* the trailing newline (our
+            # cell-based model can't preserve it cleanly). The watcher chomps
+            # before sending, but be defensive — strip a stray "\n" too.
+            line = payload["line"]
+            if isinstance(line, str) and line.endswith("\n"):
+                line = line[:-1]
     except (json.JSONDecodeError, KeyError, TypeError) as exc:
         json.dump({"ok": False, "error": f"bad payload: {exc}"}, sys.stdout)
         return
@@ -95,8 +120,13 @@ def main():
         return
 
     try:
-        row = write_next_stdin(wb, line)
-        clear_exit_code(wb)
+        if segment_mode:
+            write_segment_base(wb, base)
+            clear_exit_code(wb)
+            row = None
+        else:
+            row = write_next_stdin(wb, line)
+            clear_exit_code(wb)
         wb.save(path)
     except Exception as exc:  # noqa: BLE001 — surface to Ruby caller
         json.dump({"ok": False, "error": str(exc)}, sys.stdout)

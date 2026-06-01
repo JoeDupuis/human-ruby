@@ -66,6 +66,13 @@ module HumanRuby
         when EXTENSION_REQUEST
           handle_extension(state, result.sheet_path)
           record_segment(segment, result, state, stdin_given)
+        when SEGMENT_BOUNDARY
+          # Fixed-size-segment fence: the worker finished a chunk. Clear the
+          # sentinel and advance the frame budget on the submitted sheet, then
+          # let the loop re-seed the next segment from it (same sheet, fresh
+          # budget). No stdin/extension to satisfy — just a clean continuation.
+          prepare_segment_seed(result.sheet_path, state["next_frame_id"])
+          record_segment(segment, result, state, stdin_given)
         else
           record_segment(segment, result, state, stdin_given)
           return exit_code_for(state["exit_code"]) if state["done"] || state["exit_code"]
@@ -148,6 +155,12 @@ module HumanRuby
 
     def blank_exit_code?(code)
       code.nil? || code.to_s.strip.empty?
+    end
+
+    def prepare_segment_seed(sheet_path, next_frame_id)
+      base = next_frame_id || 0
+      result = @pause.prepare_segment_seed(sheet_path, base)
+      raise "human-ruby: segment-seed write failed: #{result.error}" unless result.ok
     end
 
     def handle_stdin(sheet_path)

@@ -274,9 +274,14 @@ PROBE_CELLS = {
     # Exit_code = "stdin" mid-program). The executor uses the sentinel to
     # know it must wait for the CLI to clear the cell before walking on.
     "A1": (
-        '=IF(Exit_code="stdin","PAUSED",'
+        # SEGMENT takes priority over everything: the fixed-size-segment fence
+        # fired (work odometer advanced >= Segment_size frames into this chunk).
+        # IFERROR guards workbooks compiled without the fence (no Segment_fires
+        # name) — there it's FALSE and we fall through to the original states.
+        '=IF(IFERROR(Segment_fires,FALSE),"SEGMENT",'
+        'IF(Exit_code="stdin","PAUSED",'
         'IF(COUNTA(CallStack_irep)=0,"DONE",'
-        'CELL("address",Nav_back_active_frame)))'
+        'CELL("address",Nav_back_active_frame))))'
     ),
     "A2": '=IFERROR(CELL("address",Nav_prep_next_fid),"")',
     "A3": '=IFERROR(CELL("address",Nav_prep_ready),"")',
@@ -436,6 +441,7 @@ def execute(xlsx_path, soffice, profile, workdir, max_steps=None, trace=False,
     install_probe(xlsx_path)
     trace_log = []
     stop_reached = False
+    segment_reached = False
     last_location = None
     last_repeats = 0
     pause_ticks = 0
@@ -467,6 +473,16 @@ def execute(xlsx_path, soffice, profile, workdir, max_steps=None, trace=False,
             time.sleep(pause_poll)
             continue
         pause_ticks = 0
+
+        # SEGMENT: the fixed-size-segment fence fired. The walkthrough is
+        # paused at a chunk boundary — the human would paste the `segment`
+        # sentinel and submit; the host re-dispatches the next segment. For
+        # the executor (used off the live path for calibration/estimation)
+        # this is just a clean stop we record and count.
+        if probe == "SEGMENT":
+            trace_log.append({"tick": tick, "note": "segment fence reached"})
+            segment_reached = True
+            break
 
         if probe == "DONE" or not probe:
             trace_log.append({"tick": tick, "note": f"probe={probe!r}, stopping"})
@@ -545,6 +561,7 @@ def execute(xlsx_path, soffice, profile, workdir, max_steps=None, trace=False,
 
     return {
         "stop_reached": stop_reached,
+        "segment_reached": segment_reached,
         "ticks": tick + 1,
         "stdout": stdout_lines,
         "trace": trace_log if trace else None,

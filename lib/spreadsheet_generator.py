@@ -1606,7 +1606,26 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
                font=Font(name="Arial", bold=True, size=11),
                fill=YELLOW, border=THIN_BORDER, alignment=CENTER)
     next_fid_value_addr = f"$C${next_fid_row}"
-    row += 2  # blank spacer row below NextFrameId
+    row += 1
+
+    # Segment_base_fid: the work-odometer (NextFrameId) reading at the start of
+    # the current fixed-size segment. The fence fires when
+    # NextFrameId - Segment_base_fid >= Segment_size. The host updates this cell
+    # (and clears Exit_code) when re-dispatching the next segment; 0 = first
+    # segment. Sits above the pop-able data rows so it survives every RETURN,
+    # exactly like NextFrameId.
+    seg_base_row = row
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=2)
+    style_cell(ws, row, 1, "Segment base fid",
+               font=Font(name="Arial", bold=True, size=11),
+               fill=GREY, border=THIN_BORDER, alignment=CENTER)
+    ws.cell(row=row, column=2).fill = GREY
+    ws.cell(row=row, column=2).border = THIN_BORDER
+    style_cell(ws, row, 3, 0,
+               font=Font(name="Arial", bold=True, size=11),
+               fill=YELLOW, border=THIN_BORDER, alignment=CENTER)
+    seg_base_value_addr = f"$C${seg_base_row}"
+    row += 2  # blank spacer row below
 
     # Column order matches the SEND-ritual write order so the human types
     # straight across the row without jumping back over `ready`:
@@ -1686,6 +1705,7 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
         "first_data_row": first_data_row,
         "last_data_row": last_data_row,
         "next_fid_value_addr": next_fid_value_addr,
+        "seg_base_value_addr": seg_base_value_addr,
     }
 
 
@@ -2018,8 +2038,74 @@ def define_nav_paused(wb, paused_sheet_name):
     define_workbook_name(wb, "Nav_paused", f"'{paused_sheet_name}'!$A$1")
 
 
+def build_segment_sheet(wb, taken_names):
+    """Landing page for the fixed-size-segment fence (built only when
+    --segment-frames > 0). The back-button routes here once the work
+    odometer (CallStack_next_frame_id) has advanced Segment_size frames into
+    the current chunk. Mirrors the `gets` pause: paste the sentinel, save,
+    submit — except the host re-dispatches the next segment instead of
+    feeding stdin."""
+    title = safe_sheet_name("segment", taken_names)
+    ws = wb.create_sheet(title=title)
+    ws.column_dimensions["A"].width = 70
+    ws.column_dimensions["B"].width = 16
+    ws.column_dimensions["C"].width = 28
+
+    style_cell(ws, 1, 1, "End of this work chunk", font=TITLE_FONT)
+    ws.merge_cells("A2:C2")
+    style_cell(ws, 2, 1,
+               "You've finished this segment of the program. Paste the "
+               "sentinel below into the Exit code cell, then save and submit. "
+               "The next worker picks up exactly where you stopped — nothing "
+               "is lost.",
+               font=ITALIC_FONT, alignment=WRAP_TOP_LEFT)
+    ws.row_dimensions[2].height = 56
+    write_table_header(ws, 3, ["Do this", "Paste", "Link"])
+    style_cell(ws, 4, 1,
+               "Paste this into the Exit code cell, then save & submit:",
+               font=NORMAL_FONT, fill=OP_WRITE_FILL, border=THIN_BORDER,
+               alignment=WRAP_TOP_LEFT)
+    style_cell(ws, 4, 2, "segment", font=NORMAL_FONT, fill=OP_WRITE_FILL,
+               border=THIN_BORDER, alignment=CENTER)
+    style_cell(ws, 4, 3,
+               '=HYPERLINK("#Exit_code", "→ exit-code cell")',
+               font=NORMAL_FONT, fill=OP_WRITE_FILL, border=THIN_BORDER,
+               alignment=WRAP_TOP_LEFT)
+    return title
+
+
+def define_segment_fence(wb, callstack_meta, done_sheet_name, taken_names,
+                         segment_frames):
+    """Wire the fixed-size-segment fence.
+
+    `Segment_base_fid` and `Segment_fires` are ALWAYS defined so the
+    back-button's segment branch resolves on every workbook. When
+    segmentation is off, `Segment_fires` is FALSE (the branch is inert and
+    the computed back-button value is unchanged) and `Nav_segment` aliases
+    the Done sheet, mirroring how `Nav_paused` stays valid for gets-free
+    programs."""
+    cs_sheet = quote_sheet(callstack_meta["sheet_name"])
+    define_workbook_name(wb, "Segment_base_fid",
+                         f"{cs_sheet}!{callstack_meta['seg_base_value_addr']}")
+    if segment_frames and segment_frames > 0:
+        define_workbook_name(
+            wb, "Segment_fires",
+            f"(CallStack_next_frame_id - Segment_base_fid) >= {int(segment_frames)}")
+        seg_sheet = build_segment_sheet(wb, taken_names)
+        define_workbook_name(wb, "Nav_segment", f"'{seg_sheet}'!$A$1")
+    else:
+        define_workbook_name(wb, "Segment_fires", "FALSE")
+        define_workbook_name(wb, "Nav_segment", f"'{done_sheet_name}'!$A$1")
+
+
 def back_to_active_frame_link():
-    # Three-way routing:
+    # Four-way routing:
+    #   0. Segment_fires → fixed-size-segment fence. The work-odometer
+    #      (CallStack_next_frame_id) has advanced >= Segment_size frames since
+    #      this chunk began; tell the human to paste the `segment` sentinel and
+    #      submit. Gated by the `Segment_fires` named range, which is FALSE on
+    #      workbooks compiled without --segment-frames, so this branch is inert
+    #      there (same value as before) — no flag threading needed.
     #   1. Exit_code = "stdin" → gets pause sentinel. The CLI is waiting on
     #      terminal stdin; tell the human to save+close.
     #   2. CallStack empty → program finished (RETURN from main, or `exit N`
@@ -2030,11 +2116,13 @@ def back_to_active_frame_link():
     # a #N/A target) was the original reason for using IF rather than IFERROR
     # — the same constraint applies to the new pause branch.
     return (
-        "=IF(Exit_code=\"stdin\", "
+        "=IF(Segment_fires, "
+        "HYPERLINK(\"#Nav_segment\", \"⏸ End of work chunk — paste `segment` & submit\"), "
+        "IF(Exit_code=\"stdin\", "
         "HYPERLINK(\"#Nav_paused\", \"⏸ Save & close — CLI is waiting for stdin\"), "
         "IF(COUNTA(CallStack_irep)=0, "
         "HYPERLINK(\"#Nav_done\", \"🎉 You're done!\"), "
-        "HYPERLINK(\"#Nav_back_active_frame\", \"↩ back to next step in active frame\")))"
+        "HYPERLINK(\"#Nav_back_active_frame\", \"↩ back to next step in active frame\"))))"
     )
 
 
@@ -2880,6 +2968,9 @@ def main():
     hide_debug = bool(data.get("hide_debug", False))
     max_stack_depth = int(data.get("max_stack_depth", 8))
     object_heap_size = int(data.get("object_heap_size", 500))
+    # Fixed-size segments: fence the walkthrough every `segment_frames` advances
+    # of the work odometer (CallStack_next_frame_id). 0 disables segmentation.
+    segment_frames = int(data.get("segment_frames", 0) or 0)
     scan = data.get("scan") or {}
     max_nregs = int(scan.get("max_nregs") or 1)
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
@@ -2942,6 +3033,8 @@ def main():
     define_nav_back_active_frame(wb)
     define_nav_done(wb, done_sheet_name)
     define_nav_paused(wb, done_sheet_name)
+    define_segment_fence(wb, callstack_meta, done_sheet_name, taken_names,
+                         segment_frames)
     define_callstack_row_nav_names(wb, callstack_meta)
     wire_irep_formulas(wb, irep_meta_list)
     wire_vmstack_formulas(wb, vmstack_meta)

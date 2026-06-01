@@ -98,6 +98,20 @@ def explicit_exit_code(wb):
     return raw[0] if raw else None
 
 
+def next_frame_id(wb):
+    """The work odometer — `CallStack_next_frame_id`. Monotonic across the
+    whole run (survives every RETURN). The host reads it at a segment
+    boundary to set the next segment's `Segment_base_fid`. Returns an int,
+    or None if the workbook predates the counter."""
+    raw = cells_from_named_range(wb, "CallStack_next_frame_id")
+    if not raw or raw[0] in (None, ""):
+        return None
+    try:
+        return int(raw[0])
+    except (TypeError, ValueError):
+        return None
+
+
 def latest_extension_request(wb):
     """Return the latest (kind, args) pair from the Extension sheet —
     i.e. the request the watcher needs to dispatch right now. Returns
@@ -149,10 +163,12 @@ def main():
         done = callstack_empty(wb)
         exit_code = explicit_exit_code(wb)
         extension = latest_extension_request(wb)
+        nfid = next_frame_id(wb)
     finally:
         wb.close()
     json.dump({"ok": True, "stdout": lines, "done": done,
-               "exit_code": exit_code, "extension": extension}, sys.stdout)
+               "exit_code": exit_code, "extension": extension,
+               "next_frame_id": nfid}, sys.stdout)
 
 
 if __name__ == "__main__":

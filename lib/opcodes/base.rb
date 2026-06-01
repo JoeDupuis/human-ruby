@@ -78,6 +78,13 @@ module Opcodes
       @context[:instruction_index]
     end
 
+    # Fixed-size-segment chunk size (frames per segment); 0 = segmentation off.
+    # Loop renderers use it to decide whether to emit a work-counter bump so a
+    # call-free loop still advances the segment fence.
+    def segment_frames
+      @context[:segment_frames].to_i
+    end
+
     # Walk back through the instruction stream from the current index and
     # return the most recent instruction that wrote to `reg` (or nil if
     # none did, or if the context didn't thread the full instruction
