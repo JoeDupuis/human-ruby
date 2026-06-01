@@ -109,3 +109,96 @@ Common case: pre-seeded inputs (`--inputs`) → zero runtime pauses → **one se
 4. **Confirm:** HTMLQuestion approach (worker opens the sheet in a new tab from the HIT, returns, clicks submit) is acceptable for v1.
 
 I can start **Phase A now** — it needs nothing from you.
+
+---
+
+# v2 — multi-worker, resilient, resumable (2026-05-31)
+
+v1 (above, Phases A–E) is built and live-proven on the Sandbox: single sheet, single worker, segmented at pauses, trust-the-worker. v2 makes it **safe under multiple workers, resilient to slow/failed workers, budget-bounded, and resumable** — without adding an inbound server.
+
+## Origin problem this fixes
+
+A single OneDrive item is reused for the whole run and its **anonymous edit link is visible and clickable in the HIT *preview*** (no accept required), and survives abandon/re-accept. `max_assignments: 1` blocks two workers *accepting* at once, but not preview editors or return/re-accept overlap. So the shared-file model has no per-worker isolation — two people can edit the one canonical file.
+
+## The fix: option D — "pre-bound HITs", no inbound server
+
+The CLI owns `create_hit`, so it provisions everything **up front**, before any worker exists. For a segment it wants done by up to N humans:
+
+1. snapshot the canonical state,
+2. make **N OneDrive copies** (one per HIT), mint an edit link per copy,
+3. post **N HITs**, each carrying its own copy's link, `max_assignments: 1`,
+4. record an in-memory **`dispatch_id → copy`** map.
+
+A worker just opens a link that already points at an existing, disposable copy. **One HIT = one copy.** On submission, the map says which file to read back. No `assignmentId` routing, no accept-time hook, **host is outbound-only** (no port, no public URL, no new attack surface). `hitId`/`assignmentId`/`workerId` are opaque strings — used only as hash keys, never need to be contiguous.
+
+Rejected for now: ExternalQuestion + our own server (accept-time routing). It's cleaner *when you own the platform*, but needs a public URL/open port the user wants to avoid today. It drops in later as another `Platform` backend (below) with no VM/orchestrator change.
+
+## Layers (each addition lands in exactly one)
+
+- **VM / sheet generation** — unchanged core.
+- **State (de)serializer** — *future pillar, only for deep resume (flavor 3 below).* Read full register/heap/stack state out of a sheet → layout-independent snapshot → write into a freshly-generated sheet. Not built in v2.
+- **Orchestrator** — the policy brain: segment loop, **re-dispatch policy**, **budget ledger**, retry/crash, **checkpoint + resume**. Talks to platforms through a neutral `dispatch_id`.
+- **Platform backends** — realize `post(seeded_segment, redundancy:, timeout:) → DispatchResult`. Three: `local`/Manual (default, testing) · `mturk` (option-D pre-bound) · `audience`/`server` (the planned AudienceAdapter demo platform — its own backend, does NOT touch MTurk; accept-time routing native there, so the multi-HIT-redundancy and anti-spam contortions vanish). **MTurk specifics (hit ids, copy-per-HIT, crowd-form) stay sealed inside `MTurkPlatform` — never leak upward.**
+- **Sinks** — `TraceStore` (archives every result + doubles as resume checkpoint), `Estimator` (pre-flight cost; drives adaptive timeout), budget ledger.
+
+Redundancy lives in the **request** ("up to N humans on this segment"); MTurk realizes it as N HITs, a server as one task with N slots.
+
+## Dispatch contract (platform-agnostic)
+
+```
+DispatchResult{ outcome: :done | :stuck | :paused,   # paused = stdin/extension
+                comment: String?,                    # always-optional free text
+                worker_id:, accepted_at:, submitted_at: }
+```
+
+MTurk reads these from the assignment answer-XML; a server reads them from its form. The crowd-form gains a **"Did you finish? Done / Couldn't finish"** selector + an **always-present comment box**. `:stuck` + comment is the VM-improvement signal → archived + triggers retry. ("What went wrong" and "general comment" collapse into one comment box + the outcome selector.)
+
+## Re-dispatch policy (timeout + fail + budget + crash are ONE loop)
+
+A segment stays "open" until a good result lands. The orchestrator decides when to add help and when to give up:
+
+| Lever | Trigger | Default | Flag |
+|---|---|---|---|
+| Add a backup worker | no submission after **timeout** | adaptive `est_substeps × secs/step` (Estimator), fallback **10 min**; **don't cancel** the original, just add one | `--hit-timeout` |
+| Retry | submission `outcome: :stuck`, or invalid-on-arrival | re-dispatch a fresh copy to a new worker | — |
+| Per-segment cap | attempts on one segment | **3** | `--max-attempts-per-segment` |
+| Task ceiling | total HITs (or $) for the run | when hit → **pause + ask operator** (continue/abort); never silently spend | `--budget` / `--max-hits` |
+| Crash | **3** consecutive distinct-worker fails on the same segment | abort + dump all failure reports + sheets | `--max-fails` |
+
+**Every backup/retry checks the budget ledger before launching** — so aggressive timeouts can't blow the ceiling. **Budget = BOTH** a per-segment attempt cap AND a task-wide ceiling (user decision). **Pay good-faith failures too** (MTurk reputation + you want the stuck-report data) — fails draw from the budget.
+
+## TraceStore = checkpoint = debug artifact (one thing)
+
+The host already downloads each segment's sheet to read state. Keep it instead of discarding:
+
+```
+traces/run-<id>/
+  seg-<n>-<dispatch_id>.xlsx     # the human's actual filled sheet
+  manifest.json                  # worker_id, timing, exit_code, stdin_given, outcome, comment
+```
+
+Same artifact serves **debugging**, **resume**, and **offline calibration** (diff an archived human sheet vs a machine trace).
+
+## Resume (plain only in v2; deeper flavors deferred)
+
+High-ROI for dev iteration — avoid re-walking a whole program by hand to test a one-opcode fix.
+
+- **(1) Plain resume — BUILD NOW.** `--resume <run-id>` continues from the last archived checkpoint, *same program* (crash/abandon recovery). The TraceStore sheet *is* the checkpoint; this is a resume-manifest (segment index, stdin position, item/canonical pointer) + a load path. Extends the v1 Phase-E RESUME intent.
+- **(2) Reseed — designed-for, deferred.** Hand-edit a checkpoint sheet and continue from it (fix a wrong value). Mechanically "swap the checkpoint file."
+- **(3) Resume with a fixed VM — deferred.** Regenerate the walkthrough for remaining segments from a patched VM while carrying computed state over. Needs the layout-independent **state (de)serializer** — the main scope balloon; build only when needed.
+
+Design the v2 checkpoint format so (2) is a file swap and (3) is additive.
+
+## Estimator (machine executor, OFF the live human path)
+
+Optional pre-flight dry-run → counts **substeps** (price-per-step) + **segments** (per-HIT reward) → cost estimate; also feeds the adaptive timeout. Pricing modes: **exact** (dry-run with known inputs — can't price a blocking `gets` ahead), **static** (count irep opcodes = a floor only, wrong on loops/recursion), **budget-cap** (operator bounds instead of predicting — handles blocking). The executor **stays in the product** as this estimator/calibrator; it is **never the runtime authority** (never grades or replaces the live human — that would defeat the premise).
+
+## Build phases
+
+- **P1 — Platform seam + DispatchResult (behavior-preserving).** Extract a `Platform` interface from `MTurkRunner` (`post(seeded_segment, redundancy:, timeout:) → DispatchResult`), introduce the neutral `dispatch_id` and the `DispatchResult` value object. `MTurkPlatform` wraps today's single-HIT flow; the segment loop moves to a platform-agnostic orchestrator. Existing behavior and tests unchanged.
+- **P2 — One copy per HIT + TraceStore (the origin fix).** Replace the reused single OneDrive item with a fresh disposable copy per HIT (`graph` gains copy/upload-N); archive each downloaded sheet + manifest under `traces/run-<id>/`. Map `dispatch_id → copy`.
+- **P3 — Re-dispatch policy.** Crowd-form `{outcome, comment}` + answer parsing into `DispatchResult`, then the unified loop: timeout→backup, per-segment cap, budget ledger + task ceiling (pause+ask), retry-on-stuck, crash on 3 consecutive fails. Estimator + adaptive timeout cross-cut (fixed-10min fallback ⇒ non-blocking).
+- **P4 — Plain resume.** Checkpoint manifest at each boundary (TraceStore sheet = the checkpoint) + `--resume <run-id>` load path.
+- **P5 — Audience/server backend (future).** The demo platform as a second `Platform` impl, when it exists. Redundancy becomes one-task-N-slots; anti-spam/anti-hoard contortions disappear. Not built until there's a platform to integrate against.
+
+Origin issue is resolved at **P2**; P3–P4 are the resilience/iteration machinery.

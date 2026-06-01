@@ -2,75 +2,46 @@ require "minitest/autorun"
 require "stringio"
 
 $LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
-require "mturk_runner"
+require "segment_runner"
 
 class TestMTurkRunner < Minitest::Test
-  Assignment = Struct.new(:assignment_id, :worker_id)
+  class FakePlatform
+    include HumanRuby::Platform
 
-  class FakeGraph
     attr_reader :log
-    def initialize
+
+    def initialize(sheet_path: "prog.xlsx")
+      @sheet_path = sheet_path
       @log = []
-      @n = 0
-      @tag = 0
+      @segment = 0
     end
 
-    def upload(_path, name, folder: nil)
-      @log << [:upload, name, folder]
-      "ITEM1"
+    def post(dispatch_id:, seed_path: nil)
+      @segment += 1
+      @log << [:post, dispatch_id, seed_path]
+      { dispatch_id: dispatch_id, segment: @segment }
     end
 
-    def create_link(item)
-      @n += 1
-      @log << [:create_link, item]
-      { url: "https://edit/#{@n}", permission_id: "perm#{@n}" }
+    def await(handle)
+      @log << [:await, handle[:segment]]
+      HumanRuby::DispatchResult.new(
+        dispatch_id: handle[:dispatch_id],
+        sheet_path: @sheet_path,
+        worker_id: "W#{handle[:segment]}",
+        accepted_at: nil, submitted_at: nil,
+        outcome: nil, comment: nil
+      )
     end
 
-    def revoke(_item, perm)
-      @log << [:revoke, perm]
+    def settle(handle)
+      @log << [:settle, handle[:segment]]
       true
     end
 
-    def content_tag(_item)
-      @tag += 1
-      "ctag-#{@tag}"
-    end
-
-    def download(_item, path) = path
-    def update_content(_item, _path) = true
-  end
-
-  class FakeMTurk
-    attr_reader :log
-    def initialize
-      @log = []
-      @n = 0
-    end
-
-    def create_hit(**_kw)
-      @n += 1
-      @log << [:create_hit]
-      "HIT#{@n}"
-    end
-
-    def submitted_assignment(hit)
-      @log << [:submitted_assignment, hit]
-      Assignment.new("A-#{hit}", "W1")
-    end
-
-    def approve(aid, **_kw)
-      @log << [:approve, aid]
+    def teardown
+      @log << [:teardown]
       true
     end
-
-    def expire(hit)
-      @log << [:expire, hit]
-      true
-    end
-  end
-
-  class NeverSubmitMTurk < FakeMTurk
-    def submitted_assignment(_hit) = nil
   end
 
   class FakePause
@@ -95,15 +66,58 @@ class TestMTurkRunner < Minitest::Test
     end
   end
 
-  def build(states, stdin: StringIO.new, out: StringIO.new, mturk: nil, reader: nil, **opts)
-    @graph = FakeGraph.new
-    @mturk = mturk || FakeMTurk.new
+  class FakeTrace
+    attr_reader :records
+    def initialize
+      @records = []
+    end
+
+    def record(segment:, dispatch_id:, sheet_path:, manifest:)
+      @records << { segment: segment, dispatch_id: dispatch_id, sheet_path: sheet_path, manifest: manifest }
+    end
+  end
+
+  class PollFakePlatform
+    include HumanRuby::Platform
+
+    attr_reader :log
+
+    def initialize(results)
+      @results = results.dup
+      @log = []
+      @map = {}
+    end
+
+    def post(dispatch_id:, seed_path: nil)
+      @log << [:post, dispatch_id, seed_path]
+      @map[dispatch_id] = @results.shift
+      { dispatch_id: dispatch_id }
+    end
+
+    def poll(handle)
+      @map[handle[:dispatch_id]]
+    end
+
+    def settle(handle)
+      @log << [:settle, handle[:dispatch_id]]
+      true
+    end
+
+    def teardown
+      @log << [:teardown]
+      true
+    end
+  end
+
+  def build(states, stdin: StringIO.new, out: StringIO.new, platform: nil, reader: nil, trace: nil, **opts)
+    @platform = platform || FakePlatform.new
     @pause = FakePause.new
+    @trace = trace
     @out = out
     r = reader || ->(_p) { states.shift }
-    HumanRuby::MTurkRunner.new(
-      "prog.xlsx", graph: @graph, mturk: @mturk, pause: @pause,
-      reader: r, sleeper: ->(_s) {}, out: out, err: StringIO.new, stdin: stdin, **opts
+    HumanRuby::SegmentRunner.new(
+      @platform, pause: @pause, reader: r, sleeper: ->(_s) {},
+      out: out, err: StringIO.new, stdin: stdin, trace: trace, **opts
     )
   end
 
@@ -116,9 +130,9 @@ class TestMTurkRunner < Minitest::Test
     ])
     assert_equal 0, runner.run
     assert_equal "a\nb\n", @out.string
-    assert_equal 2, @mturk.log.count { |e| e.first == :create_hit }, "two segments -> two HITs"
-    assert_equal 2, @mturk.log.count { |e| e.first == :approve }
-    assert_equal 2, @graph.log.count { |e| e.first == :revoke }, "each segment's link revoked"
+    assert_equal 2, @platform.log.count { |e| e.first == :post }, "two segments -> two posts"
+    assert_equal 2, @platform.log.count { |e| e.first == :settle }
+    assert_equal 2, @platform.log.count { |e| e.first == :await }
     assert_equal [[:dispatch_extension, "File.read", "/x"], [:write_extension, "resp", ""]], @pause.calls
   end
 
@@ -134,38 +148,102 @@ class TestMTurkRunner < Minitest::Test
   def test_explicit_nonzero_exit_code_propagates
     runner = build([ok("exit_code" => "7", "stdout" => [], "done" => true)])
     assert_equal 7, runner.run
-    assert_equal 1, @mturk.log.count { |e| e.first == :create_hit }, "single segment"
+    assert_equal 1, @platform.log.count { |e| e.first == :post }, "single segment"
   end
 
-  def test_uploads_once_and_links_per_segment_and_writes_stdin
+  def test_each_segment_gets_a_distinct_dispatch_id
     runner = build([
       ok("exit_code" => "stdin", "stdout" => [], "done" => false),
       ok("exit_code" => nil, "stdout" => [], "done" => true),
     ], stdin: StringIO.new("x\n"))
     runner.run
-    assert_equal 1, @graph.log.count { |e| e.first == :upload }
-    assert_equal "human-ruby", @graph.log.find { |e| e.first == :upload }[2], "uploads into the folder"
-    assert_equal 2, @graph.log.count { |e| e.first == :create_link }
-    assert_equal [[:write_stdin, "x"]], @pause.calls, "the stdin line was actually written"
+    ids = @platform.log.select { |e| e.first == :post }.map(&:last)
+    assert_equal 2, ids.length
+    assert_equal ids.length, ids.uniq.length, "dispatch ids must be neutral and distinct per segment"
+    assert_equal [[:write_stdin, "x"]], @pause.calls, "the stdin line was actually written into the result sheet"
   end
 
-  def test_unreadable_sheet_aborts_without_looping_paid_hits
+  def test_unreadable_sheet_aborts_without_looping
     runner = build([], reader: ->(_p) { { "ok" => false, "error" => "BadZipFile" } })
     err = assert_raises(RuntimeError) { runner.run }
     assert_match(/could not read the worker's sheet/, err.message)
-    assert_equal 1, @mturk.log.count { |e| e.first == :create_hit }, "must NOT post a second paid HIT on a bad read"
+    assert_equal 1, @platform.log.count { |e| e.first == :post }, "must NOT post a second segment on a bad read"
   end
 
   def test_stdin_eof_exits_cleanly
     runner = build([ok("exit_code" => "stdin", "stdout" => [], "done" => false)], stdin: StringIO.new(""))
     assert_equal 0, runner.run
-    assert_equal 1, @mturk.log.count { |e| e.first == :create_hit }
+    assert_equal 1, @platform.log.count { |e| e.first == :post }
     assert_empty @pause.calls, "EOF must not write a blank stdin line"
   end
 
-  def test_await_submission_times_out_when_nobody_submits
-    runner = build([ok("done" => true)], mturk: NeverSubmitMTurk.new, lifetime: 5, poll_interval: 1)
+  def test_teardown_always_runs
+    runner = build([ok("exit_code" => "0", "stdout" => [], "done" => true)])
+    runner.run
+    assert_equal 1, @platform.log.count { |e| e.first == :teardown }
+  end
+
+  def test_teardown_runs_even_on_error
+    runner = build([], reader: ->(_p) { raise "boom" })
+    assert_raises(RuntimeError) { runner.run }
+    assert_equal 1, @platform.log.count { |e| e.first == :teardown }
+  end
+
+  def test_gives_up_after_max_segments
+    states = Array.new(5) { ok("exit_code" => "stdin", "stdout" => [], "done" => false) }
+    runner = build(states, stdin: StringIO.new("a\nb\nc\nd\ne\n"), max_segments: 3)
     err = assert_raises(RuntimeError) { runner.run }
-    assert_match(/expired/, err.message)
+    assert_match(/gave up after 3 segments/, err.message)
+  end
+
+  def test_next_segment_seeds_from_the_winning_dispatchs_filled_sheet
+    runner = build([
+      ok("exit_code" => "stdin", "stdout" => [], "done" => false),
+      ok("exit_code" => nil, "stdout" => [], "done" => true),
+    ], stdin: StringIO.new("x\n"))
+    runner.run
+    seeds = @platform.log.select { |e| e.first == :post }.map { |e| e[2] }
+    assert_nil seeds[0], "first segment has no seed -> platform uses the canonical workbook"
+    assert_equal "prog.xlsx", seeds[1], "next segment seeds from the adopted filled copy of the prior dispatch"
+  end
+
+  def test_records_a_trace_per_segment
+    trace = FakeTrace.new
+    runner = build([
+      ok("exit_code" => "stdin", "stdout" => [], "done" => false),
+      ok("exit_code" => "0", "stdout" => ["ok"], "done" => true),
+    ], stdin: StringIO.new("hi\n"), trace: trace)
+    runner.run
+    assert_equal 2, trace.records.length, "one trace per segment"
+    assert_equal [1, 2], trace.records.map { |r| r[:segment] }
+    assert(trace.records.all? { |r| r[:sheet_path] == "prog.xlsx" }, "each trace archives the filled sheet")
+    assert_equal "W1", trace.records.first[:manifest][:worker_id]
+    assert_equal true, trace.records.first[:manifest][:stdin_given], "stdin segment records the line was given"
+    assert_equal "0", trace.records.last[:manifest][:exit_code]
+  end
+
+  def test_runs_without_a_trace_store
+    runner = build([ok("exit_code" => "0", "stdout" => [], "done" => true)])
+    assert_equal 0, runner.run
+  end
+
+  def test_incomplete_submission_is_retried_not_advanced_with_the_failed_sheet
+    bad = HumanRuby::DispatchResult.new(
+      dispatch_id: "d1", sheet_path: "incomplete.xlsx", worker_id: "W1",
+      accepted_at: nil, submitted_at: nil, outcome: nil, comment: nil
+    )
+    good = HumanRuby::DispatchResult.new(
+      dispatch_id: "d2", sheet_path: "done.xlsx", worker_id: "W2",
+      accepted_at: nil, submitted_at: nil, outcome: nil, comment: nil
+    )
+    states = {
+      "incomplete.xlsx" => { "ok" => true, "exit_code" => nil, "stdout" => [], "done" => false },
+      "done.xlsx" => { "ok" => true, "exit_code" => "0", "stdout" => ["ok"], "done" => true }
+    }
+    platform = PollFakePlatform.new([bad, good])
+    runner = build([], platform: platform, reader: ->(p) { states.fetch(p) })
+    assert_equal 0, runner.run
+    assert_equal 2, platform.log.count { |e| e.first == :post },
+                 "a submission that never reached a STOP is retried, not advanced with the failed sheet"
   end
 end
