@@ -1,8 +1,78 @@
+require "rexml/document"
+require "json"
+
 module HumanRuby
   class MTurkClient
-    SANDBOX_ENDPOINT = "https://mturk-requester-sandbox.us-east-1.amazonaws.com".freeze
-    PRODUCTION_ENDPOINT = "https://mturk-requester.us-east-1.amazonaws.com".freeze
-    REGION = "us-east-1".freeze
+    SANDBOX_ENDPOINT = "https://mturk-requester-sandbox.us-east-1.amazonaws.com"
+    PRODUCTION_ENDPOINT = "https://mturk-requester.us-east-1.amazonaws.com"
+    WORKER_SANDBOX_URL = "https://workersandbox.mturk.com"
+    WORKER_PRODUCTION_URL = "https://worker.mturk.com"
+    REGION = "us-east-1"
+
+    Answer = Struct.new(:outcome, :comment, keyword_init: true)
+    CreatedHit = Struct.new(:hit_id, :hit_type_id, keyword_init: true)
+
+    def self.parse_answer(xml)
+      fields = answer_fields(xml)
+      task = task_answers(fields["taskAnswers"])
+      Answer.new(
+        outcome: outcome_for(task["outcome"] || fields["outcome"]),
+        comment: blank_to_nil(task["comment"] || fields["comment"])
+      )
+    end
+
+    def self.task_answers(raw)
+      return {} if raw.nil? || raw.to_s.strip.empty?
+
+      parsed = JSON.parse(raw)
+      parsed = parsed.first if parsed.is_a?(Array)
+      parsed.is_a?(Hash) ? parsed : {}
+    rescue JSON::ParserError
+      {}
+    end
+
+    def self.answer_fields(xml)
+      fields = {}
+      return fields if xml.nil? || xml.to_s.strip.empty?
+
+      doc = REXML::Document.new(xml.to_s)
+      REXML::XPath.each(doc, "//*[local-name()='Answer']") do |answer|
+        id = text_of(answer, "QuestionIdentifier")
+        free = text_of(answer, "FreeText")
+        fields[id] = free unless id.nil?
+      end
+      fields
+    rescue REXML::ParseException
+      {}
+    end
+
+    def self.text_of(answer, name)
+      node = REXML::XPath.first(answer, "*[local-name()='#{name}']")
+      node&.text
+    end
+
+    def self.outcome_for(value)
+      if value.is_a?(Hash)
+        return :stuck if truthy?(value["stuck"])
+        return :done if truthy?(value["done"])
+
+        return nil
+      end
+
+      case value.to_s.strip.downcase
+      when "done" then :done
+      when "stuck" then :stuck
+      end
+    end
+
+    def self.truthy?(value)
+      value == true || value.to_s.strip.downcase == "true"
+    end
+
+    def self.blank_to_nil(value)
+      stripped = value.to_s.strip
+      stripped.empty? ? nil : stripped
+    end
 
     def initialize(sandbox: true, profile: nil, client: nil)
       @sandbox = sandbox
@@ -23,7 +93,14 @@ module HumanRuby
         max_assignments: 1,
         keywords: keywords
       )
-      resp.hit.hit_id
+      CreatedHit.new(hit_id: resp.hit.hit_id, hit_type_id: resp.hit.hit_type_id)
+    end
+
+    def worker_preview_url(hit_type_id)
+      return nil if hit_type_id.nil?
+
+      base = @sandbox ? WORKER_SANDBOX_URL : WORKER_PRODUCTION_URL
+      "#{base}/mturk/preview?groupId=#{hit_type_id}"
     end
 
     def hit(hit_id)

@@ -2,6 +2,7 @@ require "net/http"
 require "json"
 require "uri"
 require "fileutils"
+require "securerandom"
 require "time"
 
 module HumanRuby
@@ -108,6 +109,13 @@ module HumanRuby
     def permissions(item_id)
       res = request(:get, "/me/drive/items/#{item_id}/permissions")
       JSON.parse(res.body)["value"]
+    end
+
+    def provision_copy(local_path, folder: nil, name: nil)
+      remote_name = name || "human-ruby-#{SecureRandom.hex(8)}.xlsx"
+      item_id = upload(local_path, remote_name, folder: folder)
+      link = create_link(item_id)
+      { item_id: item_id, url: link[:url], permission_id: link[:permission_id] }
     end
 
     def create_link(item_id)

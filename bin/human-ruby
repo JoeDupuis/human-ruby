@@ -44,6 +44,7 @@ class HumanRubyCLI
     first = @args.first
     return "run" if first && (first.start_with?("-") || first.end_with?(".rb"))
     return @args.shift if %w[run compile].include?(first)
+
     @args.shift
   end
 
@@ -53,13 +54,30 @@ class HumanRubyCLI
       opts.on("--inputs VALS", "Comma-separated input values") { |v| @options[:inputs] = v.split(",") }
       opts.on("--optimize", "Enable mruby compiler optimizations") { @options[:optimize] = true }
       opts.on("--open", "Open the output file after generating") { @options[:open] = true }
-      opts.on("--[no-]raw-ops", "Show the raw opcode signature in its own column (default: on)") { |v| @options[:show_raw_ops] = v }
-      opts.on("--hide-debug", "Blank the debug cells (raw op, bytecode address, step helper cells) for the final deliverable") { @options[:hide_debug] = true }
-      opts.on("--max-stack-depth N", Integer, "Pre-allocate VMStack/CallStack for N nested calls (default: 8)") { |n| @options[:max_stack_depth] = n }
-      opts.on("--object-heap-size N", Integer, "Pre-allocate N blank rows on the ObjectHeap (default: 500)") { |n| @options[:object_heap_size] = n }
-      opts.on("--keep-values", "Preserve user-edited cell values from the existing output file (VMStack/ObjectHeap/CallStack/irep registers)") { @options[:keep_values] = true }
-      opts.on("-f", "--force", "Overwrite an existing output file without prompting to preserve user-edited values") { @options[:force] = true }
-      opts.on("-r", "--require FILE", "Load an extension Ruby file (repeatable; loaded after the stock extensions so it may override)") { |f| @options[:requires] << f }
+      opts.on("--[no-]raw-ops", "Show the raw opcode signature in its own column (default: on)") do |v|
+        @options[:show_raw_ops] = v
+      end
+      opts.on("--hide-debug",
+              "Blank the debug cells (raw op, bytecode address, step helper cells) for the final deliverable") do
+        @options[:hide_debug] = true
+      end
+      opts.on("--max-stack-depth N", Integer, "Pre-allocate VMStack/CallStack for N nested calls (default: 8)") do |n|
+        @options[:max_stack_depth] = n
+      end
+      opts.on("--object-heap-size N", Integer, "Pre-allocate N blank rows on the ObjectHeap (default: 500)") do |n|
+        @options[:object_heap_size] = n
+      end
+      opts.on("--keep-values",
+              "Preserve user-edited cell values from the existing output file (VMStack/ObjectHeap/CallStack/irep registers)") do
+        @options[:keep_values] = true
+      end
+      opts.on("-f", "--force", "Overwrite an existing output file without prompting to preserve user-edited values") do
+        @options[:force] = true
+      end
+      opts.on("-r", "--require FILE",
+              "Load an extension Ruby file (repeatable; loaded after the stock extensions so it may override)") do |f|
+        @options[:requires] << f
+      end
     end
     parser.parse!(@args)
     @source = @args.shift
@@ -67,15 +85,16 @@ class HumanRubyCLI
   end
 
   def compile_xlsx
-    irep = BytecodeParser.new(@source, optimize: !!@options[:optimize]).parse
+    irep = BytecodeParser.new(@source, optimize: !@options[:optimize].nil?).parse
     inputs = @options[:inputs] || []
     output_path = @options[:output] || default_output_path(".xlsx")
     ensure_dir(output_path)
 
-    keep_values = !!@options[:keep_values]
+    keep_values = !@options[:keep_values].nil?
     if File.exist?(output_path) && !keep_values && !@options[:force] && $stdin.tty?
       choice = prompt_existing_output(output_path)
       return if choice == :cancel
+
       keep_values = (choice == :keep)
     end
 
@@ -100,18 +119,67 @@ class HumanRubyCLI
       opts.on("--optimize", "Enable mruby compiler optimizations") { @options[:optimize] = true }
       opts.on("--[no-]open", "Open the workbook in your spreadsheet app (default: on)") { |v| @options[:open] = v }
       opts.on("-v", "--verbose", "Print workbook path and streaming-status messages") { @options[:verbose] = true }
-      opts.on("--[no-]raw-ops", "Show the raw opcode signature in its own column (default: on)") { |v| @options[:show_raw_ops] = v }
+      opts.on("--[no-]raw-ops", "Show the raw opcode signature in its own column (default: on)") do |v|
+        @options[:show_raw_ops] = v
+      end
       opts.on("--hide-debug", "Blank the debug cells for the final deliverable") { @options[:hide_debug] = true }
-      opts.on("--max-stack-depth N", Integer, "Pre-allocate VMStack/CallStack for N nested calls (default: 8)") { |n| @options[:max_stack_depth] = n }
-      opts.on("--object-heap-size N", Integer, "Pre-allocate N blank rows on the ObjectHeap (default: 500)") { |n| @options[:object_heap_size] = n }
-      opts.on("--keep-values", "Preserve user-edited cell values from an existing output file") { @options[:keep_values] = true }
-      opts.on("--auto", "Run the program automatically via the dumb executor (no manual stepping; requires LibreOffice)") { @options[:auto] = true }
-      opts.on("--mturk", "Run the program via a human worker on Amazon Mechanical Turk (Sandbox)") { @options[:mturk] = true }
-      opts.on("--aws-profile NAME", "AWS named profile holding the MTurk credentials (default: AWS default chain)") { |p| @options[:aws_profile] = p }
-      opts.on("--mturk-folder NAME", "OneDrive folder to upload job sheets into (default: human-ruby)") { |f| @options[:mturk_folder] = f }
-      opts.on("--auto-max-steps N", Integer, "Cap the auto-executor at N ticks (default: unlimited; use for headless tests that need to bail on infinite loops)") { |n| @options[:auto_max_steps] = n }
+      opts.on("--max-stack-depth N", Integer, "Pre-allocate VMStack/CallStack for N nested calls (default: 8)") do |n|
+        @options[:max_stack_depth] = n
+      end
+      opts.on("--object-heap-size N", Integer, "Pre-allocate N blank rows on the ObjectHeap (default: 500)") do |n|
+        @options[:object_heap_size] = n
+      end
+      opts.on("--keep-values", "Preserve user-edited cell values from an existing output file") do
+        @options[:keep_values] = true
+      end
+      opts.on("--auto",
+              "Run the program automatically via the dumb executor (no manual stepping; requires LibreOffice)") do
+        @options[:auto] = true
+      end
+      opts.on("--mturk", "Run the program via a human worker on Amazon Mechanical Turk (Sandbox)") do
+        @options[:mturk] = true
+      end
+      opts.on("--resume RUN_ID",
+              "Resume an interrupted --mturk run from its last checkpoint (same program)") do |id|
+        @options[:resume] = id
+        @options[:mturk] = true
+      end
+      opts.on("--aws-profile NAME",
+              "AWS named profile holding the MTurk credentials (default: AWS default chain)") do |p|
+        @options[:aws_profile] = p
+      end
+      opts.on("--mturk-folder NAME", "OneDrive folder to upload job sheets into (default: human-ruby)") do |f|
+        @options[:mturk_folder] = f
+      end
+      opts.on("--trace-dir DIR",
+              "Directory to archive each segment's filled sheet + manifest under (default: traces)") do |d|
+        @options[:trace_dir] = d
+      end
+      opts.on("--max-attempts-per-segment N", Integer,
+              "Give up on a segment after N dispatched HITs (default: 3)") do |n|
+        @options[:max_attempts_per_segment] = n
+      end
+      opts.on("--max-fails N", Integer,
+              "Crash + dump after N consecutive distinct-worker failures on one segment (default: 3)") do |n|
+        @options[:max_fails] = n
+      end
+      opts.on("--max-hits N", "--budget N", Integer,
+              "Pause and ask before posting beyond N total HITs for the run (default: unbounded)") do |n|
+        @options[:max_hits] = n
+      end
+      opts.on("--hit-timeout SECONDS", Integer,
+              "Add a backup worker if a HIT gets no submission within SECONDS (default: 600)") do |n|
+        @options[:hit_timeout] = n
+      end
+      opts.on("--auto-max-steps N", Integer,
+              "Cap the auto-executor at N ticks (default: unlimited; use for headless tests that need to bail on infinite loops)") do |n|
+        @options[:auto_max_steps] = n
+      end
       opts.on("--auto-trace", "Stream the auto-executor's per-tick trace to stderr") { @options[:auto_trace] = true }
-      opts.on("-r", "--require FILE", "Load an extension Ruby file (repeatable; loaded after the stock extensions so it may override)") { |f| @options[:requires] << f }
+      opts.on("-r", "--require FILE",
+              "Load an extension Ruby file (repeatable; loaded after the stock extensions so it may override)") do |f|
+        @options[:requires] << f
+      end
     end
     parser.parse!(@args)
     @source = @args.shift
@@ -122,7 +190,9 @@ class HumanRubyCLI
   end
 
   def run_program
-    irep = BytecodeParser.new(@source, optimize: !!@options[:optimize]).parse
+    return resume_on_mturk if @options[:resume]
+
+    irep = BytecodeParser.new(@source, optimize: !@options[:optimize].nil?).parse
     inputs = @options[:inputs] || []
     output_path = @options[:output] || default_output_path(".xlsx")
     ensure_dir(output_path)
@@ -135,17 +205,17 @@ class HumanRubyCLI
       hide_debug: @options[:hide_debug],
       max_stack_depth: @options[:max_stack_depth] || 8,
       object_heap_size: @options[:object_heap_size] || 500,
-      keep_values: !!@options[:keep_values]
+      keep_values: !@options[:keep_values].nil?
     ).generate
 
     if @options[:verbose]
-      $stderr.puts "human-ruby: workbook ready at #{output_path}"
+      warn "human-ruby: workbook ready at #{output_path}"
       if @options[:mturk]
-        $stderr.puts "human-ruby: --mturk mode — provisioning the sheet and posting a Mechanical Turk (Sandbox) HIT."
+        warn "human-ruby: --mturk mode — provisioning the sheet and posting a Mechanical Turk (Sandbox) HIT."
       elsif @options[:auto]
-        $stderr.puts "human-ruby: --auto mode — driving the workbook via the dumb executor."
+        warn "human-ruby: --auto mode — driving the workbook via the dumb executor."
       else
-        $stderr.puts "human-ruby: streaming `stdout` sheet — save the file to flush output, " \
+        warn "human-ruby: streaming `stdout` sheet — save the file to flush output, " \
                      "execution ends when the CallStack is empty."
       end
     end
@@ -160,28 +230,102 @@ class HumanRubyCLI
           output_path,
           out: $stdout,
           err: $stderr,
-          verbose: !!@options[:verbose],
+          verbose: !@options[:verbose].nil?,
           max_steps: @options[:auto_max_steps],
-          trace: !!@options[:auto_trace]
+          trace: !@options[:auto_trace].nil?
         ).run
       else
-        SpreadsheetWatcher.new(output_path, verbose: !!@options[:verbose]).watch
+        SpreadsheetWatcher.new(output_path, verbose: !@options[:verbose].nil?).watch
       end
     exit(exit_code || 0)
   end
 
   def run_on_mturk(output_path)
-    require "human_ruby/graph_client"
-    require "mturk_client"
-    require "mturk_runner"
+    require "securerandom"
+    require_mturk
+    run_id = SecureRandom.hex(4)
+    resume = HumanRuby::ResumeStore.new(run_id, dir: trace_dir)
+    runner = build_mturk_runner(output_path, run_id: run_id, resume: resume)
+    install_termination_trap
+    runner.run
+  end
+
+  def resume_on_mturk
+    require "securerandom"
+    require_mturk
+    run_id = @options[:resume]
+    checkpoint = HumanRuby::ResumeStore.load(run_id, dir: trace_dir)
+    guard_resume_source!(checkpoint)
+    resume = HumanRuby::ResumeStore.new(run_id, dir: trace_dir)
+    if @options[:verbose]
+      warn "human-ruby: resuming run #{run_id} at segment #{checkpoint.next_segment} " \
+           "(#{checkpoint.stdin_consumed} stdin line(s) already consumed)"
+    end
+    runner = build_mturk_runner(
+      checkpoint.sheet_path, run_id: run_id, resume: resume, checkpoint: checkpoint
+    )
+    install_termination_trap
+    exit(runner.run || 0)
+  end
+
+  def install_termination_trap
+    %w[INT TERM].each do |sig|
+      Signal.trap(sig) { raise Interrupt }
+    end
+  end
+
+  def build_mturk_runner(seed_path, run_id:, resume:, checkpoint: nil)
     graph = HumanRuby::GraphClient.new
     graph.authenticate!
     mturk = HumanRuby::MTurkClient.new(sandbox: true, profile: @options[:aws_profile])
-    HumanRuby::MTurkRunner.new(
-      output_path, graph: graph, mturk: mturk,
-      folder: @options[:mturk_folder] || ENV["HUMAN_RUBY_MTURK_FOLDER"] || "human-ruby",
-      verbose: !!@options[:verbose]
-    ).run
+    platform = HumanRuby::MTurkPlatform.new(
+      seed_path, graph: graph, mturk: mturk,
+                 folder: @options[:mturk_folder] || ENV["HUMAN_RUBY_MTURK_FOLDER"] || "human-ruby",
+                 err: $stderr, verbose: !@options[:verbose].nil?
+    )
+    trace = HumanRuby::TraceStore.new(run_id, dir: trace_dir)
+    warn "human-ruby: recording traces under #{trace.run_dir}" if @options[:verbose]
+    ledger = HumanRuby::BudgetLedger.new(
+      max_hits: @options[:max_hits], prompt: method(:budget_prompt), out: $stderr
+    )
+    HumanRuby::SegmentRunner.new(
+      platform, out: $stdout, err: $stderr, stdin: $stdin, verbose: !!@options[:verbose],
+                trace: trace, ledger: ledger, resume: resume, source_id: current_source_id,
+                checkpoint: checkpoint,
+                max_attempts: @options[:max_attempts_per_segment] || 3,
+                max_fails: @options[:max_fails] || 3,
+                hit_timeout: @options[:hit_timeout] || 600
+    )
+  end
+
+  def guard_resume_source!(checkpoint)
+    return if checkpoint.source_id.nil? || current_source_id.nil?
+    return if checkpoint.source_id == current_source_id
+
+    abort "human-ruby: --resume #{@options[:resume]} was checkpointed for a different program " \
+          "(source has changed since the run was created). Plain resume only continues the SAME program."
+  end
+
+  def current_source_id
+    @current_source_id ||= HumanRuby::ResumeStore.source_id(@source)
+  end
+
+  def trace_dir
+    @options[:trace_dir] || ENV["HUMAN_RUBY_TRACE_DIR"] || "traces"
+  end
+
+  def require_mturk
+    require "human_ruby/graph_client"
+    require "mturk_client"
+    require "mturk_platform"
+    require "segment_runner"
+    require "budget_ledger"
+    require "trace_store"
+    require "resume_store"
+  end
+
+  def budget_prompt
+    $stdin.gets
   end
 
   def load_extensions
@@ -199,6 +343,7 @@ class HumanRubyCLI
       $stderr.flush
       answer = $stdin.gets
       return :cancel if answer.nil?
+
       case answer.strip.downcase
       when "", "y", "yes" then return :keep
       when "n", "no" then return :overwrite
@@ -215,15 +360,16 @@ class HumanRubyCLI
   def ensure_dir(path)
     dir = File.dirname(path)
     return if dir.empty? || dir == "." || Dir.exist?(dir)
+
     FileUtils.mkdir_p(dir)
   end
 
   def open_file(path)
     opener = case RUBY_PLATFORM
-    when /darwin/ then "open"
-    when /mswin|mingw|cygwin/ then "start"
-    else "xdg-open"
-    end
+             when /darwin/ then "open"
+             when /mswin|mingw|cygwin/ then "start"
+             else "xdg-open"
+             end
     system(opener, path)
   end
 end
