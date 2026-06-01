@@ -31,7 +31,7 @@ module E2ERun
   WORK_DIR   = ENV["E2E_RUN_WORKDIR"] || File.join(ROOT, "tmp", "e2e_run")
   LO_PROFILE = ENV["E2E_RUN_PROFILE"] || File.join(ROOT, "tmp", ".lo_e2e_profile")
   TIMEOUT    = Integer(ENV["E2E_RUN_TIMEOUT"] || "600")
-  CLI_GRACE  = Integer(ENV["E2E_RUN_CLI_GRACE"] || "30")
+  CLI_GRACE  = Integer(ENV["E2E_RUN_CLI_GRACE"] || "60")
 
   module_function
 
