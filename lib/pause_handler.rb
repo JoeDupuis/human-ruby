@@ -13,6 +13,14 @@ module HumanRuby
       run(WRITER_SCRIPT, JSON.generate(path: path, line: line))
     end
 
+    # Prepare a submitted sheet to seed the NEXT fixed-size segment: clear the
+    # `segment` sentinel out of Exit_code and advance Segment_base_fid to the
+    # work-odometer reading at this boundary, so the next worker starts a fresh
+    # frame budget and doesn't reopen onto the "submit" landing.
+    def prepare_segment_seed(path, base_fid)
+      run(WRITER_SCRIPT, JSON.generate(path: path, segment_base_fid: base_fid.to_i))
+    end
+
     def dispatch_extension(kind, args_str)
       return ["", "watcher: no extension request recorded in the workbook"] if kind.nil? || kind.to_s.empty?
 

@@ -17,7 +17,8 @@ module HumanRuby
                    reader: nil, pause: nil, sleeper: nil, poll_interval: 5,
                    trace: nil, policy: nil, ledger: nil, estimator: nil,
                    max_attempts: 3, max_fails: 3, hit_timeout: SegmentPolicy::DEFAULT_TIMEOUT,
-                   reward: 0.0, resume: nil, source_id: nil, checkpoint: nil)
+                   reward: 0.0, resume: nil, source_id: nil, checkpoint: nil,
+                   segment_frames: 0)
       @platform = platform
       @out = out
       @err = err
@@ -25,6 +26,7 @@ module HumanRuby
       @verbose = verbose
       @max_segments = max_segments
       @read_retries = read_retries
+      @segment_frames = segment_frames.to_i
       @reader = reader || method(:default_read_state)
       @pause = pause || PauseHandler.new
       @sleeper = sleeper || ->(secs) { sleep secs }
@@ -68,7 +70,17 @@ module HumanRuby
           record_segment(segment, result, state, stdin_given)
         else
           record_segment(segment, result, state, stdin_given)
-          return exit_code_for(state["exit_code"]) if state["done"] || state["exit_code"]
+          # Program ended (RETURN from main or `exit N`): return its code.
+          if state["done"] || !blank_exit_code?(state["exit_code"])
+            return exit_code_for(state["exit_code"])
+          end
+
+          # Otherwise this is a fixed-size-segment fence. The policy accepted
+          # the submission (reached_stop? saw the work counter advance >= K
+          # past the base), and the worker typed no sentinel — so re-base the
+          # submitted sheet to the current odometer and let the loop re-seed
+          # the next segment from it.
+          prepare_segment_seed(result.sheet_path, state["next_frame_id"])
         end
 
         seed_path = result.sheet_path
@@ -143,11 +155,29 @@ module HumanRuby
       state = @reader.call(result.sheet_path)
       return false unless state.is_a?(Hash) && state["ok"]
 
-      state["done"] || !blank_exit_code?(state["exit_code"])
+      return true if state["done"] || !blank_exit_code?(state["exit_code"])
+
+      fence_reached?(state)
+    end
+
+    # Fixed-size-segment fence: the work odometer advanced at least
+    # `@segment_frames` frames past the segment's base. The worker types no
+    # sentinel — the host infers the boundary from the counter the sheet
+    # already tracks. Off (segment_frames == 0) → never a fence.
+    def fence_reached?(state)
+      return false unless @segment_frames.positive?
+
+      (state["next_frame_id"].to_i - state["segment_base"].to_i) >= @segment_frames
     end
 
     def blank_exit_code?(code)
       code.nil? || code.to_s.strip.empty?
+    end
+
+    def prepare_segment_seed(sheet_path, next_frame_id)
+      base = next_frame_id || 0
+      result = @pause.prepare_segment_seed(sheet_path, base)
+      raise "human-ruby: segment-seed write failed: #{result.error}" unless result.ok
     end
 
     def handle_stdin(sheet_path)
