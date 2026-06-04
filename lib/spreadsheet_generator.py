@@ -46,16 +46,19 @@ NORMAL_FONT = Font(name="Arial", size=11)
 SMALL_FONT = Font(name="Arial", size=10)
 ITALIC_FONT = Font(name="Arial", italic=True, size=10)
 BACK_BUTTON_FONT = Font(name="Arial", bold=True, size=14, color="1F4E79", underline="single")
-START_BUTTON_FONT = Font(name="Arial", bold=True, size=20, color="1F4E79", underline="single")
 BACK_BUTTON_FILL = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
+# Prominent "watch the video" call-to-action on the Overview — deliberately
+# louder than the Start button so a first-timer can't skip past the intro clip.
+VIDEO_CTA_FONT = Font(name="Arial", bold=True, size=16, color="B71C1C", underline="single")
+VIDEO_CTA_FILL = PatternFill(start_color="FFE0B2", end_color="FFE0B2", fill_type="solid")
 
-# Placeholder YouTube tutorials surfaced on the Overview sheet. There are no
-# real videos yet — swap these URLs when they exist. The Overview reads every
-# link from here so the operator-facing page has a single edit point: one
-# "watch first" + "recovery" pair, plus one short clip per step color.
+# Placeholder YouTube tutorials surfaced on the Overview sheet (and the HIT).
+# There are no real videos yet — swap these URLs when they exist. The Overview
+# reads every link from here so the operator-facing page has a single edit
+# point: one intro/overview video (it also covers recovery, and the HIT links
+# the same one), plus one short refresher clip per step color.
 TUTORIAL_LINKS = {
     "intro": "https://www.youtube.com/watch?v=REPLACE_INTRO",
-    "recover": "https://www.youtube.com/watch?v=REPLACE_RECOVER",
     "blue": "https://www.youtube.com/watch?v=REPLACE_BLUE_SET",
     "red": "https://www.youtube.com/watch?v=REPLACE_RED_DELETE",
     "green": "https://www.youtube.com/watch?v=REPLACE_GREEN_SYNC",
@@ -2107,7 +2110,7 @@ def back_to_active_frame_link():
         "HYPERLINK(\"#Nav_paused\", \"⏸ Save & close — CLI is waiting for stdin\"), "
         "IF(COUNTA(CallStack_irep)=0, "
         "HYPERLINK(\"#Nav_done\", \"🎉 You're done!\"), "
-        "HYPERLINK(\"#Nav_back_active_frame\", \"↩ back to next step in active frame\"))))"
+        "HYPERLINK(\"#Nav_back_active_frame\", \"→ Next step\"))))"
     )
 
 
@@ -2598,21 +2601,22 @@ def wire_callstack_formulas(wb, callstack_meta):
 def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=False):
     """The operator's home base. Every sheet links back here (`↑ Overview`),
     so this page is the one thing that's always one click away — it's written
-    for the human running the workbook, not for us. Three blocks:
+    for the human running the workbook, not for us. No "what is this" preamble
+    (that lives in the MTurk HIT); it goes straight to how to work. Blocks:
 
-      1. A Start/Continue button → the same Nav_back_active_frame the Done
+      1. The intro/overview video (watch-first) — the same clip the HIT links.
+      2. A Start/Continue button → the same Nav_back_active_frame the Done
          sheet uses. On a fresh book it lands on the first step; mid-run it
          lands on wherever the operator actually is. So it doubles as the
          "I'm lost, take me back" button.
-      2. "Watch first" + "how to recover" tutorial links (placeholder URLs).
-      3. A color legend: the five step colors are the operator's whole
-         vocabulary, so each gets a one-line action + a short clip. Reached
-         via `↑ Overview` from any sheet, this is the "instructions next to
-         where you are" without bloating every step row with a video link.
+      3. The loop: the five-move sequence the operator repeats for every step.
+      4. The 5 step types as a color legend, each with a one-line action and a
+         short refresher clip. Reached via `↑ Overview` from any sheet, this is
+         the "instructions next to where you are" reference.
 
     The old VM-internals tour + detected-features dump was for us, not the
     operator — it now only renders in dev runs (`not hide_debug`); the
-    `--hide-debug` deliverable shows just the three operator blocks."""
+    `--hide-debug` deliverable shows just the operator blocks."""
     ws = wb.create_sheet(title=safe_sheet_name("Overview", taken_names), index=0)
     ws.sheet_view.showGridLines = False
     ws.column_dimensions["A"].width = 24
@@ -2624,69 +2628,52 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
 
     row = 1
     merge3(row)
-    style_cell(ws, row, 1, "Human-Ruby VM — you are the computer", font=TITLE_FONT)
+    style_cell(ws, row, 1, "How to run this workbook", font=TITLE_FONT)
     row += 2
 
-    intro = (
-        "This workbook is a real Ruby program, frozen mid-thought. There is no computer running "
-        "it — you are the computer. Each step tells you exactly what to do: copy a value, delete a "
-        "cell, or click a link to move on. Do what the step says, then go to the next one. You never "
-        "have to work anything out in your head — if a step needs a value, the cell already shows it."
-    )
-    merge3(row)
-    style_cell(ws, row, 1, intro, font=NORMAL_FONT, alignment=WRAP_TOP_LEFT)
-    ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(intro, 118) * 16 + 6)
-    row += 2
-
-    # --- Start / Continue button ------------------------------------------
-    # Two-way: program over → Done; otherwise resume the active frame. Same
-    # Nav_back_active_frame target the Done sheet's Continue link uses, so a
-    # fresh book lands on step 0 and a mid-run book lands on the current step.
-    start_formula = (
-        '=IF(COUNTA(CallStack_irep)=0, '
-        'HYPERLINK("#Nav_done", "🎉  Program finished — open the Done sheet"), '
-        'HYPERLINK("#Nav_back_active_frame", "▶   Start  /  Continue   →"))'
-    )
-    merge3(row)
-    style_cell(ws, row, 1, start_formula, font=START_BUTTON_FONT,
-               fill=BACK_BUTTON_FILL, border=THIN_BORDER, alignment=CENTER)
-    ws.row_dimensions[row].height = 46
+    # --- The loop (teach it first) ----------------------------------------
+    style_cell(ws, row, 1, "The loop — do this for every step", font=SECTION_FONT)
     row += 1
+    loop_steps = [
+        "1.  Read the step and notice its color — that's its type. It tells you which of the 5 rows below applies.",
+        "2.  Copy the cell in the Value column.",
+        "3.  Paste it into the Note column.",
+        "4.  If the step shows a link, follow it and do what the step says there.",
+        "5.  Click the “→ Next step” link at the top of the sheet to move on to the next instruction.",
+    ]
+    for ls in loop_steps:
+        merge3(row)
+        style_cell(ws, row, 1, ls, font=NORMAL_FONT, alignment=WRAP_TOP_LEFT)
+        ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(ls, 116) * 16 + 4)
+        row += 1
     merge3(row)
     style_cell(
         ws, row, 1,
-        "Lost? Come back here (the “↑ Overview” link is on every sheet) and click the button above — "
-        "it always takes you to the exact step you should be doing right now.",
+        "That's the whole job — repeat until you reach the “You're done” page.",
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
-    ws.row_dimensions[row].height = 30
+    ws.row_dimensions[row].height = 22
     row += 2
 
-    # --- Watch first / recovery -------------------------------------------
-    style_cell(ws, row, 1, "Watch first", font=SECTION_FONT)
+    # --- Videos: the intro clip + one per step type, grouped together -----
+    # The intro is a loud boxed call-to-action (VIDEO_CTA_*) so a first-timer
+    # can't skim past it; the five per-color clips sit right below it in the
+    # legend's "Watch" column, so all the videos live in one cluster.
+    style_cell(ws, row, 1, "Videos", font=SECTION_FONT)
     row += 1
     merge3(row)
     style_cell(ws, row, 1,
-               f'=HYPERLINK("{TUTORIAL_LINKS["intro"]}", "▶  How this workbook works (start here)")',
-               font=BACK_BUTTON_FONT)
-    ws.row_dimensions[row].height = 24
-    row += 1
-    merge3(row)
-    style_cell(ws, row, 1,
-               f'=HYPERLINK("{TUTORIAL_LINKS["recover"]}", "▶  I made a mistake — how to recover")',
-               font=BACK_BUTTON_FONT)
-    ws.row_dimensions[row].height = 24
-    row += 2
-
-    # --- Color legend ------------------------------------------------------
-    style_cell(ws, row, 1, "What the colors mean", font=SECTION_FONT)
+               f'=HYPERLINK("{TUTORIAL_LINKS["intro"]}", '
+               '"▶  Watch this first — instruction video")',
+               font=VIDEO_CTA_FONT, fill=VIDEO_CTA_FILL,
+               border=THIN_BORDER, alignment=CENTER)
+    ws.row_dimensions[row].height = 38
     row += 1
     merge3(row)
     style_cell(
         ws, row, 1,
-        "Every step is one of these five colors, and the color tells you the kind of action. When a "
-        "colored row isn't clear, find its color here and watch its short clip — they're never more "
-        "than one click away.",
+        "Then skim the five step types below — each color has its own short refresher clip you can "
+        "replay anytime (also linked right next to the steps, so you can re-watch one where you're stuck).",
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
     ws.row_dimensions[row].height = 30
@@ -2696,19 +2683,19 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
 
     legend = [
         (OP_WRITE_FILL, "🟦  Blue — Set",
-         "Copy what's in the Value cell, click the Link to open the destination, and paste it there.",
+         "Copy the Value cell, click the link, and paste it into the destination.",
          TUTORIAL_LINKS["blue"]),
         (OP_DELETE_FILL, "🟥  Red — Delete",
-         "Click the Link to select the cell(s), then press Delete to empty them.",
+         "Click the link to select the cell(s), then press Delete to empty them.",
          TUTORIAL_LINKS["red"]),
         (OP_SYNC_FILL, "🟩  Green — Sync",
-         "Click the Link to select the reference cells, copy them, and paste into the editable column.",
+         "Click the link to select the reference cells, copy, and paste into the editable column.",
          TUTORIAL_LINKS["green"]),
         (OP_JUMP_FILL, "🟨  Yellow — Jump",
-         "Click the Link — it jumps you straight to the next step you need to do.",
+         "Click the link — it jumps you straight to the next step you need to do.",
          TUTORIAL_LINKS["yellow"]),
         (OP_NAV_FILL, "🟪  Purple — Skip",
-         "Nothing to do — read the reason, then go to the next step. (Purple steps never have a link.)",
+         "Nothing to do — read why, then move on. (Purple steps never have a link.)",
          TUTORIAL_LINKS["purple"]),
     ]
     for fill, name, action, url in legend:
@@ -2721,6 +2708,32 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
                    alignment=CENTER)
         ws.row_dimensions[row].height = max(28, estimate_wrapped_lines(action, 82) * 15 + 8)
         row += 1
+    row += 1
+
+    # --- Start / Continue button (after the videos) -----------------------
+    # Shrunk to BACK_BUTTON_FONT so it no longer dwarfs the intro video.
+    # Two-way: program over → Done; otherwise resume the active frame — same
+    # Nav_back_active_frame target the Done sheet's Continue link uses, so a
+    # fresh book lands on step 0 and a mid-run book lands on the current step.
+    start_formula = (
+        '=IF(COUNTA(CallStack_irep)=0, '
+        'HYPERLINK("#Nav_done", "🎉  Program finished — open the Done sheet"), '
+        'HYPERLINK("#Nav_back_active_frame", "▶   Start  /  Continue   →"))'
+    )
+    merge3(row)
+    style_cell(ws, row, 1, start_formula, font=BACK_BUTTON_FONT,
+               fill=BACK_BUTTON_FILL, border=THIN_BORDER, alignment=CENTER)
+    ws.row_dimensions[row].height = 34
+    row += 1
+    merge3(row)
+    style_cell(
+        ws, row, 1,
+        "New here? Read the loop and watch the intro first. Coming back? This button drops you on the "
+        "exact step you should be doing right now — it's also your “take me back” button any time you lose your place.",
+        font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
+    )
+    ws.row_dimensions[row].height = 30
+    row += 2
 
     # --- Under the hood (dev only) ----------------------------------------
     # The VM-internals tour and the detected-features dump are debugging aids,

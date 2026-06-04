@@ -25,7 +25,7 @@ class TestFormulaSegment < FormulaEvalTest
 
   FLAGS = ["--segment-frames", "2"].freeze
   SEGMENT_MSG = "✋ This part is done — click for what to do next".freeze
-  NEXT_MSG = "↩ back to next step in active frame".freeze
+  NEXT_MSG = "→ Next step".freeze
 
   LOCATE = {
     back_link: { sheet: "irep_factorial", contains: "Segment_fires", nth: 0 },

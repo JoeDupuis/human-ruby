@@ -6,9 +6,11 @@ module HumanRuby
     POLL_INTERVAL = 5
 
     def initialize(xlsx_path, graph:, mturk:,
-                   title: "Run one step of a Ruby program by hand",
-                   description: "Follow the spreadsheet's instructions step by step.",
-                   instructions: "You'll execute part of a Ruby program by filling in a spreadsheet.",
+                   title: "Run a Ruby program by hand — no coding (spreadsheet task)",
+                   description: "Stand in for the computer and run a real Ruby program by hand, " \
+                                "one step at a time in a spreadsheet. No coding, short how-to video, " \
+                                "paid even if you get stuck.",
+                   video_url: MTurkHit::VIDEO_URL,
                    reward: "0.05", assignment_duration: 3600, lifetime: 86_400,
                    folder: "human-ruby",
                    out: $stdout, err: $stderr, stdin: $stdin, verbose: false,
@@ -18,7 +20,7 @@ module HumanRuby
       sleeper ||= ->(secs) { sleep secs }
       platform = MTurkPlatform.new(
         xlsx_path, graph: graph, mturk: mturk,
-        title: title, description: description, instructions: instructions,
+        title: title, description: description, video_url: video_url,
         reward: reward, assignment_duration: assignment_duration, lifetime: lifetime,
         folder: folder, err: err, verbose: verbose,
         poll_interval: poll_interval, change_timeout: change_timeout, sleeper: sleeper

@@ -13,9 +13,11 @@ module HumanRuby
     Handle = Struct.new(:dispatch_id, keyword_init: true)
 
     def initialize(xlsx_path, graph:, mturk:,
-                   title: "Run one step of a Ruby program by hand",
-                   description: "Follow the spreadsheet's instructions step by step.",
-                   instructions: "You'll execute part of a Ruby program by filling in a spreadsheet.",
+                   title: "Run a Ruby program by hand — no coding (spreadsheet task)",
+                   description: "Stand in for the computer and run a real Ruby program by hand, " \
+                                "one step at a time in a spreadsheet. No coding, short how-to video, " \
+                                "paid even if you get stuck.",
+                   video_url: MTurkHit::VIDEO_URL,
                    reward: "0.05", assignment_duration: 3600, lifetime: 86_400,
                    folder: "human-ruby",
                    err: $stderr, verbose: false,
@@ -25,7 +27,7 @@ module HumanRuby
       @mturk = mturk
       @title = title
       @description = description
-      @instructions = instructions
+      @video_url = video_url
       @reward = reward
       @assignment_duration = assignment_duration
       @lifetime = lifetime
@@ -90,7 +92,7 @@ module HumanRuby
     private
 
     def post_hit(url)
-      question = MTurkHit.question(edit_url: url, title: @title, instructions: @instructions)
+      question = MTurkHit.question(edit_url: url, title: @title, video_url: @video_url)
       @mturk.create_hit(
         question: question, title: @title, description: @description,
         reward: @reward, assignment_duration: @assignment_duration, lifetime: @lifetime

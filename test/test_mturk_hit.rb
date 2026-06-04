@@ -4,8 +4,8 @@ $LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
 require "mturk_hit"
 
 class TestMTurkHit < Minitest::Test
-  def content
-    HumanRuby::MTurkHit.content(edit_url: "https://edit/1", title: "T", instructions: "I")
+  def content(video_url: "https://vid/intro")
+    HumanRuby::MTurkHit.content(edit_url: "https://edit/1", title: "T", video_url: video_url)
   end
 
   def test_outcome_is_a_native_mutually_exclusive_radio
@@ -41,5 +41,17 @@ class TestMTurkHit < Minitest::Test
     c = content
     assert_match(/#15803d/, c, "the success option is styled green")
     assert_match(/#b91c1c/, c, "the problem option is styled red")
+  end
+
+  def test_links_the_instruction_video
+    c = content(video_url: "https://vid/intro")
+    assert_includes c, %(href="https://vid/intro"), "the chosen instruction video is linked"
+    assert_match(/instruction video/i, c)
+  end
+
+  def test_uses_done_wording_not_the_dropped_stop_signal
+    c = content
+    refute_match(/\bSTOP\b/, c, "the stale 'tells you to STOP' wording is gone")
+    assert_match(/when the sheet says you're done/i, c)
   end
 end

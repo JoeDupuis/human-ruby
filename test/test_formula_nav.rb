@@ -20,7 +20,7 @@ class TestFormulaNav < FormulaEvalTest
   RUBY
 
   # The back-link cell on every irep sheet resolves to the "You're done" text
-  # when CallStack is empty and to the "back to next step" text when a frame
+  # when CallStack is empty and to the "Next step" text when a frame
   # is present. We locate it by the COUNTA gate expression which is unique to
   # this formula.
   def test_back_link_empty_callstack_shows_done
@@ -65,8 +65,8 @@ class TestFormulaNav < FormulaEvalTest
       },
       values: [:back_link],
     )
-    assert_equal "↩ back to next step in active frame", r[:values]["back_link"],
-      "with a CallStack frame present the back-link must show the active-frame text"
+    assert_equal "→ Next step", r[:values]["back_link"],
+      "with a CallStack frame present the back-link must show the next-step text"
   end
 
   # _prep row 4 (notes-empty rule): when the active irep's notes range is
