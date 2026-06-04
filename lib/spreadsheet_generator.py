@@ -1625,6 +1625,10 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
                font=Font(name="Arial", bold=True, size=11),
                fill=YELLOW, border=THIN_BORDER, alignment=CENTER)
     seg_base_value_addr = f"$C${seg_base_row}"
+    # Host-only cell (the CLI writes it between segments; the worker never
+    # touches it). Hide the row so it isn't confused with the user-editable
+    # NextFrameId directly above it.
+    ws.row_dimensions[seg_base_row].hidden = True
     row += 2  # blank spacer row below
 
     # Column order matches the SEND-ritual write order so the human types
@@ -2039,38 +2043,68 @@ def define_nav_paused(wb, paused_sheet_name):
 
 
 def build_segment_sheet(wb, taken_names):
-    """Landing page for the fixed-size-segment fence (built only when
-    --segment-frames > 0). The back-button routes here once the work
-    odometer (CallStack_next_frame_id) has advanced Segment_size frames into
-    the current chunk. Mirrors the `gets` pause: paste the sentinel, save,
-    submit — except the host re-dispatches the next segment instead of
-    feeding stdin."""
+    """Terminal landing for the fixed-size-segment fence (built only when
+    --segment-frames > 0). The back-button routes here once the work odometer
+    has advanced Segment_size frames into the chunk. Modelled on the `gets`/
+    Done pause pages: a DEAD-END that tells the worker to STOP and leave — it
+    never links onward into the walkthrough, so a worker (or the link-following
+    executor) cannot bounce between here and the Exit-code cell. Two states,
+    driven by Exit_code:
+
+      * before the sentinel is set → "copy `segment` into the Exit code cell,
+        then save and submit" (the one link points at the Exit-code cell);
+      * after Exit_code == "segment" → "✓ saved — submit this HIT and stop"
+        with NO link, so re-navigating here just re-shows the stop message
+        instead of sending the worker back to paste again."""
     title = safe_sheet_name("segment", taken_names)
     ws = wb.create_sheet(title=title)
-    ws.column_dimensions["A"].width = 70
+    ws.sheet_view.showGridLines = False
+    ws.column_dimensions["A"].width = 96
     ws.column_dimensions["B"].width = 16
     ws.column_dimensions["C"].width = 28
 
-    style_cell(ws, 1, 1, "End of this work chunk", font=TITLE_FONT)
     ws.merge_cells("A2:C2")
-    style_cell(ws, 2, 1,
-               "You've finished this segment of the program. Paste the "
-               "sentinel below into the Exit code cell, then save and submit. "
-               "The next worker picks up exactly where you stopped — nothing "
-               "is lost.",
-               font=ITALIC_FONT, alignment=WRAP_TOP_LEFT)
-    ws.row_dimensions[2].height = 56
-    write_table_header(ws, 3, ["Do this", "Paste", "Link"])
-    style_cell(ws, 4, 1,
-               "Paste this into the Exit code cell, then save & submit:",
-               font=NORMAL_FONT, fill=OP_WRITE_FILL, border=THIN_BORDER,
-               alignment=WRAP_TOP_LEFT)
-    style_cell(ws, 4, 2, "segment", font=NORMAL_FONT, fill=OP_WRITE_FILL,
-               border=THIN_BORDER, alignment=CENTER)
-    style_cell(ws, 4, 3,
-               '=HYPERLINK("#Exit_code", "→ exit-code cell")',
-               font=NORMAL_FONT, fill=OP_WRITE_FILL, border=THIN_BORDER,
-               alignment=WRAP_TOP_LEFT)
+    style_cell(
+        ws, 2, 1, "✋ End of your work chunk — submit and stop",
+        font=Font(name="Arial", bold=True, size=40, color="E65100"),
+        alignment=CENTER,
+    )
+    ws.row_dimensions[2].height = 52
+
+    # State-aware body. Before the sentinel is set: how to hand off. After:
+    # an explicit STOP — submit the HIT and leave, exactly like the stdin/Done
+    # pause says "Save & close".
+    ws.merge_cells("A4:C4")
+    body = (
+        '=IF(Exit_code="segment", '
+        '"✓ Sentinel set. Now SAVE the file (Cmd+S) and SUBMIT this HIT — '
+        'you are finished. The next worker continues from exactly where you '
+        'stopped. Do NOT keep clicking in the sheet; just submit and leave.", '
+        '"You\'ve finished your share of the work. To hand off: copy the value '
+        'below into the Exit code cell (link on the right), then SAVE (Cmd+S) '
+        'and SUBMIT this HIT. The next worker picks up exactly where you '
+        'stopped — then STOP, don\'t keep clicking.")'
+    )
+    style_cell(ws, 4, 1, body, font=NORMAL_FONT, alignment=WRAP_CENTER)
+    ws.row_dimensions[4].height = 96
+
+    # Paste helper — shown ONLY before the sentinel is set; blanks afterwards
+    # so the page becomes a pure dead-end stop.
+    style_cell(
+        ws, 6, 1, '=IF(Exit_code="segment", "", "Copy this into the Exit code cell:")',
+        font=NORMAL_FONT, fill=OP_WRITE_FILL, border=THIN_BORDER,
+        alignment=WRAP_TOP_LEFT,
+    )
+    style_cell(
+        ws, 6, 2, '=IF(Exit_code="segment", "", "segment")',
+        font=NORMAL_FONT, fill=OP_WRITE_FILL, border=THIN_BORDER, alignment=CENTER,
+    )
+    style_cell(
+        ws, 6, 3,
+        '=IF(Exit_code="segment", "", HYPERLINK("#Exit_code", "→ Exit code cell"))',
+        font=NORMAL_FONT, fill=OP_WRITE_FILL, border=THIN_BORDER,
+        alignment=WRAP_TOP_LEFT,
+    )
     return title
 
 
