@@ -2087,7 +2087,7 @@ def back_to_active_frame_link():
     # — the same constraint applies to the new pause branch.
     return (
         "=IF(Segment_fires, "
-        "HYPERLINK(\"#Nav_segment\", \"⏸ End of work chunk — paste `segment` & submit\"), "
+        "HYPERLINK(\"#Nav_segment\", \"✋ This part is done — click for what to do next\"), "
         "IF(Exit_code=\"stdin\", "
         "HYPERLINK(\"#Nav_paused\", \"⏸ Save & close — CLI is waiting for stdin\"), "
         "IF(COUNTA(CallStack_irep)=0, "
@@ -2634,28 +2634,33 @@ def _nested_if(branches, default):
 
 
 def build_done_sheet(wb, taken_names, uses_stdin=False, uses_extension=False,
-                     segmented=False):
+                     segmented=False, platform="spreadsheet"):
     """The end-of-program landing — and the single dynamic STOP hub for every
     "save and leave" state. One sheet, driven by formulas over Exit_code /
     Segment_fires / CallStack_irep:
 
-      * Exit_code = "segment"   → "✅ Chunk submitted — you're done" (the
-        worker set the fence sentinel; submit the HIT and stop).
       * Exit_code = "stdin"     → "⏸ Paused for stdin — save & close".
       * Exit_code = "extension" → "⏸ Paused for extension — save & close".
-      * Segment_fires (sentinel not set yet) → "✋ End of this chunk" with a
-        link to the Exit-code cell (set `segment`, save, submit).
+      * Segment_fires → the fixed-size-segment fence tripped: a plain
+        terminal "you're done with this part — save and leave" message. No
+        action and no link — the worker types nothing. The MTurk host infers
+        the boundary from the work counter (next_frame_id), so there is no
+        sentinel to set. The message is platform-aware (`platform`): a local
+        spreadsheet run says "save the spreadsheet and close it"; an MTurk run
+        says "close the spreadsheet and confirm completion of the HIT".
       * CallStack empty         → "🎉 You're done!".
       * Otherwise (in-between)   → "↩ Continue program".
-
-    Folding the fixed-size-segment states in here (rather than a separate
-    sheet) keeps ONE stop page: the segment "set the sentinel" action and the
-    "submitted — stop" message are different states of this page, never both
-    at once, so nothing can bounce between a landing and the Exit-code cell.
 
     Without stdin/extension/segmentation the workbook can never reach a pause
     or in-between state, so we emit a flat static "You're done!"."""
     needs_pause = uses_stdin or uses_extension or segmented
+    if platform == "mturk":
+        seg_title = '"You are done!"'
+        seg_body = ('"You can close the spreadsheet and confirm completion of '
+                    'the HIT on Mechanical Turk."')
+    else:
+        seg_title = '"This segment is done!"'
+        seg_body = '"You can save the spreadsheet and close it."'
     ws = wb.create_sheet(title=safe_sheet_name("Done", taken_names))
     ws.sheet_view.showGridLines = False
     ws.column_dimensions["A"].width = 120
@@ -2666,14 +2671,12 @@ def build_done_sheet(wb, taken_names, uses_stdin=False, uses_extension=False,
         # renders the IF branches' literal strings — emoji/dashes round-trip
         # fine. Each predicate is only included when that feature is present.
         title_branches = []
-        if segmented:
-            title_branches.append(('Exit_code="segment"', '"✅ Chunk submitted — you\'re done"'))
         if uses_stdin:
             title_branches.append(('Exit_code="stdin"', '"⏸ Paused for stdin"'))
         if uses_extension:
             title_branches.append(('Exit_code="extension"', '"⏸ Paused for extension"'))
         if segmented:
-            title_branches.append(('Segment_fires', '"✋ End of this chunk"'))
+            title_branches.append(("Segment_fires", seg_title))
         title_branches.append(('COUNTA(CallStack_irep)=0', '"🎉 You\'re done!"'))
         title_formula = "=" + _nested_if(title_branches, '"↩ Continue program"')
         style_cell(
@@ -2732,21 +2735,13 @@ def build_done_sheet(wb, taken_names, uses_stdin=False, uses_extension=False,
         extension_body = (
             '"Save the file (Cmd+S) and close the workbook (Cmd+W). The CLI is running the extension and will write the result back before reopening."'
         )
-        seg_stop_body = (
-            '"Submit this HIT — you\'re done with your part. The next worker continues from exactly where you stopped. Nothing else to do here; just submit and leave."'
-        )
-        seg_action_body = (
-            '"You\'ve finished your chunk of the work. Type the word  segment  into the Exit code cell (use the link below), then save (Cmd+S) and submit this HIT."'
-        )
         body_branches = []
-        if segmented:
-            body_branches.append(('Exit_code="segment"', seg_stop_body))
         if uses_stdin:
             body_branches.append(('Exit_code="stdin"', stdin_body))
         if uses_extension:
             body_branches.append(('Exit_code="extension"', extension_body))
         if segmented:
-            body_branches.append(('Segment_fires', seg_action_body))
+            body_branches.append(("Segment_fires", seg_body))
         body_branches.append(('COUNTA(CallStack_irep)=0', done_branch))
         body_formula = "=" + _nested_if(body_branches, continue_branch)
         style_cell(
@@ -2763,19 +2758,12 @@ def build_done_sheet(wb, taken_names, uses_stdin=False, uses_extension=False,
         )
         ws.row_dimensions[6].height = 32
 
-    # Action / continue link (row 8). Two link states, else blank:
-    #   * segment fence tripped but sentinel not set yet → link to the
-    #     Exit-code cell (the worker types `segment` there);
-    #   * in-between resume (no pause/segment, stack non-empty) → continue link.
-    # Every stop state (pause, segment-submitted, done) renders "" — a clean
-    # dead-end, so the worker just saves and leaves.
+    # Continue link (row 8): only the in-between resume state (no pause, no
+    # fence, stack non-empty) shows a link. Every stop state — pause, segment
+    # fence, done — renders "" so the page is a clean dead-end and the worker
+    # just saves and leaves. No segment action link: the worker sets nothing.
     if needs_pause:
         link_branches = []
-        if segmented:
-            link_branches.append((
-                'AND(Segment_fires, Exit_code<>"segment")',
-                'HYPERLINK("#Exit_code", "→ Exit code cell")',
-            ))
         # Order: the "not in a stop state" predicates first, then the
         # CallStack-non-empty check last — keeps the stdin/extension formula
         # byte-identical to the pre-segment version.
@@ -2960,6 +2948,9 @@ def main():
     # Fixed-size segments: fence the walkthrough every `segment_frames` advances
     # of the work odometer (CallStack_next_frame_id). 0 disables segmentation.
     segment_frames = int(data.get("segment_frames", 0) or 0)
+    # Where the human runs: "spreadsheet" (local/audience) or "mturk". Only
+    # affects the wording of the segment-fence "you're done" message.
+    platform = str(data.get("platform") or "spreadsheet")
     scan = data.get("scan") or {}
     max_nregs = int(scan.get("max_nregs") or 1)
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
@@ -3012,7 +3003,7 @@ def main():
     # shows a Continue link there for the human to pick up the program.
     done_sheet_name = build_done_sheet(
         wb, taken_names, uses_stdin=uses_stdin, uses_extension=uses_extension,
-        segmented=(segment_frames > 0))
+        segmented=(segment_frames > 0), platform=platform)
     if uses_extension:
         build_crash_sheet(wb, taken_names)
     build_prep_sheet(wb, taken_names)

@@ -24,7 +24,7 @@ class TestFormulaSegment < FormulaEvalTest
   RUBY
 
   FLAGS = ["--segment-frames", "2"].freeze
-  SEGMENT_MSG = "⏸ End of work chunk — paste `segment` & submit".freeze
+  SEGMENT_MSG = "✋ This part is done — click for what to do next".freeze
   NEXT_MSG = "↩ back to next step in active frame".freeze
 
   LOCATE = {

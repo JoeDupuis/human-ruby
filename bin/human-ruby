@@ -71,6 +71,10 @@ class HumanRubyCLI
               "Fence the walkthrough into segments every N work-odometer advances (frame entries / loop iterations); 0 disables (default: 0)") do |n|
         @options[:segment_frames] = n
       end
+      opts.on("--platform NAME", %w[spreadsheet mturk],
+              "Audience the worker runs in: spreadsheet (local, default) or mturk — only changes the segment-done message wording") do |p|
+        @options[:platform] = p
+      end
       opts.on("--keep-values",
               "Preserve user-edited cell values from the existing output file (VMStack/ObjectHeap/CallStack/irep registers)") do
         @options[:keep_values] = true
@@ -111,6 +115,7 @@ class HumanRubyCLI
       max_stack_depth: @options[:max_stack_depth] || 8,
       object_heap_size: @options[:object_heap_size] || 500,
       segment_frames: @options[:segment_frames] || 0,
+      platform: @options[:platform] || "spreadsheet",
       keep_values: keep_values
     ).generate
     puts output_path
@@ -137,6 +142,10 @@ class HumanRubyCLI
       opts.on("--segment-frames N", Integer,
               "Fence the walkthrough into segments every N work-odometer advances; 0 disables (default: 0)") do |n|
         @options[:segment_frames] = n
+      end
+      opts.on("--platform NAME", %w[spreadsheet mturk],
+              "Worker audience: spreadsheet (default) or mturk — only changes the segment-done message wording (--mturk implies mturk)") do |p|
+        @options[:platform] = p
       end
       opts.on("--keep-values", "Preserve user-edited cell values from an existing output file") do
         @options[:keep_values] = true
@@ -224,6 +233,7 @@ class HumanRubyCLI
       max_stack_depth: @options[:max_stack_depth] || 8,
       object_heap_size: @options[:object_heap_size] || 500,
       segment_frames: @options[:segment_frames] || 0,
+      platform: @options[:platform] || (@options[:mturk] ? "mturk" : "spreadsheet"),
       keep_values: !@options[:keep_values].nil?
     ).generate
 
@@ -313,7 +323,8 @@ class HumanRubyCLI
                 checkpoint: checkpoint,
                 max_attempts: @options[:max_attempts_per_segment] || 3,
                 max_fails: @options[:max_fails] || 3,
-                hit_timeout: @options[:hit_timeout] || 600
+                hit_timeout: @options[:hit_timeout] || 600,
+                segment_frames: @options[:segment_frames] || 0
     )
   end
 

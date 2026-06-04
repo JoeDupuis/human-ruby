@@ -98,18 +98,33 @@ def explicit_exit_code(wb):
     return raw[0] if raw else None
 
 
-def next_frame_id(wb):
-    """The work odometer — `CallStack_next_frame_id`. Monotonic across the
-    whole run (survives every RETURN). The host reads it at a segment
-    boundary to set the next segment's `Segment_base_fid`. Returns an int,
-    or None if the workbook predates the counter."""
-    raw = cells_from_named_range(wb, "CallStack_next_frame_id")
+def _int_named_cell(wb, name):
+    raw = cells_from_named_range(wb, name)
     if not raw or raw[0] in (None, ""):
         return None
     try:
         return int(raw[0])
     except (TypeError, ValueError):
         return None
+
+
+def next_frame_id(wb):
+    """The work odometer — `CallStack_next_frame_id`. Monotonic across the
+    whole run (survives every RETURN). The host compares it to
+    `Segment_base_fid` to detect the fixed-size-segment fence. Returns an
+    int, or None if the workbook predates the counter."""
+    return _int_named_cell(wb, "CallStack_next_frame_id")
+
+
+def segment_base(wb):
+    """`Segment_base_fid` — the work-odometer reading at the start of the
+    current fixed-size segment. The fence has tripped when
+    next_frame_id - segment_base >= the segment size. Returns 0 when the cell
+    is blank (first segment) and None on workbooks without the cell."""
+    val = _int_named_cell(wb, "Segment_base_fid")
+    if val is None and "Segment_base_fid" in wb.defined_names:
+        return 0
+    return val
 
 
 def latest_extension_request(wb):
@@ -164,11 +179,12 @@ def main():
         exit_code = explicit_exit_code(wb)
         extension = latest_extension_request(wb)
         nfid = next_frame_id(wb)
+        seg_base = segment_base(wb)
     finally:
         wb.close()
     json.dump({"ok": True, "stdout": lines, "done": done,
                "exit_code": exit_code, "extension": extension,
-               "next_frame_id": nfid}, sys.stdout)
+               "next_frame_id": nfid, "segment_base": seg_base}, sys.stdout)
 
 
 if __name__ == "__main__":
