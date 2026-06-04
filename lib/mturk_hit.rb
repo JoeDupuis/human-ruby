@@ -39,7 +39,17 @@ module HumanRuby
             <li>When the sheet says you're done, come back here and submit.</li>
           </ol>
 
-          <p><a href="#{escape(edit_url)}" target="_blank" rel="noopener">Open the spreadsheet ↗</a></p>
+          <p id="hr-sheet"><a href="#{escape(edit_url)}" target="_blank" rel="noopener">Open the spreadsheet ↗</a></p>
+          <p id="hr-preview" style="display:none;font-weight:bold;color:#b45309;background:#fffbeb;border:2px dashed #d97706;border-radius:10px;padding:14px;">Accept the HIT to unlock the spreadsheet link — editing from a preview can collide with the worker who accepts.</p>
+          <script>
+            (function () {
+              var a = new URLSearchParams(window.location.search).get("assignmentId");
+              if (!a || a === "ASSIGNMENT_ID_NOT_AVAILABLE") {
+                document.getElementById("hr-sheet").style.display = "none";
+                document.getElementById("hr-preview").style.display = "block";
+              }
+            })();
+          </script>
 
           <p>I've priced these to respect your time: a first-timer watching the video and going slow still clears minimum wage. Go faster or do a repeat and you'll earn a good bit more.</p>
 
