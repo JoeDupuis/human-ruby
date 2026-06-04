@@ -46,7 +46,22 @@ NORMAL_FONT = Font(name="Arial", size=11)
 SMALL_FONT = Font(name="Arial", size=10)
 ITALIC_FONT = Font(name="Arial", italic=True, size=10)
 BACK_BUTTON_FONT = Font(name="Arial", bold=True, size=14, color="1F4E79", underline="single")
+START_BUTTON_FONT = Font(name="Arial", bold=True, size=20, color="1F4E79", underline="single")
 BACK_BUTTON_FILL = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
+
+# Placeholder YouTube tutorials surfaced on the Overview sheet. There are no
+# real videos yet — swap these URLs when they exist. The Overview reads every
+# link from here so the operator-facing page has a single edit point: one
+# "watch first" + "recovery" pair, plus one short clip per step color.
+TUTORIAL_LINKS = {
+    "intro": "https://www.youtube.com/watch?v=REPLACE_INTRO",
+    "recover": "https://www.youtube.com/watch?v=REPLACE_RECOVER",
+    "blue": "https://www.youtube.com/watch?v=REPLACE_BLUE_SET",
+    "red": "https://www.youtube.com/watch?v=REPLACE_RED_DELETE",
+    "green": "https://www.youtube.com/watch?v=REPLACE_GREEN_SYNC",
+    "yellow": "https://www.youtube.com/watch?v=REPLACE_YELLOW_JUMP",
+    "purple": "https://www.youtube.com/watch?v=REPLACE_PURPLE_SKIP",
+}
 STEP_JUMP_LINK_FONT = Font(name="Arial", bold=True, size=11, color="7F3F00", underline="single")
 ADDR_FONT = Font(name="Courier New", size=9, color="666666")
 OP_FONT = Font(name="Courier New", size=10, color="555555")
@@ -2522,46 +2537,175 @@ def wire_callstack_formulas(wb, callstack_meta):
     )
 
 
-def build_overview_sheet(wb, taken_names, scan, max_stack_depth):
+def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=False):
+    """The operator's home base. Every sheet links back here (`↑ Overview`),
+    so this page is the one thing that's always one click away — it's written
+    for the human running the workbook, not for us. Three blocks:
+
+      1. A Start/Continue button → the same Nav_back_active_frame the Done
+         sheet uses. On a fresh book it lands on the first step; mid-run it
+         lands on wherever the operator actually is. So it doubles as the
+         "I'm lost, take me back" button.
+      2. "Watch first" + "how to recover" tutorial links (placeholder URLs).
+      3. A color legend: the five step colors are the operator's whole
+         vocabulary, so each gets a one-line action + a short clip. Reached
+         via `↑ Overview` from any sheet, this is the "instructions next to
+         where you are" without bloating every step row with a video link.
+
+    The old VM-internals tour + detected-features dump was for us, not the
+    operator — it now only renders in dev runs (`not hide_debug`); the
+    `--hide-debug` deliverable shows just the three operator blocks."""
     ws = wb.create_sheet(title=safe_sheet_name("Overview", taken_names), index=0)
-    ws.column_dimensions["A"].width = 110
+    ws.sheet_view.showGridLines = False
+    ws.column_dimensions["A"].width = 24
+    ws.column_dimensions["B"].width = 82
+    ws.column_dimensions["C"].width = 16
+
+    def merge3(r):
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=3)
 
     row = 1
-    style_cell(ws, row, 1, "Human-Ruby VM — workbook tour", font=TITLE_FONT)
+    merge3(row)
+    style_cell(ws, row, 1, "Human-Ruby VM — you are the computer", font=TITLE_FONT)
     row += 2
 
-    paragraphs = [
-        "You are the VM. Each step of a method's bytecode is a single instruction in plain English. "
-        "Read it, do exactly what it says on the relevant sheet, and move to the next step.",
-        "The shared register memory lives on the VMStack sheet (one big column of slots). The active "
-        "frames live on the CallStack sheet — the row with the largest frame_id is the one currently running.",
-        f"Each method has its own irep_<name> sheet (one per `def`). It is reused across every invocation; "
-        f"recursion works because new frames sit on top of older ones in CallStack. Pre-allocated stack depth: {max_stack_depth}.",
-        "Heap-y values (objects, ivars, classes, methods) live on ObjectHeap as one row per (obj_id, key) pair.",
-        "Hidden _Registry maps frame ids to ireps and carries the lookup table the formulas use. Don't edit it by hand.",
-        "The Reading order on each irep sheet: title → REGISTERS → POOL → SYMBOLS → CHILD IREPS → STEPS. "
-        "When you SEND, you park your step number, jump to the callee's irep sheet, and start at step 0 (frame entry). When you RETURN, "
-        "you copy the return value into R0, sync VMStack, pop the active frame from CallStack, and click the link to come back.",
+    intro = (
+        "This workbook is a real Ruby program, frozen mid-thought. There is no computer running "
+        "it — you are the computer. Each step tells you exactly what to do: copy a value, delete a "
+        "cell, or click a link to move on. Do what the step says, then go to the next one. You never "
+        "have to work anything out in your head — if a step needs a value, the cell already shows it."
+    )
+    merge3(row)
+    style_cell(ws, row, 1, intro, font=NORMAL_FONT, alignment=WRAP_TOP_LEFT)
+    ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(intro, 118) * 16 + 6)
+    row += 2
+
+    # --- Start / Continue button ------------------------------------------
+    # Two-way: program over → Done; otherwise resume the active frame. Same
+    # Nav_back_active_frame target the Done sheet's Continue link uses, so a
+    # fresh book lands on step 0 and a mid-run book lands on the current step.
+    start_formula = (
+        '=IF(COUNTA(CallStack_irep)=0, '
+        'HYPERLINK("#Nav_done", "🎉  Program finished — open the Done sheet"), '
+        'HYPERLINK("#Nav_back_active_frame", "▶   Start  /  Continue   →"))'
+    )
+    merge3(row)
+    style_cell(ws, row, 1, start_formula, font=START_BUTTON_FONT,
+               fill=BACK_BUTTON_FILL, border=THIN_BORDER, alignment=CENTER)
+    ws.row_dimensions[row].height = 46
+    row += 1
+    merge3(row)
+    style_cell(
+        ws, row, 1,
+        "Lost? Come back here (the “↑ Overview” link is on every sheet) and click the button above — "
+        "it always takes you to the exact step you should be doing right now.",
+        font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
+    )
+    ws.row_dimensions[row].height = 30
+    row += 2
+
+    # --- Watch first / recovery -------------------------------------------
+    style_cell(ws, row, 1, "Watch first", font=SECTION_FONT)
+    row += 1
+    merge3(row)
+    style_cell(ws, row, 1,
+               f'=HYPERLINK("{TUTORIAL_LINKS["intro"]}", "▶  How this workbook works (start here)")',
+               font=BACK_BUTTON_FONT)
+    ws.row_dimensions[row].height = 24
+    row += 1
+    merge3(row)
+    style_cell(ws, row, 1,
+               f'=HYPERLINK("{TUTORIAL_LINKS["recover"]}", "▶  I made a mistake — how to recover")',
+               font=BACK_BUTTON_FONT)
+    ws.row_dimensions[row].height = 24
+    row += 2
+
+    # --- Color legend ------------------------------------------------------
+    style_cell(ws, row, 1, "What the colors mean", font=SECTION_FONT)
+    row += 1
+    merge3(row)
+    style_cell(
+        ws, row, 1,
+        "Every step is one of these five colors, and the color tells you the kind of action. When a "
+        "colored row isn't clear, find its color here and watch its short clip — they're never more "
+        "than one click away.",
+        font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
+    )
+    ws.row_dimensions[row].height = 30
+    row += 1
+    write_table_header(ws, row, ["Color", "What to do", "Watch"])
+    row += 1
+
+    legend = [
+        (OP_WRITE_FILL, "🟦  Blue — Set",
+         "Copy what's in the Value cell, click the Link to open the destination, and paste it there.",
+         TUTORIAL_LINKS["blue"]),
+        (OP_DELETE_FILL, "🟥  Red — Delete",
+         "Click the Link to select the cell(s), then press Delete to empty them.",
+         TUTORIAL_LINKS["red"]),
+        (OP_SYNC_FILL, "🟩  Green — Sync",
+         "Click the Link to select the reference cells, copy them, and paste into the editable column.",
+         TUTORIAL_LINKS["green"]),
+        (OP_JUMP_FILL, "🟨  Yellow — Jump",
+         "Click the Link — it jumps you straight to the next step you need to do.",
+         TUTORIAL_LINKS["yellow"]),
+        (OP_NAV_FILL, "🟪  Purple — Skip",
+         "Nothing to do — read the reason, then go to the next step. (Purple steps never have a link.)",
+         TUTORIAL_LINKS["purple"]),
     ]
-    for p in paragraphs:
-        style_cell(ws, row, 1, p, font=NORMAL_FONT, alignment=WRAP_TOP_LEFT)
-        ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(p, 100) * 16 + 4)
+    for fill, name, action, url in legend:
+        style_cell(ws, row, 1, name, font=NORMAL_FONT, fill=fill,
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, 2, action, font=NORMAL_FONT, fill=fill,
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, 3, f'=HYPERLINK("{url}", "▶ Watch")',
+                   font=BACK_BUTTON_FONT, fill=fill, border=THIN_BORDER,
+                   alignment=CENTER)
+        ws.row_dimensions[row].height = max(28, estimate_wrapped_lines(action, 82) * 15 + 8)
         row += 1
 
-    row += 1
-    style_cell(ws, row, 1, "Detected program features", font=SECTION_FONT)
-    row += 1
-    flags = [
-        ("uses_object_heap", scan.get("uses_object_heap")),
-        ("uses_strings", scan.get("uses_strings")),
-        ("uses_arrays", scan.get("uses_arrays")),
-        ("uses_hashes", scan.get("uses_hashes")),
-        ("max_nregs", scan.get("max_nregs")),
-        ("total_ireps", scan.get("total_ireps")),
-    ]
-    for label, value in flags:
-        style_cell(ws, row, 1, f"  {label}: {value}", font=SMALL_FONT)
+    # --- Under the hood (dev only) ----------------------------------------
+    # The VM-internals tour and the detected-features dump are debugging aids,
+    # not operator instructions. The deliverable (`--hide-debug`) omits them.
+    if not hide_debug:
         row += 1
+        style_cell(ws, row, 1,
+                   "Under the hood (debug — hidden in the --hide-debug deliverable)",
+                   font=SECTION_FONT)
+        row += 1
+        paragraphs = [
+            "You are the VM. Each step of a method's bytecode is a single instruction in plain English. "
+            "Read it, do exactly what it says on the relevant sheet, and move to the next step.",
+            "The shared register memory lives on the VMStack sheet (one big column of slots). The active "
+            "frames live on the CallStack sheet — the row with the largest frame_id is the one currently running.",
+            f"Each method has its own irep_<name> sheet (one per `def`). It is reused across every invocation; "
+            f"recursion works because new frames sit on top of older ones in CallStack. Pre-allocated stack depth: {max_stack_depth}.",
+            "Heap-y values (objects, ivars, classes, methods) live on ObjectHeap as one row per (obj_id, key) pair.",
+            "Hidden _Registry maps frame ids to ireps and carries the lookup table the formulas use. Don't edit it by hand.",
+            "The Reading order on each irep sheet: title → REGISTERS → POOL → SYMBOLS → CHILD IREPS → STEPS. "
+            "When you SEND, you park your step number, jump to the callee's irep sheet, and start at step 0 (frame entry). When you RETURN, "
+            "you copy the return value into R0, sync VMStack, pop the active frame from CallStack, and click the link to come back.",
+        ]
+        for p in paragraphs:
+            merge3(row)
+            style_cell(ws, row, 1, p, font=SMALL_FONT, alignment=WRAP_TOP_LEFT)
+            ws.row_dimensions[row].height = max(18, estimate_wrapped_lines(p, 118) * 13 + 4)
+            row += 1
+
+        row += 1
+        style_cell(ws, row, 1, "Detected program features", font=SECTION_FONT)
+        row += 1
+        flags = [
+            ("uses_object_heap", scan.get("uses_object_heap")),
+            ("uses_strings", scan.get("uses_strings")),
+            ("uses_arrays", scan.get("uses_arrays")),
+            ("uses_hashes", scan.get("uses_hashes")),
+            ("max_nregs", scan.get("max_nregs")),
+            ("total_ireps", scan.get("total_ireps")),
+        ]
+        for label, value in flags:
+            style_cell(ws, row, 1, f"  {label}: {value}", font=SMALL_FONT)
+            row += 1
     return ws
 
 
@@ -2888,7 +3032,7 @@ def main():
     wb.remove(wb.active)
     taken_names = set()
 
-    build_overview_sheet(wb, taken_names, scan, max_stack_depth)
+    build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=hide_debug)
 
     vmstack_meta = build_vmstack_sheet(wb, taken_names, max_stack_depth, max_nregs)
 
