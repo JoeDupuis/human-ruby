@@ -7,11 +7,21 @@ module HumanRuby
     # (TUTORIAL_LINKS["intro"] in lib/spreadsheet_generator.py).
     VIDEO_URL = "https://www.youtube.com/watch?v=REPLACE_INTRO".freeze
 
-    def self.question(edit_url:, title:, video_url: VIDEO_URL)
+    # Placeholder for the short before-you-accept demo clip — swap for the real
+    # YouTube link before posting.
+    DEMO_URL = "https://www.youtube.com/watch?v=REPLACE_DEMO".freeze
+
+    # Literal token left in the copy when no per-run estimate is supplied. The
+    # HIT generator computes the real minutes and passes estimated_minutes:.
+    ESTIMATED_MINUTES = "{{ESTIMATED_MINUTES}}".freeze
+
+    def self.question(edit_url:, title:, video_url: VIDEO_URL, demo_url: DEMO_URL,
+                      estimated_minutes: ESTIMATED_MINUTES)
       <<~XML
         <?xml version="1.0" encoding="UTF-8"?>
         <HTMLQuestion xmlns="#{NS}">
-          <HTMLContent><![CDATA[#{content(edit_url: edit_url, title: title, video_url: video_url)}]]></HTMLContent>
+          <HTMLContent><![CDATA[#{content(edit_url: edit_url, title: title, video_url: video_url,
+                                          demo_url: demo_url, estimated_minutes: estimated_minutes)}]]></HTMLContent>
           <FrameHeight>0</FrameHeight>
         </HTMLQuestion>
       XML
@@ -22,20 +32,27 @@ module HumanRuby
     # honest first-person voice and every factual promise (pay fairness, "paid
     # even on a snag"). The structure is baked here so the copy has one home;
     # only edit_url / title / video_url vary per run.
-    def self.content(edit_url:, title:, video_url: VIDEO_URL)
+    def self.content(edit_url:, title:, video_url: VIDEO_URL, demo_url: DEMO_URL,
+                     estimated_minutes: ESTIMATED_MINUTES)
       <<~HTML
         <!DOCTYPE html>
         <script src="https://assets.crowd.aws/crowd-html-elements.js"></script>
         <crowd-form>
           <h2>#{escape(title)}</h2>
-          <p>Hi, I'm Joé. This is for a conference talk where I have real people run a computer program by hand — you're standing in for the computer. No coding, no special skills, and I worked hard to keep the steps simple.</p>
+          <p>Hi, I'm Joé. This is for a conference talk where real people run a computer program by hand — you're standing in for the computer. No coding, no special skills.</p>
+
+          <p style="font-size:16px;line-height:1.6;">A spreadsheet gives you steps; you execute them one at a time. They're simple — for example: "Copy cell A into cell B" (copy, paste) or "Delete cell A" (select it, press Delete on your keyboard). You'll get detailed instructions and a how-to video once you accept.</p>
+
+          <p style="font-size:18px;margin:16px 0;">▶ <b>30-second demo</b> — watch a few steps being executed so you know exactly what you're signing up for: <a href="#{escape(demo_url)}" target="_blank" rel="noopener"><b>watch the demo ↗</b></a></p>
+
+          <p style="font-size:16px;line-height:1.6;">Expect to spend about <b>#{escape(estimated_minutes)} minutes</b> on this HIT, including reading the instructions. It's priced so a first-timer who watches the video and goes slowly still clears minimum wage — if you're quick with keyboard shortcuts (copy, paste, undo), you'll do quite a bit better. If copy-paste shortcuts are a struggle for you, this HIT probably isn't worth your time, and it's fine to skip it.</p>
 
           <p style="font-size:18px;margin:16px 0;"><a href="#{escape(video_url)}" target="_blank" rel="noopener"><b>▶ Watch this first — instruction video</b></a> — it shows exactly how the task works.</p>
 
           <p><b>How it works</b></p>
           <ol style="font-size:16px;line-height:1.6;">
-            <li><b>Accept the HIT</b> before you open the sheet — editing it from the preview can collide with the worker who accepts.</li>
-            <li>Open the spreadsheet and work the steps one at a time. Its Overview page shows you the loop — the video above walks you through it.</li>
+            <li><b>Accept the HIT</b> — the spreadsheet link unlocks once you do.</li>
+            <li>Open the spreadsheet and read the instructions, then execute the steps one at a time.</li>
             <li>When the sheet says you're done, come back here and submit.</li>
           </ol>
 
@@ -51,16 +68,14 @@ module HumanRuby
             })();
           </script>
 
-          <p>I've priced these to respect your time: a first-timer watching the video and going slow still clears minimum wage. Go faster or do a repeat and you'll earn a good bit more.</p>
-
           <p style="font-size:20px;font-weight:bold;margin-top:24px;">Were you able to complete the run?</p>
           <label style="display:block;font-size:19px;font-weight:bold;color:#15803d;background:#f0fdf4;border:3px solid #15803d;border-radius:10px;padding:14px;margin-bottom:12px;cursor:pointer;">
-            <input type="radio" name="outcome" value="done"> ✅ Yes, successfully
+            <input type="radio" name="outcome" value="done" required> ✅ Yes, successfully
           </label>
           <label style="display:block;font-size:19px;font-weight:bold;color:#b91c1c;background:#fef2f2;border:3px solid #b91c1c;border-radius:10px;padding:14px;cursor:pointer;">
-            <input type="radio" name="outcome" value="stuck"> ⚠️ No, I hit a problem
+            <input type="radio" name="outcome" value="stuck" required> ⚠️ No, I hit a problem
           </label>
-          <p style="font-size:26px;font-weight:bold;text-align:center;color:#111;background:#fef9c3;border:2px dashed #ca8a04;border-radius:10px;padding:16px;margin:20px 0;">Either way, YOU WILL STILL BE PAID — a snag is on me, not you.</p>
+          <p style="font-size:18px;line-height:1.6;text-align:center;color:#111;background:#fef9c3;border:2px dashed #ca8a04;border-radius:10px;padding:16px;margin:20px 0;">Either way, <b>you will still be paid</b>. If the instructions failed you, that's my bug to fix — tell me what went wrong in the box below so I can fix it for the next run. All I ask is an honest attempt.</p>
           <crowd-text-area name="comment" label="If something broke, what went wrong? (optional — one line helps me fix it)" rows="3"></crowd-text-area>
         </crowd-form>
       HTML

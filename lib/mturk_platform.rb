@@ -17,7 +17,8 @@ module HumanRuby
                    description: "Stand in for the computer and run a real Ruby program by hand, " \
                                 "one step at a time in a spreadsheet. No coding, short how-to video, " \
                                 "paid even if you get stuck.",
-                   video_url: MTurkHit::VIDEO_URL,
+                   video_url: MTurkHit::VIDEO_URL, demo_url: MTurkHit::DEMO_URL,
+                   estimated_minutes: MTurkHit::ESTIMATED_MINUTES,
                    reward: "0.05", assignment_duration: 3600, lifetime: 86_400,
                    folder: "human-ruby",
                    err: $stderr, verbose: false,
@@ -28,6 +29,8 @@ module HumanRuby
       @title = title
       @description = description
       @video_url = video_url
+      @demo_url = demo_url
+      @estimated_minutes = estimated_minutes
       @reward = reward
       @assignment_duration = assignment_duration
       @lifetime = lifetime
@@ -92,7 +95,8 @@ module HumanRuby
     private
 
     def post_hit(url)
-      question = MTurkHit.question(edit_url: url, title: @title, video_url: @video_url)
+      question = MTurkHit.question(edit_url: url, title: @title, video_url: @video_url,
+                                   demo_url: @demo_url, estimated_minutes: @estimated_minutes)
       @mturk.create_hit(
         question: question, title: @title, description: @description,
         reward: @reward, assignment_duration: @assignment_duration, lifetime: @lifetime

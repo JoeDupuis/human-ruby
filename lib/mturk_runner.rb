@@ -10,7 +10,8 @@ module HumanRuby
                    description: "Stand in for the computer and run a real Ruby program by hand, " \
                                 "one step at a time in a spreadsheet. No coding, short how-to video, " \
                                 "paid even if you get stuck.",
-                   video_url: MTurkHit::VIDEO_URL,
+                   video_url: MTurkHit::VIDEO_URL, demo_url: MTurkHit::DEMO_URL,
+                   estimated_minutes: MTurkHit::ESTIMATED_MINUTES,
                    reward: "0.05", assignment_duration: 3600, lifetime: 86_400,
                    folder: "human-ruby",
                    out: $stdout, err: $stderr, stdin: $stdin, verbose: false,
@@ -21,6 +22,7 @@ module HumanRuby
       platform = MTurkPlatform.new(
         xlsx_path, graph: graph, mturk: mturk,
         title: title, description: description, video_url: video_url,
+        demo_url: demo_url, estimated_minutes: estimated_minutes,
         reward: reward, assignment_duration: assignment_duration, lifetime: lifetime,
         folder: folder, err: err, verbose: verbose,
         poll_interval: poll_interval, change_timeout: change_timeout, sleeper: sleeper
