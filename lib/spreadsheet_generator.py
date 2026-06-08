@@ -2871,12 +2871,12 @@ def build_prep_sheet(wb, taken_names):
     ws.sheet_view.showGridLines = False
     ws.column_dimensions["A"].width = 96
     ws.column_dimensions["B"].width = 14
-    ws.column_dimensions["C"].width = 40
+    ws.column_dimensions["C"].width = 22
     ws.column_dimensions["D"].width = 26
     # The Note column exists only for visual parity with every other sheet —
     # it is inert here. Prefill it so the user never treats it as a paste
     # target (this sheet's steps are executed directly, see the red banner).
-    prep_note = "(SPECIAL STEP EXECUTE THE STEP DIRECTLY WITHOUT PASTING INTO THE NOTE CELL)"
+    prep_note = "(DO NOT PASTE HERE)"
 
     active_irep = _active_frame_irep_expr()
     notes_range_expr = f"VLOOKUP({active_irep}, Registry_IREPs, 5, FALSE)"
@@ -2936,8 +2936,8 @@ def build_prep_sheet(wb, taken_names):
     style_cell(
         ws, row, 1,
         "THIS SHEET IS SPECIAL.\n"
-        "Just do the one step that isn't greyed out — click its link and do "
-        "it directly. Don't paste anything into the Note column.",
+        "You do not have to fill the note cell on this sheet. Execute the "
+        "step that isn't greyed out.",
         font=Font(name="Arial", bold=True, size=14, color="FFFFFF"),
         fill=PatternFill(start_color="C00000", end_color="C00000",
                          fill_type="solid"),
