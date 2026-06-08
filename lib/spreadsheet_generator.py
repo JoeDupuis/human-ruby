@@ -2904,9 +2904,41 @@ def build_prep_sheet(wb, taken_names):
     define_workbook_name(wb, "Nav_prep_ready", active_ready_cell)
     define_workbook_name(wb, "Nav_prep_next_fid", next_fid_cell)
 
+    # Only ONE step is ever live: the first one whose work isn't already done.
+    # Each step is "active" when every earlier step is satisfied and its own
+    # isn't. Every other row (already-done OR not-yet-reachable) greys out, so
+    # the user just does the single coloured row instead of scanning the list
+    # for the first non-skip. `gray_N` is the de-emphasis condition (= not
+    # active); `active_N` gates that row's link so only the live step is
+    # clickable, which also enforces the order.
+    active1 = f"NOT({notes_empty})"
+    active2 = f"AND({notes_empty}, NOT({next_fid_advanced}))"
+    active3 = f"AND({notes_empty}, {next_fid_advanced}, NOT({ready_set}))"
+    active4 = f"AND({notes_empty}, {next_fid_advanced}, {ready_set})"
+    gray1 = notes_empty
+    gray2 = f"OR(NOT({notes_empty}), {next_fid_advanced})"
+    gray3 = f"OR(NOT({notes_empty}), NOT({next_fid_advanced}), {ready_set})"
+    gray4 = (
+        f"OR(NOT({notes_empty}), NOT({next_fid_advanced}), NOT({ready_set}))"
+    )
+    dim_font = Font(name="Arial", size=11, color="A6A6A6")
+
     row = 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
     style_cell(ws, row, 1, "Prep the sheet you're entering", font=TITLE_FONT)
+    row += 1
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
+    style_cell(
+        ws, row, 1,
+        "THIS SHEET IS SPECIAL.\n"
+        "It has no note cell. Just do the one step that isn't greyed out, "
+        "then click its link.",
+        font=Font(name="Arial", bold=True, size=14, color="FFFFFF"),
+        fill=PatternFill(start_color="C00000", end_color="C00000",
+                         fill_type="solid"),
+        alignment=WRAP_CENTER, border=THIN_BORDER,
+    )
+    ws.row_dimensions[row].height = 50
     row += 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
     style_cell(
@@ -2940,7 +2972,8 @@ def build_prep_sheet(wb, taken_names):
                alignment=WRAP_TOP_LEFT)
     ws.conditional_formatting.add(
         f"A{row}:C{row}",
-        FormulaRule(formula=[notes_empty], fill=OP_NAV_FILL, stopIfTrue=True),
+        FormulaRule(formula=[gray1], fill=GREY, font=dim_font,
+                    stopIfTrue=True),
     )
     ws.row_dimensions[row].height = 34
     row += 1
@@ -2954,17 +2987,18 @@ def build_prep_sheet(wb, taken_names):
     style_cell(ws, row, 1, p_fid, font=NORMAL_FONT, fill=OP_WRITE_FILL,
                border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
     style_cell(ws, row, 2,
-               f'=IF({next_fid_advanced}, "", {next_fid_target})',
+               f'=IF({active2}, {next_fid_target}, "")',
                font=NORMAL_FONT, fill=OP_WRITE_FILL,
                border=THIN_BORDER, alignment=CENTER)
     style_cell(ws, row, 3,
-               '=IF(' + next_fid_advanced + ', "", HYPERLINK("#Nav_prep_next_fid", '
-               '"→ NextFrameId counter"))',
+               '=IF(' + active2 + ', HYPERLINK("#Nav_prep_next_fid", '
+               '"→ NextFrameId counter"), "")',
                font=NORMAL_FONT, fill=OP_WRITE_FILL, border=THIN_BORDER,
                alignment=WRAP_TOP_LEFT)
     ws.conditional_formatting.add(
         f"A{row}:C{row}",
-        FormulaRule(formula=[next_fid_advanced], fill=OP_NAV_FILL, stopIfTrue=True),
+        FormulaRule(formula=[gray2], fill=GREY, font=dim_font,
+                    stopIfTrue=True),
     )
     ws.row_dimensions[row].height = 34
     row += 1
@@ -2980,13 +3014,14 @@ def build_prep_sheet(wb, taken_names):
     style_cell(ws, row, 2, "✓", font=NORMAL_FONT, fill=OP_WRITE_FILL,
                border=THIN_BORDER, alignment=CENTER)
     style_cell(ws, row, 3,
-               '=IF(' + ready_set + ', "", HYPERLINK("#Nav_prep_ready", '
-               '"→ ready cell (▶)"))',
+               '=IF(' + active3 + ', HYPERLINK("#Nav_prep_ready", '
+               '"→ ready cell (▶)"), "")',
                font=NORMAL_FONT, fill=OP_WRITE_FILL, border=THIN_BORDER,
                alignment=WRAP_TOP_LEFT)
     ws.conditional_formatting.add(
         f"A{row}:C{row}",
-        FormulaRule(formula=[ready_set], fill=OP_NAV_FILL, stopIfTrue=True),
+        FormulaRule(formula=[gray3], fill=GREY, font=dim_font,
+                    stopIfTrue=True),
     )
     ws.row_dimensions[row].height = 30
     row += 1
@@ -2996,9 +3031,15 @@ def build_prep_sheet(wb, taken_names):
     style_cell(ws, row, 2, "x", font=NORMAL_FONT, fill=OP_NAV_FILL,
                border=THIN_BORDER, alignment=CENTER)
     style_cell(ws, row, 3,
-               '=HYPERLINK("#Nav_back_active_frame", "→ Next step")',
+               '=IF(' + active4 + ', HYPERLINK("#Nav_back_active_frame", '
+               '"→ Next step"), "")',
                font=NORMAL_FONT, fill=OP_NAV_FILL, border=THIN_BORDER,
                alignment=WRAP_TOP_LEFT)
+    ws.conditional_formatting.add(
+        f"A{row}:C{row}",
+        FormulaRule(formula=[gray4], fill=GREY, font=dim_font,
+                    stopIfTrue=True),
+    )
     ws.row_dimensions[row].height = 24
 
     prep_q = quote_sheet(title)
