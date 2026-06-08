@@ -977,24 +977,21 @@ class TestCompiledFormulas < Minitest::Test
       assert_includes full_xml, "Save &amp; close",
         "the pause-state back-button label should tell the human to save & close"
 
-      # The Done sheet's title and body must be formulas that flip
-      # between paused/done/in-between content. The Continue link only
-      # appears in the in-between state (Exit_code cleared + CallStack
-      # non-empty) so the human has somewhere to go after the CLI writes
-      # stdin and reopens the workbook on Done.
-      assert_includes full_xml, "Paused for stdin",
-        "Done sheet's title formula must include the paused-state label"
-      assert_includes full_xml, "You're done",
-        "Done sheet's title formula must include the done-state label"
-      assert_includes full_xml, "Continue program",
-        "Done sheet's title formula must include the in-between label"
-      assert_includes full_xml, "The CLI on your terminal is waiting",
-        "Done sheet's body must explain the pause to the human"
+      # The Done sheet is unified to two outcomes. The in-between resume
+      # state (CLI wrote stdin back, program unfinished) shows nothing but a
+      # Continue button; every terminal state shows the same plain message.
+      # Title, body, and button all gate on the resume predicate.
+      assert_includes full_xml, "You are done!",
+        "Done sheet must carry the unified terminal title"
+      assert_includes full_xml, "You can exit the spreadsheet",
+        "Done sheet must carry the unified terminal body"
       assert_includes full_xml, "Continue to the next step",
-        "Done sheet must carry a Continue link for the in-between state"
+        "Done sheet must carry a Continue button for the in-between resume state"
       assert_includes full_xml,
         'IF(AND(Exit_code&lt;&gt;"stdin", COUNTA(CallStack_irep)&gt;0)',
-        "Continue link must gate on the in-between predicate"
+        "Done sheet's cells must gate on the in-between resume predicate"
+      refute_includes full_xml, "Paused for stdin",
+        "the per-state paused wording was unified away"
     ensure
       FileUtils.rm_f(src)
       FileUtils.rm_f(out)
@@ -1003,8 +1000,8 @@ class TestCompiledFormulas < Minitest::Test
 
   def test_done_sheet_static_when_program_does_not_use_gets
     # Programs that never call gets get a flat static Done sheet — no
-    # formula machinery, no Continue link, just the celebratory message.
-    # Keeps the deliverable simple for the common case.
+    # formula machinery, no Continue button, just the unified terminal
+    # message. Keeps the deliverable simple for the common case.
     output, status = Open3.capture2e("ruby", BIN, "compile", DEMO, "-o", @out_path)
     assert status.success?, "CLI failed: #{output}"
 
@@ -1021,11 +1018,15 @@ class TestCompiledFormulas < Minitest::Test
     assert status.success?
 
     # No dynamic title formula in the non-gets case — the title is the
-    # static "🎉 You're done!" string, not an =IF(...).
+    # static "You are done!" string, not an =IF(...).
+    assert_includes full_xml, "You are done!",
+      "the static Done sheet must show the unified terminal title"
+    assert_includes full_xml, "You can exit the spreadsheet",
+      "the static Done sheet must show the unified terminal body"
     refute_includes full_xml, "Paused for stdin",
       "non-stdin programs shouldn't carry the paused-state label on Done"
     refute_includes full_xml, "Continue to the next step",
-      "non-stdin programs shouldn't carry the Continue link"
+      "non-stdin programs shouldn't carry the Continue button"
   end
 
   def test_no_stdin_section_when_gets_not_called

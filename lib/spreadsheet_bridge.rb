@@ -5,7 +5,7 @@ require_relative "vm_generator"
 class SpreadsheetBridge
   PYTHON_SCRIPT = File.join(File.expand_path("..", __FILE__), "spreadsheet_generator.py")
 
-  def initialize(irep, inputs: [], output_path: nil, show_raw_ops: true, hide_debug: false, max_stack_depth: 8, object_heap_size: 500, segment_frames: 0, platform: "spreadsheet", keep_values: false)
+  def initialize(irep, inputs: [], output_path: nil, show_raw_ops: true, hide_debug: false, max_stack_depth: 8, object_heap_size: 500, segment_frames: 0, keep_values: false)
     @irep = irep
     @inputs = inputs
     @output_path = output_path
@@ -14,7 +14,6 @@ class SpreadsheetBridge
     @max_stack_depth = max_stack_depth
     @object_heap_size = object_heap_size
     @segment_frames = segment_frames
-    @platform = platform
     @keep_values = keep_values
   end
 
@@ -33,7 +32,6 @@ class SpreadsheetBridge
       max_stack_depth: @max_stack_depth,
       object_heap_size: @object_heap_size,
       segment_frames: @segment_frames,
-      platform: @platform,
       keep_values: @keep_values
     }
 
