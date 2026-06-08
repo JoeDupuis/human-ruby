@@ -974,8 +974,8 @@ class TestCompiledFormulas < Minitest::Test
         "back-button must short-circuit on Exit_code = stdin"
       assert_includes full_xml, "Nav_paused",
         "back-button must reference Nav_paused when Exit_code = stdin"
-      assert_includes full_xml, "Save &amp; close",
-        "the pause-state back-button label should tell the human to save & close"
+      assert_includes full_xml, "close the workbook",
+        "the pause state's save & close guidance now lives on the Done page body (the back-button label is the uniform 'Next step')"
 
       # The Done sheet's title and body must be formulas that flip
       # between paused/done/in-between content. The Continue link only
@@ -990,8 +990,8 @@ class TestCompiledFormulas < Minitest::Test
         "Done sheet's title formula must include the in-between label"
       assert_includes full_xml, "The CLI on your terminal is waiting",
         "Done sheet's body must explain the pause to the human"
-      assert_includes full_xml, "Continue to the next step",
-        "Done sheet must carry a Continue link for the in-between state"
+      assert_includes full_xml, '&gt;0), HYPERLINK("#Nav_back_active_frame"',
+        "Done sheet must carry a Continue link (labelled → Next step) for the in-between state"
       assert_includes full_xml,
         'IF(AND(Exit_code&lt;&gt;"stdin", COUNTA(CallStack_irep)&gt;0)',
         "Continue link must gate on the in-between predicate"
@@ -1024,8 +1024,33 @@ class TestCompiledFormulas < Minitest::Test
     # static "🎉 You're done!" string, not an =IF(...).
     refute_includes full_xml, "Paused for stdin",
       "non-stdin programs shouldn't carry the paused-state label on Done"
-    refute_includes full_xml, "Continue to the next step",
+    refute_includes full_xml, '&gt;0), HYPERLINK("#Nav_back_active_frame"',
       "non-stdin programs shouldn't carry the Continue link"
+  end
+
+  def test_back_button_routes_segment_state_to_nav_segment
+    # With --segment-frames the back-button leads with a Segment_fires branch.
+    # Every state now shows the uniform "→ Next step" label, so the segment
+    # routing is only visible in the formula: the fenced state must target
+    # Nav_segment. (The recalc behaviour of Segment_fires is covered by
+    # test_formula_segment.rb.)
+    src = File.join(@tmp_dir, "segment_routing.rb")
+    out = File.join(@tmp_dir, "segment_routing.xlsx")
+    File.write(src, "puts 1\n")
+    begin
+      output, status = Open3.capture2e("ruby", BIN, "compile", src,
+                                       "--segment-frames", "2", "-o", out)
+      assert status.success?, "CLI failed: #{output}"
+
+      full_xml, status = Open3.capture2("unzip", "-p", out)
+      assert status.success?
+
+      assert_includes full_xml, 'IF(Segment_fires, HYPERLINK("#Nav_segment"',
+        "segmented workbook's back-button must route the fenced state to Nav_segment"
+    ensure
+      FileUtils.rm_f(src)
+      FileUtils.rm_f(out)
+    end
   end
 
   def test_no_stdin_section_when_gets_not_called

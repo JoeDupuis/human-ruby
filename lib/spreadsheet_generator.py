@@ -2105,11 +2105,11 @@ def back_to_active_frame_link():
     # — the same constraint applies to the new pause branch.
     return (
         "=IF(Segment_fires, "
-        "HYPERLINK(\"#Nav_segment\", \"✋ This part is done — click for what to do next\"), "
+        "HYPERLINK(\"#Nav_segment\", \"→ Next step\"), "
         "IF(Exit_code=\"stdin\", "
-        "HYPERLINK(\"#Nav_paused\", \"⏸ Save & close — CLI is waiting for stdin\"), "
+        "HYPERLINK(\"#Nav_paused\", \"→ Next step\"), "
         "IF(COUNTA(CallStack_irep)=0, "
-        "HYPERLINK(\"#Nav_done\", \"🎉 You're done!\"), "
+        "HYPERLINK(\"#Nav_done\", \"→ Next step\"), "
         "HYPERLINK(\"#Nav_back_active_frame\", \"→ Next step\"))))"
     )
 
@@ -2717,8 +2717,8 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
     # fresh book lands on step 0 and a mid-run book lands on the current step.
     start_formula = (
         '=IF(COUNTA(CallStack_irep)=0, '
-        'HYPERLINK("#Nav_done", "🎉  Program finished — open the Done sheet"), '
-        'HYPERLINK("#Nav_back_active_frame", "▶   Start  /  Continue   →"))'
+        'HYPERLINK("#Nav_done", "→ Next step"), '
+        'HYPERLINK("#Nav_back_active_frame", "→ Next step"))'
     )
     merge3(row)
     style_cell(ws, row, 1, start_formula, font=BACK_BUTTON_FONT,
@@ -2934,7 +2934,7 @@ def build_done_sheet(wb, taken_names, uses_stdin=False, uses_extension=False,
         not_stopped.append("COUNTA(CallStack_irep)>0")
         link_branches.append((
             f'AND({", ".join(not_stopped)})',
-            'HYPERLINK("#Nav_back_active_frame", "→ Continue to the next step")',
+            'HYPERLINK("#Nav_back_active_frame", "→ Next step")',
         ))
         link_formula = "=" + _nested_if(link_branches, '""')
         style_cell(
@@ -3085,7 +3085,7 @@ def build_prep_sheet(wb, taken_names):
     style_cell(ws, row, 2, "x", font=NORMAL_FONT, fill=OP_NAV_FILL,
                border=THIN_BORDER, alignment=CENTER)
     style_cell(ws, row, 3,
-               '=HYPERLINK("#Nav_back_active_frame", "→ go to the frame ▶")',
+               '=HYPERLINK("#Nav_back_active_frame", "→ Next step")',
                font=NORMAL_FONT, fill=OP_NAV_FILL, border=THIN_BORDER,
                alignment=WRAP_TOP_LEFT)
     ws.row_dimensions[row].height = 24
