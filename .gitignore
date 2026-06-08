@@ -8,6 +8,7 @@ worktrees/
 testprogram.*
 testprogram2.*
 todo.md
+CLAUDE.local.md
 ~$*
 .codex/config.toml
 .claude/
