@@ -19,11 +19,11 @@ class TestFormulaNav < FormulaEvalTest
     puts factorial(5)
   RUBY
 
-  # The back-link cell on every irep sheet resolves to the "You're done" text
-  # when CallStack is empty and to the "Next step" text when a frame
-  # is present. We locate it by the COUNTA gate expression which is unique to
-  # this formula.
-  def test_back_link_empty_callstack_shows_done
+  # The back-link cell on every irep sheet always resolves to the uniform
+  # "→ Next step" text — the label no longer changes per state (done/paused/
+  # segment), only the hyperlink target does. We locate it by the COUNTA gate
+  # expression which is unique to this formula.
+  def test_back_link_empty_callstack_shows_next_step
     # Generation pre-seeds the `main` frame at CallStack row 6, so the stack
     # is NOT empty by default. Simulate the user having deleted every frame
     # by clearing the seeded irep cell (COUNTA(CallStack_irep) -> 0).
@@ -39,8 +39,8 @@ class TestFormulaNav < FormulaEvalTest
       },
       values: [:back_link],
     )
-    assert_equal "\u{1F389} You're done!", r[:values]["back_link"],
-      "empty CallStack must resolve back-link to the 'You're done!' text"
+    assert_equal "→ Next step", r[:values]["back_link"],
+      "the done state must resolve the back-link to the uniform 'Next step' text"
   end
 
   def test_back_link_with_frame_shows_active_frame_text

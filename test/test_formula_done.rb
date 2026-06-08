@@ -7,11 +7,12 @@ require_relative "formula_eval/harness"
 # single STOP hub with exactly two outcomes, both driven by the in-between
 # resume predicate AND(Exit_code<>"stdin", NOT(Segment_fires), COUNTA(...)>0):
 #
-#   * resume   -> title/body blank, only a "→ Continue to the next step" button
+#   * resume   -> title/body blank, only a uniform "→ Next step" button
 #                 (the CLI wrote an answer back and there's still work).
 #   * terminal -> "You are done!" / "You can exit the spreadsheet.", no button.
-#                 Reached for a finished program, a stdin/extension pause, AND a
-#                 fixed-size-segment fence — all the same plain message now.
+#                 Reached for a finished program and a stdin/extension pause
+#                 alike — the same plain message now. (The segment-fence path
+#                 onto this title is covered in test_formula_segment.rb.)
 #
 # These cases evaluate the live formulas under LibreOffice recalc, locating the
 # title and button cells by the literal text each carries.
@@ -19,11 +20,11 @@ class TestFormulaDone < FormulaEvalTest
   SRC = "puts gets\n".freeze
 
   DONE_TITLE = "You are done!".freeze
-  CONTINUE   = "→ Continue to the next step".freeze
+  CONTINUE   = "→ Next step".freeze
 
   LOCATE = {
     title:  { sheet: "Done", contains: "You are done!", nth: 0 },
-    button: { sheet: "Done", contains: "Continue to the next step", nth: 0 },
+    button: { sheet: "Done", contains: "Next step", nth: 0 },
   }.freeze
 
   # Default state: the main frame is still seeded (CallStack non-empty) and
@@ -57,21 +58,5 @@ class TestFormulaDone < FormulaEvalTest
       "a stdin pause must resolve the title to the terminal message"
     assert_equal "", r[:values]["button"].to_s,
       "a stdin pause must not show the Continue button"
-  end
-
-  # Fixed-size-segment fence tripped (odometer advanced K past the base) ->
-  # the same terminal message, no per-platform wording, no button.
-  def test_segment_fence_shows_terminal_message
-    r = evaluate(
-      source: SRC,
-      compile_flags: ["--segment-frames", "2"],
-      writes: { "CallStack_next_frame_id" => 2, "Segment_base_fid" => 0 },
-      locate: LOCATE,
-      values: %i[title button],
-    )
-    assert_equal DONE_TITLE, r[:values]["title"],
-      "a tripped segment fence must show the unified terminal message"
-    assert_equal "", r[:values]["button"].to_s,
-      "a tripped segment fence must not show the Continue button"
   end
 end

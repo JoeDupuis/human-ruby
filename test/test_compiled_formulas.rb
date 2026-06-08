@@ -974,19 +974,18 @@ class TestCompiledFormulas < Minitest::Test
         "back-button must short-circuit on Exit_code = stdin"
       assert_includes full_xml, "Nav_paused",
         "back-button must reference Nav_paused when Exit_code = stdin"
-      assert_includes full_xml, "Save &amp; close",
-        "the pause-state back-button label should tell the human to save & close"
 
       # The Done sheet is unified to two outcomes. The in-between resume
       # state (CLI wrote stdin back, program unfinished) shows nothing but a
-      # Continue button; every terminal state shows the same plain message.
-      # Title, body, and button all gate on the resume predicate.
+      # uniform "→ Next step" button; every terminal state shows the same
+      # plain message. Title, body, and button all gate on the resume
+      # predicate.
       assert_includes full_xml, "You are done!",
         "Done sheet must carry the unified terminal title"
       assert_includes full_xml, "You can exit the spreadsheet",
         "Done sheet must carry the unified terminal body"
-      assert_includes full_xml, "Continue to the next step",
-        "Done sheet must carry a Continue button for the in-between resume state"
+      assert_includes full_xml, '&gt;0), HYPERLINK("#Nav_back_active_frame"',
+        "Done sheet must carry the gated Continue button for the in-between resume state"
       assert_includes full_xml,
         'IF(AND(Exit_code&lt;&gt;"stdin", COUNTA(CallStack_irep)&gt;0)',
         "Done sheet's cells must gate on the in-between resume predicate"
@@ -1025,8 +1024,33 @@ class TestCompiledFormulas < Minitest::Test
       "the static Done sheet must show the unified terminal body"
     refute_includes full_xml, "Paused for stdin",
       "non-stdin programs shouldn't carry the paused-state label on Done"
-    refute_includes full_xml, "Continue to the next step",
-      "non-stdin programs shouldn't carry the Continue button"
+    refute_includes full_xml, '&gt;0), HYPERLINK("#Nav_back_active_frame"',
+      "non-stdin programs shouldn't carry the gated Continue button"
+  end
+
+  def test_back_button_routes_segment_state_to_nav_segment
+    # With --segment-frames the back-button leads with a Segment_fires branch.
+    # Every state now shows the uniform "→ Next step" label, so the segment
+    # routing is only visible in the formula: the fenced state must target
+    # Nav_segment. (The recalc behaviour of Segment_fires is covered by
+    # test_formula_segment.rb.)
+    src = File.join(@tmp_dir, "segment_routing.rb")
+    out = File.join(@tmp_dir, "segment_routing.xlsx")
+    File.write(src, "puts 1\n")
+    begin
+      output, status = Open3.capture2e("ruby", BIN, "compile", src,
+                                       "--segment-frames", "2", "-o", out)
+      assert status.success?, "CLI failed: #{output}"
+
+      full_xml, status = Open3.capture2("unzip", "-p", out)
+      assert status.success?
+
+      assert_includes full_xml, 'IF(Segment_fires, HYPERLINK("#Nav_segment"',
+        "segmented workbook's back-button must route the fenced state to Nav_segment"
+    ensure
+      FileUtils.rm_f(src)
+      FileUtils.rm_f(out)
+    end
   end
 
   def test_no_stdin_section_when_gets_not_called
