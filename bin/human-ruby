@@ -14,7 +14,10 @@ class HumanRubyCLI
 
   def initialize(args)
     @args = args
-    @options = { show_raw_ops: true, hide_debug: false, requires: [] }
+    # show_raw_ops / hide_debug are left unset so a later --mturk can pick the
+    # worker-facing defaults (hide debug, drop the raw-op column) only when the
+    # operator didn't choose explicitly. resolve_debug_defaults fills them in.
+    @options = { requires: [] }
   end
 
   def run
@@ -57,9 +60,9 @@ class HumanRubyCLI
       opts.on("--[no-]raw-ops", "Show the raw opcode signature in its own column (default: on)") do |v|
         @options[:show_raw_ops] = v
       end
-      opts.on("--hide-debug",
-              "Blank the debug cells (raw op, bytecode address, step helper cells) for the final deliverable") do
-        @options[:hide_debug] = true
+      opts.on("--[no-]hide-debug",
+              "Blank the debug cells (raw op, bytecode address, step helper cells) for the final deliverable") do |v|
+        @options[:hide_debug] = v
       end
       opts.on("--max-stack-depth N", Integer, "Pre-allocate VMStack/CallStack for N nested calls (default: 8)") do |n|
         @options[:max_stack_depth] = n
@@ -86,6 +89,16 @@ class HumanRubyCLI
     parser.parse!(@args)
     @source = @args.shift
     abort "Usage: human-ruby compile program.rb [-o output.xlsx]" unless @source
+    resolve_debug_defaults(mturk: false)
+  end
+
+  # Fill in show_raw_ops / hide_debug only where the operator left them unset.
+  # --mturk ships the worker-facing deliverable by default (debug blanked, raw-op
+  # column dropped); any explicit --[no-]raw-ops / --[no-]hide-debug wins.
+  def resolve_debug_defaults(mturk:)
+    mturk = !mturk.nil? && mturk != false
+    @options[:show_raw_ops] = !mturk if @options[:show_raw_ops].nil?
+    @options[:hide_debug] = mturk if @options[:hide_debug].nil?
   end
 
   def compile_xlsx
@@ -124,10 +137,12 @@ class HumanRubyCLI
       opts.on("--optimize", "Enable mruby compiler optimizations") { @options[:optimize] = true }
       opts.on("--[no-]open", "Open the workbook in your spreadsheet app (default: on)") { |v| @options[:open] = v }
       opts.on("-v", "--verbose", "Print workbook path and streaming-status messages") { @options[:verbose] = true }
-      opts.on("--[no-]raw-ops", "Show the raw opcode signature in its own column (default: on)") do |v|
+      opts.on("--[no-]raw-ops", "Show the raw opcode signature in its own column (default: on; off under --mturk)") do |v|
         @options[:show_raw_ops] = v
       end
-      opts.on("--hide-debug", "Blank the debug cells for the final deliverable") { @options[:hide_debug] = true }
+      opts.on("--[no-]hide-debug", "Blank the debug cells for the final deliverable (default: on under --mturk)") do |v|
+        @options[:hide_debug] = v
+      end
       opts.on("--max-stack-depth N", Integer, "Pre-allocate VMStack/CallStack for N nested calls (default: 8)") do |n|
         @options[:max_stack_depth] = n
       end
@@ -145,7 +160,8 @@ class HumanRubyCLI
               "Run the program automatically via the dumb executor (no manual stepping; requires LibreOffice)") do
         @options[:auto] = true
       end
-      opts.on("--mturk", "Run the program via a human worker on Amazon Mechanical Turk (Sandbox)") do
+      opts.on("--mturk", "Run the program via a human worker on Amazon Mechanical Turk (Sandbox); " \
+                         "defaults to the worker-facing deliverable view (--hide-debug --no-raw-ops)") do
         @options[:mturk] = true
       end
       opts.on("--resume RUN_ID",
@@ -196,6 +212,7 @@ class HumanRubyCLI
     @options[:open] = false if @options[:auto] && @options[:open].nil?
     @options[:open] = false if @options[:mturk] && @options[:open].nil?
     @options[:open] = true if @options[:open].nil?
+    resolve_debug_defaults(mturk: @options[:mturk])
   end
 
   def run_program
