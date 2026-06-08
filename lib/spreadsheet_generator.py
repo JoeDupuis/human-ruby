@@ -2602,20 +2602,25 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
     """The operator's home base. Every sheet links back here (`↑ Overview`),
     so this page is the one thing that's always one click away — it's written
     for the human running the workbook, not for us. No "what is this" preamble
-    (that lives in the MTurk HIT); it goes straight to how to work. Blocks:
+    (that lives in the MTurk HIT); it goes straight to how to work. Blocks, in
+    reading order:
 
-      1. The intro/overview video (watch-first) — the same clip the HIT links.
-      2. A Start/Continue button → the same Nav_back_active_frame the Done
+      1. Title + one-line framing ("you're standing in for the computer").
+      2. The intro/overview video (watch-first) — the same clip the HIT links.
+      3. Instructions: the loop the operator repeats for every step.
+      4. A Start/Continue button → the same Nav_back_active_frame the Done
          sheet uses. On a fresh book it lands on the first step; mid-run it
          lands on wherever the operator actually is. So it doubles as the
          "I'm lost, take me back" button.
-      3. The loop: the five-move sequence the operator repeats for every step.
-      4. The 5 step types as a color legend, each with a one-line action and a
-         short refresher clip. Reached via `↑ Overview` from any sheet, this is
-         the "instructions next to where you are" reference.
+      5. The 5 step types as a color legend, each with its do-this sub-steps
+         and a short refresher clip — the "instructions next to where you are"
+         reference reached via `↑ Overview` from any sheet.
+      6. Rules (values-only paste, opening links, auto-recolor), Stuck?
+         (undo + the HIT "I hit a problem" fallback), and the when-you're-done
+         save/submit note.
 
-    The old VM-internals tour + detected-features dump was for us, not the
-    operator — it now only renders in dev runs (`not hide_debug`); the
+    The VM-internals tour + detected-features dump was for us, not the
+    operator — it only renders in dev runs (`not hide_debug`); the
     `--hide-debug` deliverable shows just the operator blocks."""
     ws = wb.create_sheet(title=safe_sheet_name("Overview", taken_names), index=0)
     ws.sheet_view.showGridLines = False
@@ -2628,18 +2633,49 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
 
     row = 1
     merge3(row)
-    style_cell(ws, row, 1, "How to run this workbook", font=TITLE_FONT)
+    style_cell(ws, row, 1, "You're running a computer program by hand", font=TITLE_FONT)
+    row += 1
+    merge3(row)
+    style_cell(
+        ws, row, 1,
+        "A computer normally executes these steps — today, it's you. "
+        "No coding and no special skills: you read, copy, and paste.",
+        font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
+    )
+    ws.row_dimensions[row].height = 22
     row += 2
 
-    # --- The loop (teach it first) ----------------------------------------
-    style_cell(ws, row, 1, "The loop — do this for every step", font=SECTION_FONT)
+    # --- Watch this first -------------------------------------------------
+    # The intro is a loud boxed call-to-action (VIDEO_CTA_*) so a first-timer
+    # can't skim past it; the five per-color clips sit in the step-type
+    # legend's "Watch" column below, so all the videos live in one cluster.
+    merge3(row)
+    style_cell(ws, row, 1,
+               f'=HYPERLINK("{TUTORIAL_LINKS["intro"]}", '
+               '"▶  Watch this first — full instruction video")',
+               font=VIDEO_CTA_FONT, fill=VIDEO_CTA_FILL,
+               border=THIN_BORDER, alignment=CENTER)
+    ws.row_dimensions[row].height = 38
+    row += 1
+    merge3(row)
+    style_cell(
+        ws, row, 1,
+        "Each step type below also has its own short refresher clip in the Watch "
+        "column — replay any one anytime you're stuck on that kind of step.",
+        font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
+    )
+    ws.row_dimensions[row].height = 24
+    row += 2
+
+    # --- Instructions: the loop -------------------------------------------
+    style_cell(ws, row, 1, "Instructions — repeat for every step", font=SECTION_FONT)
     row += 1
     loop_steps = [
-        "1.  Read the step and notice its color — that's its type. It tells you which of the 5 rows below applies.",
-        "2.  Copy the cell in the Value column.",
-        "3.  Paste it into the Note column.",
-        "4.  If the step shows a link, follow it and do what the step says there.",
-        "5.  Click the “→ Next step” link at the top of the sheet to move on to the next instruction.",
+        "1.  Click the “Next step” link. It automatically selects a cell — this is the value cell.",
+        "2.  Copy the value cell (Ctrl+C, or right-click → Copy).",
+        "3.  To the right of the value cell is an empty cell — the note cell. Paste what you just copied into it.",
+        "4.  Execute the step. There are 5 types, color-coded — see “The 5 step types” below.",
+        "5.  Repeat — click the “Next step” link to select the next step.",
     ]
     for ls in loop_steps:
         merge3(row)
@@ -2649,72 +2685,17 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
     merge3(row)
     style_cell(
         ws, row, 1,
-        "That's the whole job — repeat until you reach the “You're done” page.",
+        "Keep going until the “Next step” link brings you to the Done sheet.",
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
     ws.row_dimensions[row].height = 22
     row += 2
 
-    # --- Videos: the intro clip + one per step type, grouped together -----
-    # The intro is a loud boxed call-to-action (VIDEO_CTA_*) so a first-timer
-    # can't skim past it; the five per-color clips sit right below it in the
-    # legend's "Watch" column, so all the videos live in one cluster.
-    style_cell(ws, row, 1, "Videos", font=SECTION_FONT)
-    row += 1
-    merge3(row)
-    style_cell(ws, row, 1,
-               f'=HYPERLINK("{TUTORIAL_LINKS["intro"]}", '
-               '"▶  Watch this first — instruction video")',
-               font=VIDEO_CTA_FONT, fill=VIDEO_CTA_FILL,
-               border=THIN_BORDER, alignment=CENTER)
-    ws.row_dimensions[row].height = 38
-    row += 1
-    merge3(row)
-    style_cell(
-        ws, row, 1,
-        "Then skim the five step types below — each color has its own short refresher clip you can "
-        "replay anytime (also linked right next to the steps, so you can re-watch one where you're stuck).",
-        font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
-    )
-    ws.row_dimensions[row].height = 30
-    row += 1
-    write_table_header(ws, row, ["Color", "What to do", "Watch"])
-    row += 1
-
-    legend = [
-        (OP_WRITE_FILL, "🟦  Blue — Set",
-         "Copy the Value cell, click the link, and paste it into the destination.",
-         TUTORIAL_LINKS["blue"]),
-        (OP_DELETE_FILL, "🟥  Red — Delete",
-         "Click the link to select the cell(s), then press Delete to empty them.",
-         TUTORIAL_LINKS["red"]),
-        (OP_SYNC_FILL, "🟩  Green — Sync",
-         "Click the link to select the reference cells, copy, and paste into the editable column.",
-         TUTORIAL_LINKS["green"]),
-        (OP_JUMP_FILL, "🟨  Yellow — Jump",
-         "Click the link — it jumps you straight to the next step you need to do.",
-         TUTORIAL_LINKS["yellow"]),
-        (OP_NAV_FILL, "🟪  Purple — Skip",
-         "Nothing to do — read why, then move on. (Purple steps never have a link.)",
-         TUTORIAL_LINKS["purple"]),
-    ]
-    for fill, name, action, url in legend:
-        style_cell(ws, row, 1, name, font=NORMAL_FONT, fill=fill,
-                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-        style_cell(ws, row, 2, action, font=NORMAL_FONT, fill=fill,
-                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-        style_cell(ws, row, 3, f'=HYPERLINK("{url}", "▶ Watch")',
-                   font=BACK_BUTTON_FONT, fill=fill, border=THIN_BORDER,
-                   alignment=CENTER)
-        ws.row_dimensions[row].height = max(28, estimate_wrapped_lines(action, 82) * 15 + 8)
-        row += 1
-    row += 1
-
-    # --- Start / Continue button (after the videos) -----------------------
-    # Shrunk to BACK_BUTTON_FONT so it no longer dwarfs the intro video.
+    # --- Start / Continue button ------------------------------------------
     # Two-way: program over → Done; otherwise resume the active frame — same
     # Nav_back_active_frame target the Done sheet's Continue link uses, so a
     # fresh book lands on step 0 and a mid-run book lands on the current step.
+    # It doubles as the "I'm lost, take me back" button.
     start_formula = (
         '=IF(COUNTA(CallStack_irep)=0, '
         'HYPERLINK("#Nav_done", "→ Next step"), '
@@ -2728,11 +2709,98 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
     merge3(row)
     style_cell(
         ws, row, 1,
-        "New here? Read the loop and watch the intro first. Coming back? This button drops you on the "
+        "New here? Watch the video and read the loop first. Coming back? This button drops you on the "
         "exact step you should be doing right now — it's also your “take me back” button any time you lose your place.",
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
     ws.row_dimensions[row].height = 30
+    row += 2
+
+    # --- The 5 step types (color legend + per-type refresher clip) --------
+    style_cell(ws, row, 1, "The 5 step types", font=SECTION_FONT)
+    row += 1
+    write_table_header(ws, row, ["Color", "What to do", "Watch"])
+    row += 1
+    legend = [
+        (OP_WRITE_FILL, "🟦  Blue — Set",
+         "1. Click the step's link — it selects the destination cell.\n"
+         "2. Paste there by values only (Ctrl+Shift+V, or right-click → "
+         "Paste special → Values only).",
+         TUTORIAL_LINKS["blue"]),
+        (OP_DELETE_FILL, "🟥  Red — Delete",
+         "1. Click the step's link — it selects the cells to clear.\n"
+         "2. Press Delete or Backspace.",
+         TUTORIAL_LINKS["red"]),
+        (OP_SYNC_FILL, "🟩  Green — Sync",
+         "1. Click the step's link — it selects the gray cells.\n"
+         "2. Copy them (Ctrl+C).\n"
+         "3. Paste into the yellow cells beside them, by values only (Ctrl+Shift+V).\n"
+         "4. Check that “In sync” turned green.",
+         TUTORIAL_LINKS["green"]),
+        (OP_NAV_FILL, "🟪  Purple — Skip",
+         "Nothing to do — pasting the note was the whole step.",
+         TUTORIAL_LINKS["purple"]),
+        (OP_JUMP_FILL, "🟨  Yellow — Jump",
+         "1. Click the step's link — it skips you ahead to a step further away.\n"
+         "2. Execute that step. (The “Next step” link won't work until you do.)",
+         TUTORIAL_LINKS["yellow"]),
+    ]
+    for fill, name, action, url in legend:
+        style_cell(ws, row, 1, name, font=NORMAL_FONT, fill=fill,
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, 2, action, font=NORMAL_FONT, fill=fill,
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, 3, f'=HYPERLINK("{url}", "▶ Watch")',
+                   font=BACK_BUTTON_FONT, fill=fill, border=THIN_BORDER,
+                   alignment=CENTER)
+        ws.row_dimensions[row].height = max(28, estimate_wrapped_lines(action, 82) * 15 + 8)
+        row += 1
+    row += 1
+
+    # --- Rules ------------------------------------------------------------
+    style_cell(ws, row, 1, "Rules", font=SECTION_FONT)
+    row += 1
+    rules = [
+        "•  When a step asks you to paste (Set and Sync), always paste by values only — "
+        "Ctrl+Shift+V (Mac: Cmd+Shift+V). If a yellow cell loses its color, you pasted "
+        "wrong: press Ctrl+Z and redo it.",
+        "•  Open a step's link with Ctrl+click (Mac: Cmd+click), or a slow double-click. "
+        "A fast double-click opens the cell for editing instead — press Esc to back out.",
+        "•  Steps recolor themselves as the program runs. Don't find your place by eye — "
+        "always use the “Next step” link.",
+    ]
+    for rule in rules:
+        merge3(row)
+        style_cell(ws, row, 1, rule, font=NORMAL_FONT, alignment=WRAP_TOP_LEFT)
+        ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(rule, 116) * 16 + 4)
+        row += 1
+    row += 1
+
+    # --- Stuck? -----------------------------------------------------------
+    style_cell(ws, row, 1, "Stuck?", font=SECTION_FONT)
+    row += 1
+    stuck = [
+        "•  Made a mistake? Press Ctrl+Z (or the undo button at the top-left) to undo it.",
+        "•  Lost your place? Go to the last step you remember doing and press Ctrl+Z until "
+        "its note cell is empty again. Then click the “Next step” link and carry on.",
+        "•  Still can't continue? Close the spreadsheet, choose “I hit a problem” on the HIT "
+        "page, describe what happened, and submit. You'll still be paid.",
+    ]
+    for s in stuck:
+        merge3(row)
+        style_cell(ws, row, 1, s, font=NORMAL_FONT, alignment=WRAP_TOP_LEFT)
+        ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(s, 116) * 16 + 4)
+        row += 1
+    row += 1
+
+    # --- When you're done -------------------------------------------------
+    style_cell(ws, row, 1, "When you're done", font=SECTION_FONT)
+    row += 1
+    done_note = ("The Done sheet tells you when you've finished. Save (Ctrl+S), close the "
+                 "spreadsheet, and submit the HIT.")
+    merge3(row)
+    style_cell(ws, row, 1, done_note, font=NORMAL_FONT, alignment=WRAP_TOP_LEFT)
+    ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(done_note, 116) * 16 + 4)
     row += 2
 
     # --- Under the hood (dev only) ----------------------------------------
