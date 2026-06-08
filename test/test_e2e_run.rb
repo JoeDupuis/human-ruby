@@ -57,4 +57,22 @@ class TestE2ERun < E2ERunTest
       max_steps: 500,
     )
   end
+
+  # Recursion is the ONLY path that drives the _prep sheet (a freshly pushed
+  # frame is not-ready, so the back-link routes through _prep to clear stale
+  # notes, advance NextFrameId, and mark the frame ready before it runs).
+  # The executor's walk_prep must find the single live step among the greyed
+  # rows and act on it; a banner/layout shift or the grey-out collapsing every
+  # row would strand the walker on _prep. This case exercises three nested
+  # prep visits (fact 3→2→1) end-to-end.
+  def test_recursion_walks_prep_sheet_to_completion
+    src = <<~RUBY
+      def fact(n)
+        return 1 if n <= 1
+        n * fact(n - 1)
+      end
+      puts fact(3)
+    RUBY
+    assert_program source: src, stdout: ["6"], max_steps: 300
+  end
 end

@@ -69,20 +69,17 @@ class TestFormulaNav < FormulaEvalTest
       "with a CallStack frame present the back-link must show the next-step text"
   end
 
-  # _prep row 4 (notes-empty rule): when the active irep's notes range is
-  # entirely empty the CF rule fires and the row tints :skip (#E2DAF0).
-  # We write a single fully-built main frame (return_into set so active-frame
-  # idx resolves to it) and leave irep_main's notes column untouched. The
-  # notes_empty formula should evaluate TRUE -> CF fires -> :skip.
-  # _prep row 4 (notes-empty rule): when the active irep's notes range is
-  # entirely empty the CF rule fires and the row tints :skip (#E2DAF0).
-  # We write a single fully-built main frame (return_into set so active-frame
-  # idx resolves to it) and leave irep_main's notes column untouched. The
-  # notes_empty formula should evaluate TRUE -> CF fires -> :skip.
+  # _prep notes-empty step: when the active irep's notes range is entirely
+  # empty that step's work is already done, so it greys out (#D9D9D9 → :gray).
+  # The prep sheet now greys every step except the single live one instead of
+  # tinting done steps purple; this guards that the notes step de-emphasizes
+  # when there are no stale notes to clear. We write a single fully-built main
+  # frame (return_into set so active-frame idx resolves to it) and leave
+  # irep_main's notes column untouched, so notes_empty evaluates TRUE.
   #
-  # Locate substring: the row 4 formula contains the literal string
+  # Locate substring: the step's formula contains the literal string
   # "1. The sheet you are entering has no notes" as its true-branch text.
-  def test_prep_notes_empty_rule_tints_skip_when_notes_blank
+  def test_prep_notes_empty_rule_greys_step_when_notes_blank
     frame = {
       "CallStack!B8" => 1,
       "CallStack!C8" => "main",
@@ -98,16 +95,16 @@ class TestFormulaNav < FormulaEvalTest
       },
       colors: [:step1],
     )
-    assert_equal :skip, r[:colors]["step1"]["name"],
-      "_prep row 4 must tint :skip when the active irep has no notes"
+    assert_equal :gray, r[:colors]["step1"]["name"],
+      "_prep notes step must grey out when the active irep has no notes"
   end
 
-  # _prep row 5 (ready-set rule): when the active frame's ready cell is
-  # non-empty (already marked ready) the CF fires and the row tints :skip.
+  # _prep ready-set step: when the active frame's ready cell is non-empty
+  # (already marked ready) that step's work is done, so it greys out (:gray).
   #
-  # Locate substring: the row 5 formula contains the literal string
-  # "2. This frame is already marked ready" as its true-branch text.
-  def test_prep_ready_set_rule_tints_skip_when_frame_ready
+  # Locate substring: the step's formula contains the literal string
+  # "3. This frame is already marked ready" as its true-branch text.
+  def test_prep_ready_set_rule_greys_step_when_frame_ready
     frame = {
       "CallStack!B8" => 1,
       "CallStack!C8" => "factorial",
@@ -123,8 +120,8 @@ class TestFormulaNav < FormulaEvalTest
       },
       colors: [:step2],
     )
-    assert_equal :skip, r[:colors]["step2"]["name"],
-      "_prep row 5 must tint :skip when the active frame's ready cell is set"
+    assert_equal :gray, r[:colors]["step2"]["name"],
+      "_prep ready step must grey out when the active frame's ready cell is set"
   end
 
   # Nav_prep_ready: this defined name uses INDIRECT to point at CallStack!G<n>

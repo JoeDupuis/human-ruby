@@ -2871,7 +2871,12 @@ def build_prep_sheet(wb, taken_names):
     ws.sheet_view.showGridLines = False
     ws.column_dimensions["A"].width = 96
     ws.column_dimensions["B"].width = 14
-    ws.column_dimensions["C"].width = 26
+    ws.column_dimensions["C"].width = 40
+    ws.column_dimensions["D"].width = 26
+    # The Note column exists only for visual parity with every other sheet —
+    # it is inert here. Prefill it so the user never treats it as a paste
+    # target (this sheet's steps are executed directly, see the red banner).
+    prep_note = "(SPECIAL STEP EXECUTE THE STEP DIRECTLY WITHOUT PASTING INTO THE NOTE CELL)"
 
     active_irep = _active_frame_irep_expr()
     notes_range_expr = f"VLOOKUP({active_irep}, Registry_IREPs, 5, FALSE)"
@@ -2924,15 +2929,15 @@ def build_prep_sheet(wb, taken_names):
     dim_font = Font(name="Arial", size=11, color="A6A6A6")
 
     row = 1
-    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=4)
     style_cell(ws, row, 1, "Prep the sheet you're entering", font=TITLE_FONT)
     row += 1
-    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=4)
     style_cell(
         ws, row, 1,
         "THIS SHEET IS SPECIAL.\n"
-        "It has no note cell. Just do the one step that isn't greyed out, "
-        "then click its link.",
+        "Just do the one step that isn't greyed out — click its link and do "
+        "it directly. Don't paste anything into the Note column.",
         font=Font(name="Arial", bold=True, size=14, color="FFFFFF"),
         fill=PatternFill(start_color="C00000", end_color="C00000",
                          fill_type="solid"),
@@ -2940,7 +2945,7 @@ def build_prep_sheet(wb, taken_names):
     )
     ws.row_dimensions[row].height = 50
     row += 1
-    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=4)
     style_cell(
         ws, row, 1,
         "You're entering a frame for the first time. If this method is "
@@ -2951,7 +2956,7 @@ def build_prep_sheet(wb, taken_names):
     )
     ws.row_dimensions[row].height = 44
     row += 1
-    write_table_header(ws, row, ["Step", "Value", "Link"])
+    write_table_header(ws, row, ["Step", "Value", "Note", "Link"])
     row += 1
 
     landing_row = row
@@ -2965,13 +2970,15 @@ def build_prep_sheet(wb, taken_names):
                border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
     style_cell(ws, row, 2, "x", font=NORMAL_FONT, fill=OP_DELETE_FILL,
                border=THIN_BORDER, alignment=CENTER)
-    style_cell(ws, row, 3,
+    style_cell(ws, row, 3, prep_note, font=ITALIC_FONT, fill=OP_DELETE_FILL,
+               border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+    style_cell(ws, row, 4,
                '=IF(' + notes_empty + ', "", HYPERLINK("#Nav_prep_notes", '
                '"→ select Notes to delete"))',
                font=NORMAL_FONT, fill=OP_DELETE_FILL, border=THIN_BORDER,
                alignment=WRAP_TOP_LEFT)
     ws.conditional_formatting.add(
-        f"A{row}:C{row}",
+        f"A{row}:D{row}",
         FormulaRule(formula=[gray1], fill=GREY, font=dim_font,
                     stopIfTrue=True),
     )
@@ -2990,13 +2997,15 @@ def build_prep_sheet(wb, taken_names):
                f'=IF({active2}, {next_fid_target}, "")',
                font=NORMAL_FONT, fill=OP_WRITE_FILL,
                border=THIN_BORDER, alignment=CENTER)
-    style_cell(ws, row, 3,
+    style_cell(ws, row, 3, prep_note, font=ITALIC_FONT, fill=OP_WRITE_FILL,
+               border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+    style_cell(ws, row, 4,
                '=IF(' + active2 + ', HYPERLINK("#Nav_prep_next_fid", '
                '"→ NextFrameId counter"), "")',
                font=NORMAL_FONT, fill=OP_WRITE_FILL, border=THIN_BORDER,
                alignment=WRAP_TOP_LEFT)
     ws.conditional_formatting.add(
-        f"A{row}:C{row}",
+        f"A{row}:D{row}",
         FormulaRule(formula=[gray2], fill=GREY, font=dim_font,
                     stopIfTrue=True),
     )
@@ -3013,13 +3022,15 @@ def build_prep_sheet(wb, taken_names):
                border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
     style_cell(ws, row, 2, "✓", font=NORMAL_FONT, fill=OP_WRITE_FILL,
                border=THIN_BORDER, alignment=CENTER)
-    style_cell(ws, row, 3,
+    style_cell(ws, row, 3, prep_note, font=ITALIC_FONT, fill=OP_WRITE_FILL,
+               border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+    style_cell(ws, row, 4,
                '=IF(' + active3 + ', HYPERLINK("#Nav_prep_ready", '
                '"→ ready cell (▶)"), "")',
                font=NORMAL_FONT, fill=OP_WRITE_FILL, border=THIN_BORDER,
                alignment=WRAP_TOP_LEFT)
     ws.conditional_formatting.add(
-        f"A{row}:C{row}",
+        f"A{row}:D{row}",
         FormulaRule(formula=[gray3], fill=GREY, font=dim_font,
                     stopIfTrue=True),
     )
@@ -3030,20 +3041,32 @@ def build_prep_sheet(wb, taken_names):
                fill=OP_NAV_FILL, border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
     style_cell(ws, row, 2, "x", font=NORMAL_FONT, fill=OP_NAV_FILL,
                border=THIN_BORDER, alignment=CENTER)
-    style_cell(ws, row, 3,
+    style_cell(ws, row, 3, prep_note, font=ITALIC_FONT, fill=OP_NAV_FILL,
+               border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+    style_cell(ws, row, 4,
                '=IF(' + active4 + ', HYPERLINK("#Nav_back_active_frame", '
                '"→ Next step"), "")',
                font=NORMAL_FONT, fill=OP_NAV_FILL, border=THIN_BORDER,
                alignment=WRAP_TOP_LEFT)
     ws.conditional_formatting.add(
-        f"A{row}:C{row}",
+        f"A{row}:D{row}",
         FormulaRule(formula=[gray4], fill=GREY, font=dim_font,
                     stopIfTrue=True),
     )
     ws.row_dimensions[row].height = 24
 
     prep_q = quote_sheet(title)
-    define_workbook_name(wb, "Nav_prep_landing", f"{prep_q}!$A${landing_row}")
+    # Land on the value cell (col B) of whichever step is live, not the static
+    # top of the list — so the "→ Next step" link drops the user straight on
+    # the one executable row. Same active_N partition as the grey-out, so
+    # exactly one branch ever matches.
+    r1, r2, r3, r4 = landing_row, landing_row + 1, landing_row + 2, landing_row + 3
+    landing_formula = (
+        f"IF({active1}, {prep_q}!$B${r1}, "
+        f"IF({active2}, {prep_q}!$B${r2}, "
+        f"IF({active3}, {prep_q}!$B${r3}, {prep_q}!$B${r4})))"
+    )
+    define_workbook_name(wb, "Nav_prep_landing", landing_formula)
     return {"sheet_name": title, "landing_row": landing_row}
 
 

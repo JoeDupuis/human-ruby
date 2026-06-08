@@ -418,22 +418,60 @@ def act_on_row(wb, sheet_name, row, body_col, value_col, notes_col, link_col,
         print(json.dumps(log_entry), file=sys.stderr)
 
 
+def find_prep_layout(ws):
+    """Locate the _prep step table by header text rather than fixed rows, so
+    the banner/intro rows above it (and the inert Note column) can move
+    without silently retargeting the walk. Returns
+    (value_col, note_col, link_col, first_row, last_row) — 1-indexed — or
+    None if there's no `Step` header."""
+    header_row = None
+    for r in range(1, ws.max_row + 1):
+        if ws.cell(row=r, column=1).value == "Step":
+            header_row = r
+            break
+    if header_row is None:
+        return None
+    cols = {}
+    for c in range(1, ws.max_column + 1):
+        h = ws.cell(row=header_row, column=c).value
+        if h:
+            cols[str(h).strip()] = c
+    first = header_row + 1
+    last = first - 1
+    r = first
+    while ws.cell(row=r, column=1).value not in (None, ""):
+        last = r
+        r += 1
+    return cols.get("Value", 2), cols.get("Note"), cols.get("Link"), first, last
+
+
 def walk_prep(wb, grids, probes, trace_log, tick, trace):
-    """One tick on _prep: walk rows 4..7, acting per body color. The grid was
-    recalced before we got here; subsequent rows' colors don't depend on the
-    writes we do (step 2 writes K6 = NextFrameId, step 3 writes the active
-    row's ready bit; neither affects the other's color)."""
+    """One tick on _prep. The sheet greys out every step except the single
+    live one, so we walk the table and act only on that lone action-coloured
+    row — non-action rows (the grey header and the greyed-out steps) are
+    skipped, not treated as a stop. notes_col is None: the Note column is an
+    inert "don't paste here" marker, so the executor never stamps it."""
     ws = wb["_prep"]
-    # _prep layout: col A = body, col B = value, col C = link. No notes col.
-    body_col, value_col, link_col = 1, 2, 3
-    for row in range(4, 8):
+    layout = find_prep_layout(ws)
+    if layout is None:
+        trace_log.append({"tick": tick, "sheet": "_prep",
+                          "note": "no Step header on _prep"})
+        return
+    value_col, _note_col, link_col, first, last = layout
+    body_col = 1
+    body_h = sheet_to_html_col(ws, body_col)
+    grid = grids.get("_prep", {})
+    for row in range(first, last + 1):
+        body_bg = (grid.get((row - 1, body_h), {}).get("bg") or "").upper()
+        if body_bg not in ACTION_BGS:
+            continue  # greyed-out: not this step's turn — skip, don't stop
         try:
             act_on_row(wb, "_prep", row, body_col, value_col, None, link_col,
                        grids, probes, trace_log, tick, f"_prep!$A${row}", trace)
         except StopExecution as e:
             trace_log.append({"tick": tick, "row": row, "sheet": "_prep",
-                              "note": f"_prep walk stopped at row {row}: {e}"})
-            return
+                              "note": f"_prep walk skipped row {row}: {e}"})
+            continue
 
 
 def execute(xlsx_path, soffice, profile, workdir, max_steps=None, trace=False,
@@ -513,12 +551,11 @@ def execute(xlsx_path, soffice, profile, workdir, max_steps=None, trace=False,
             break
 
         if sheet_name == "_prep":
-            # _prep has no notes column, and Nav_prep_landing is a fixed
-            # cell — the probe will keep saying "_prep!$A$4" until step 3
-            # (set ready) flips the back-link to the new frame's entry.
-            # So when we land on _prep, walk all its rows in order in this
-            # one tick: do whatever each row's body color asks (skip purple,
-            # write blue, delete red). The next recalc moves the probe.
+            # Nav_prep_landing tracks the single live step (its value cell), so
+            # the probe lands on _prep until step 3 (set ready) flips the
+            # back-link to the new frame's entry. walk_prep acts on whichever
+            # one row is action-coloured this recalc; the next recalc advances
+            # the live step (and the probe) to the following one.
             walk_prep(wb, grids, probes, trace_log, tick, trace)
         else:
             ws = wb[sheet_name]
