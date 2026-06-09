@@ -12,7 +12,7 @@ module Opcodes
       body = jump_body(target)
       return body if body
 
-      "Continue executing at the instruction at address #{args[0]}."
+      [skip("Continue executing at the instruction at address #{args[0]}.")]
     end
   end
 end

@@ -94,33 +94,35 @@ module Opcodes
 
     def render_puts(dest:, arity:, **)
       n, _ = arity
+      clear = del("Clear #{dest}.", link: "{{NAV_REG:#{dest}}}", value: "")
       case n
       when :splat
-        "Append each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet, each on its own row.\t\t{{NAV_STDOUT_NEXT}}\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
+        [set("Append each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet, each on its own row.", "", link: "{{NAV_STDOUT_NEXT}}"), clear]
       when 0
-        "Append a blank row to the `stdout` sheet.\t\t{{NAV_STDOUT_NEXT}}\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
+        [set("Append a blank row to the `stdout` sheet.", "", link: "{{NAV_STDOUT_NEXT}}"), clear]
       when 1
         idx = reg_at(dest, 1).sub(/^R/, "")
-        "Append a row to the `stdout` sheet with this value:\t=#{reg_to_s_expr(idx)}\t{{NAV_STDOUT_NEXT}}\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
+        [set("Append a row to the `stdout` sheet with this value:", "=#{reg_to_s_expr(idx)}", link: "{{NAV_STDOUT_NEXT}}"), clear]
       else
         exprs = (1..n).map { |i| reg_to_s_expr(reg_at(dest, i).sub(/^R/, "")) }.join(", ")
-        "Append #{n} rows to the `stdout` sheet (one per value below):\t=TEXTJOIN(CHAR(10), FALSE, #{exprs})\t{{NAV_STDOUT_NEXT}}\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
+        [set("Append #{n} rows to the `stdout` sheet (one per value below):", "=TEXTJOIN(CHAR(10), FALSE, #{exprs})", link: "{{NAV_STDOUT_NEXT}}"), clear]
       end
     end
 
     def render_print(dest:, arity:, **)
       n, _ = arity
+      clear = del("Clear #{dest}.", link: "{{NAV_REG:#{dest}}}", value: "")
       case n
       when :splat
-        "Append each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet's last row (no new rows).\t\t{{NAV_STDOUT_NEXT}}\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
+        [set("Append each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet's last row (no new rows).", "", link: "{{NAV_STDOUT_NEXT}}"), clear]
       when 0
-        "Do nothing.\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
+        [skip("Do nothing."), clear]
       when 1
         idx = reg_at(dest, 1).sub(/^R/, "")
-        "Append this value to the `stdout` sheet's last row (no new row):\t=#{reg_to_s_expr(idx)}\t{{NAV_STDOUT_NEXT}}\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
+        [set("Append this value to the `stdout` sheet's last row (no new row):", "=#{reg_to_s_expr(idx)}", link: "{{NAV_STDOUT_NEXT}}"), clear]
       else
         exprs = (1..n).map { |i| reg_to_s_expr(reg_at(dest, i).sub(/^R/, "")) }.join(", ")
-        "Append the values below (concatenated) to the `stdout` sheet's last row:\t=CONCAT(#{exprs})\t{{NAV_STDOUT_NEXT}}\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
+        [set("Append the values below (concatenated) to the `stdout` sheet's last row:", "=CONCAT(#{exprs})", link: "{{NAV_STDOUT_NEXT}}"), clear]
       end
     end
 
@@ -128,14 +130,18 @@ module Opcodes
       n, _ = arity
       case n
       when :splat
-        "Append the inspect-form of each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet, each on its own row.\t\t{{NAV_STDOUT_NEXT}}\nPut the splatted array in #{dest}.\t\t{{NAV_REG:#{dest}}}"
+        [set("Append the inspect-form of each value from the splatted array in #{reg_at(dest, 1)} to the `stdout` sheet, each on its own row.", "", link: "{{NAV_STDOUT_NEXT}}"),
+         set("Put the splatted array in #{dest}.", "", link: "{{NAV_REG:#{dest}}}")]
       when 0
-        "Do nothing.\nClear #{dest}.\t\t{{NAV_REG:#{dest}}}"
+        [skip("Do nothing."),
+         del("Clear #{dest}.", link: "{{NAV_REG:#{dest}}}", value: "")]
       when 1
         idx = reg_at(dest, 1).sub(/^R/, "")
-        "Append a row to the `stdout` sheet with the inspect-form of this value:\t=Editable_R#{idx}\t{{NAV_STDOUT_NEXT}}\nSet #{dest} to the same value.\t\t{{NAV_REG:#{dest}}}"
+        [set("Append a row to the `stdout` sheet with the inspect-form of this value:", "=Editable_R#{idx}", link: "{{NAV_STDOUT_NEXT}}"),
+         set("Set #{dest} to the same value.", "", link: "{{NAV_REG:#{dest}}}")]
       else
-        "Append #{n} rows to the `stdout` sheet (one per value in #{reg_at(dest, 1)}..#{reg_at(dest, n)} as inspect-form).\t\t{{NAV_STDOUT_NEXT}}\nPut those values as an array in #{dest}.\t\t{{NAV_REG:#{dest}}}"
+        [set("Append #{n} rows to the `stdout` sheet (one per value in #{reg_at(dest, 1)}..#{reg_at(dest, n)} as inspect-form).", "", link: "{{NAV_STDOUT_NEXT}}"),
+         set("Put those values as an array in #{dest}.", "", link: "{{NAV_REG:#{dest}}}")]
       end
     end
 
@@ -212,12 +218,12 @@ module Opcodes
       response_expr = build_extension_response_formula(entry.returns)
 
       [
-        %{1. On the `extension` sheet, write the kind into the next empty cell (column A):\t#{entry.kind}\t{{NAV_EXTENSION_KIND_NEXT}}},
-        %{2. On the `extension` sheet, write the args into the next empty cell (column B):\t#{args_formula}\t{{NAV_EXTENSION_ARGS_NEXT}}},
-        %{3. Pause for extension — paste the sentinel below into the Exit code cell, then save and CLOSE the workbook. The CLI will run `#{entry.kind}` and write the result back before reopening.\textension\t{{NAV_EXIT}}},
-        %{#{gate_desc}\t\t#{gate_link}},
-        %{5. Set #{dest} to:\t#{response_expr}\t{{NAV_REG:#{dest}}}}
-      ].join("\n")
+        set("1. On the `extension` sheet, write the kind into the next empty cell (column A):", entry.kind, link: "{{NAV_EXTENSION_KIND_NEXT}}"),
+        set("2. On the `extension` sheet, write the args into the next empty cell (column B):", args_formula, link: "{{NAV_EXTENSION_ARGS_NEXT}}"),
+        set("3. Pause for extension — paste the sentinel below into the Exit code cell, then save and CLOSE the workbook. The CLI will run `#{entry.kind}` and write the result back before reopening.", "extension", link: "{{NAV_EXIT}}"),
+        set(gate_desc, "", link: gate_link),
+        set("5. Set #{dest} to:", response_expr, link: "{{NAV_REG:#{dest}}}")
+      ]
     end
 
     def build_extension_args_formula(arity, dest_n)
@@ -244,9 +250,9 @@ module Opcodes
 
     def render_gets(dest:, arity:, **)
       [
-        "Pause for stdin — paste the sentinel below into the Exit code cell, then save and CLOSE the workbook. The CLI will prompt you for a line on the terminal and write it back here before reopening.\tstdin\t{{NAV_EXIT}}",
-        %{Set #{dest} to:\t=IF(COUNTA(Stdin_data)=0, "", INDEX(Stdin_data, COUNTA(Stdin_data)))\t{{NAV_REG:#{dest}}}}
-      ].join("\n")
+        set("Pause for stdin — paste the sentinel below into the Exit code cell, then save and CLOSE the workbook. The CLI will prompt you for a line on the terminal and write it back here before reopening.", "stdin", link: "{{NAV_EXIT}}"),
+        set("Set #{dest} to:", %{=IF(COUNTA(Stdin_data)=0, "", INDEX(Stdin_data, COUNTA(Stdin_data)))}, link: "{{NAV_REG:#{dest}}}")
+      ]
     end
 
     # `chomp` strips the trailing newline. Our `gets` already returns
@@ -256,7 +262,7 @@ module Opcodes
     def render_chomp(dest:, receiver_reg:, **)
       r = (receiver_reg || dest).sub(/^R/, "")
       formula = %{=IF(RIGHT(Editable_R#{r}, 1)=CHAR(10), LEFT(Editable_R#{r}, LEN(Editable_R#{r})-1), Editable_R#{r})}
-      "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
+      [set("Set #{dest} to:", formula, link: "{{NAV_REG:#{dest}}}")]
     end
 
     # `exit N` ends the program with status N (0 by default). The user
@@ -272,9 +278,9 @@ module Opcodes
         else "=Editable_R#{reg_at(dest, 1).sub(/^R/, '')}"
         end
       [
-        "Set the Exit code cell to:\t#{code_value}\t{{NAV_EXIT}}",
-        "The program is finished. Stop executing.\t\t{{NAV_CS_ACTIVE_CELLS}}"
-      ].join("\n")
+        set("Set the Exit code cell to:", code_value, link: "{{NAV_EXIT}}"),
+        del("The program is finished. Stop executing.", link: "{{NAV_CS_ACTIVE_CELLS}}", value: "")
+      ]
     end
 
     def render_rand(dest:, arity:, **)
@@ -287,7 +293,7 @@ module Opcodes
           arg = reg_at(dest, 1).sub(/^R/, "")
           %{=IFERROR(IF(Editable_R#{arg}<=0, RAND(), IF(Editable_R#{arg}=INT(Editable_R#{arg}), RANDBETWEEN(0, Editable_R#{arg}-1), RAND()*Editable_R#{arg})), RAND())}
         end
-      "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
+      [set("Set #{dest} to:", formula, link: "{{NAV_REG:#{dest}}}")]
     end
 
     def render_to_s(dest:, receiver_reg:, **)
@@ -296,7 +302,7 @@ module Opcodes
       # leading colon. `&""` coerces numbers to text so the cell displays
       # as a string regardless of the source.
       formula = %{=IF(LEFT(Editable_R#{r}, 1)=":", MID(Editable_R#{r}, 2, 1000), Editable_R#{r}&"")}
-      "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
+      [set("Set #{dest} to:", formula, link: "{{NAV_REG:#{dest}}}")]
     end
 
     def render_to_i(dest:, receiver_reg:, **)
@@ -306,7 +312,7 @@ module Opcodes
       # numeric strings and round-trips numbers. Non-numeric input yields
       # 0 — Ruby's `"abc".to_i` is 0, so this is the right fallback.
       formula = %{=IFERROR(TRUNC(VALUE(Editable_R#{r})), 0)}
-      "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
+      [set("Set #{dest} to:", formula, link: "{{NAV_REG:#{dest}}}")]
     end
 
     def render_to_f(dest:, receiver_reg:, **)
@@ -314,7 +320,7 @@ module Opcodes
       # Ruby's `to_f` returns a Float (e.g. `"3.14".to_f` is 3.14,
       # `"abc".to_f` is 0.0). `VALUE` round-trips numeric input.
       formula = %{=IFERROR(VALUE(Editable_R#{r}), 0)}
-      "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
+      [set("Set #{dest} to:", formula, link: "{{NAV_REG:#{dest}}}")]
     end
 
     def render_new(dest:, receiver_phrase:, arity:, **)
@@ -328,12 +334,12 @@ module Opcodes
       next_obj_id_formula = %{="obj_" & (1 + MAX(ObjectHeap_obj_id_num))}
       current_max_obj_id_formula = %{="obj_" & MAX(ObjectHeap_obj_id_num)}
       alloc_lines = [
-        "1. On the next empty row of ObjectHeap, set the following values:\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{next_obj_id_formula}\t(role)\tinstance\t#{class_name_formula}",
-        "1a. In column A (obj_id), type:\t#{next_obj_id_formula}\t{{NAV_HEAP_NEXT_A}}",
-        "1b. In column B (key), type:\t(role)\t{{NAV_HEAP_LAST_B:\"obj_\" & MAX(ObjectHeap_obj_id_num)}}",
-        "1c. In column C (value), type:\tinstance\t{{NAV_HEAP_LAST_C:\"obj_\" & MAX(ObjectHeap_obj_id_num)}}",
-        "1d. In column D (class), type:\t#{class_name_formula}\t{{NAV_HEAP_LAST_D:\"obj_\" & MAX(ObjectHeap_obj_id_num)}}",
-        "2. Set #{dest} to (the obj_id you just appended above):\t#{current_max_obj_id_formula}\t{{NAV_REG:#{dest}}}"
+        skip("1. On the next empty row of ObjectHeap, set the following values:", helpers: ["{{SELECT_VALUES}}", "{{NAV_HEAP_NEXT}}", next_obj_id_formula, "(role)", "instance", class_name_formula]),
+        set("1a. In column A (obj_id), type:", next_obj_id_formula, link: "{{NAV_HEAP_NEXT_A}}"),
+        set("1b. In column B (key), type:", "(role)", link: %{{{NAV_HEAP_LAST_B:"obj_" & MAX(ObjectHeap_obj_id_num)}}}),
+        set("1c. In column C (value), type:", "instance", link: %{{{NAV_HEAP_LAST_C:"obj_" & MAX(ObjectHeap_obj_id_num)}}}),
+        set("1d. In column D (class), type:", class_name_formula, link: %{{{NAV_HEAP_LAST_D:"obj_" & MAX(ObjectHeap_obj_id_num)}}}),
+        set("2. Set #{dest} to (the obj_id you just appended above):", current_max_obj_id_formula, link: "{{NAV_REG:#{dest}}}")
       ]
 
       send_lines = send_ritual_body(
@@ -344,7 +350,7 @@ module Opcodes
         start_step: 3
       )
 
-      (alloc_lines + send_lines).join("\n")
+      alloc_lines + send_lines
     end
 
     # Array length lives in the heap `length` row for the receiver's obj_id.
@@ -353,12 +359,12 @@ module Opcodes
     # INDEX/MATCH over a named range: @-injection safe.
     def render_length(dest:, receiver_reg:, **)
       unless receiver_reg
-        return "Count the items in the receiver. Put the count in #{dest}.\t\t{{NAV_REG:#{dest}}}"
+        return [set("Count the items in the receiver. Put the count in #{dest}.", "", link: "{{NAV_REG:#{dest}}}")]
       end
       r = receiver_reg.sub(/^R/, "")
       heap = %{INDEX(ObjectHeap_value, MATCH(Editable_R#{r} & "|length", ObjectHeap_lookup_key, 0))}
       formula = %{=IFERROR(#{heap}, LEN(Editable_R#{r}))}
-      "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
+      [set("Set #{dest} to:", formula, link: "{{NAV_REG:#{dest}}}")]
     end
 
     # `arr[i]` reads the heap element row keyed by the index. Out-of-heap
@@ -377,20 +383,20 @@ module Opcodes
         r = receiver_reg.sub(/^R/, "")
         heap = %{INDEX(ObjectHeap_value, MATCH(Editable_R#{r} & "|" & Editable_R#{idx}, ObjectHeap_lookup_key, 0))}
         formula = %{=IFERROR(#{heap}, MID(Editable_R#{r}, Editable_R#{idx} + 1, 1))}
-        "Set #{dest} to:\t#{formula}\t{{NAV_REG:#{dest}}}"
+        [set("Set #{dest} to:", formula, link: "{{NAV_REG:#{dest}}}")]
       elsif n == 1
-        "Look up index/key #{reg_at(dest, 1)} in #{receiver_phrase}. Put the value in #{dest}.\t\t{{NAV_REG:#{dest}}}"
+        [set("Look up index/key #{reg_at(dest, 1)} in #{receiver_phrase}. Put the value in #{dest}.", "", link: "{{NAV_REG:#{dest}}}")]
       else
-        "Look up #{receiver_phrase} using the args in #{reg_at(dest, 1)}..#{reg_at(dest, n)}. Put the value in #{dest}.\t\t{{NAV_REG:#{dest}}}"
+        [set("Look up #{receiver_phrase} using the args in #{reg_at(dest, 1)}..#{reg_at(dest, n)}. Put the value in #{dest}.", "", link: "{{NAV_REG:#{dest}}}")]
       end
     end
 
     def render_aset(dest:, receiver_phrase:, arity:, **)
       n, _ = arity
       if n == 2
-        "In #{receiver_phrase}, set index/key #{reg_at(dest, 1)} to the value in #{reg_at(dest, 2)}. Then put #{reg_at(dest, 2)} in #{dest}."
+        [set("In #{receiver_phrase}, set index/key #{reg_at(dest, 1)} to the value in #{reg_at(dest, 2)}. Then put #{reg_at(dest, 2)} in #{dest}.", "")]
       else
-        "In #{receiver_phrase}, perform an indexed assignment using the args in #{reg_at(dest, 1)}..#{reg_at(dest, n)}. Then put the assigned value in #{dest}."
+        [set("In #{receiver_phrase}, perform an indexed assignment using the args in #{reg_at(dest, 1)}..#{reg_at(dest, n)}. Then put the assigned value in #{dest}.", "")]
       end
     end
 
@@ -405,7 +411,7 @@ module Opcodes
     # cell contains — not what String#<< means. Fall back to prose.
     def render_push(dest:, receiver_phrase:, arity:, receiver_reg: nil, **)
       n, _ = arity
-      return "Append the value in #{reg_at(dest, 1)} to #{receiver_phrase} (push for Array, concat for String). #{dest} still holds the (now-extended) collection." unless receiver_reg && n == 1
+      return [set("Append the value in #{reg_at(dest, 1)} to #{receiver_phrase} (push for Array, concat for String). #{dest} still holds the (now-extended) collection.", "")] unless receiver_reg && n == 1
 
       r = receiver_reg.sub(/^R/, "")
       arg_reg = reg_at(dest, 1).sub(/^R/, "")
@@ -422,30 +428,30 @@ module Opcodes
       key_cell    = "=#{curr_len_expr}"
       val_cell    = "=Editable_R#{arg_reg}"
 
-      <<~STEPS.strip
-        1. On the next empty row of ObjectHeap, set the following values (new element):\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{obj_id_cell}\t#{key_cell}\t#{val_cell}\tArray
-        1a. In column A (obj_id), type:\t#{obj_id_cell}\t{{NAV_HEAP_NEXT_A}}
-        1b. In column B (key), type:\t#{key_cell}\t{{NAV_HEAP_LAST_B:#{recv_id_expr}}}
-        1c. In column C (value), type:\t#{val_cell}\t{{NAV_HEAP_LAST_C:#{recv_id_expr}}}
-        1d. In column D (class), type:\tArray\t{{NAV_HEAP_LAST_D:#{recv_id_expr}}}
-        2. Set the length cell on ObjectHeap to:\t#{target_len_value}\t{{NAV_HEAP_LENGTH:#{recv_id_expr}}}
-      STEPS
+      [
+        skip("1. On the next empty row of ObjectHeap, set the following values (new element):", helpers: ["{{SELECT_VALUES}}", "{{NAV_HEAP_NEXT}}", obj_id_cell, key_cell, val_cell, "Array"]),
+        set("1a. In column A (obj_id), type:", obj_id_cell, link: "{{NAV_HEAP_NEXT_A}}"),
+        set("1b. In column B (key), type:", key_cell, link: "{{NAV_HEAP_LAST_B:#{recv_id_expr}}}"),
+        set("1c. In column C (value), type:", val_cell, link: "{{NAV_HEAP_LAST_C:#{recv_id_expr}}}"),
+        set("1d. In column D (class), type:", "Array", link: "{{NAV_HEAP_LAST_D:#{recv_id_expr}}}"),
+        set("2. Set the length cell on ObjectHeap to:", target_len_value, link: "{{NAV_HEAP_LENGTH:#{recv_id_expr}}}")
+      ]
     end
 
     def render_each(dest:, receiver_phrase:, **)
-      "For each item in #{receiver_phrase}, run the block with that item. When all items are done, put the original collection back in #{dest}."
+      [set("For each item in #{receiver_phrase}, run the block with that item. When all items are done, put the original collection back in #{dest}.", "")]
     end
 
     def render_map(dest:, receiver_phrase:, **)
-      "For each item in #{receiver_phrase}, run the block with that item. Collect every block result into a new array. Put the new array in #{dest}.\t\t{{NAV_REG:#{dest}}}"
+      [set("For each item in #{receiver_phrase}, run the block with that item. Collect every block result into a new array. Put the new array in #{dest}.", "", link: "{{NAV_REG:#{dest}}}")]
     end
 
     def render_select(dest:, receiver_phrase:, **)
-      "For each item in #{receiver_phrase}, run the block with that item. Keep only the items where the block result is truthy. Put the kept items as a new array in #{dest}.\t\t{{NAV_REG:#{dest}}}"
+      [set("For each item in #{receiver_phrase}, run the block with that item. Keep only the items where the block result is truthy. Put the kept items as a new array in #{dest}.", "", link: "{{NAV_REG:#{dest}}}")]
     end
 
     def render_reject(dest:, receiver_phrase:, **)
-      "For each item in #{receiver_phrase}, run the block with that item. Drop the items where the block result is truthy. Put the remaining items as a new array in #{dest}.\t\t{{NAV_REG:#{dest}}}"
+      [set("For each item in #{receiver_phrase}, run the block with that item. Drop the items where the block result is truthy. Put the remaining items as a new array in #{dest}.", "", link: "{{NAV_REG:#{dest}}}")]
     end
 
     def render_add(dest:, **kwargs); render_arith(dest: dest, sym: "+", excel_op: "+"); end
@@ -464,15 +470,15 @@ module Opcodes
     # builders the ADD/EQ/… opcodes use — one source of truth in ArithOps.
     def render_arith(dest:, sym:, excel_op:, function: false)
       rhs = reg_at(dest, 1).sub(/^R/, "")
-      arith_line(dest: dest, rhs_expr: "Editable_R#{rhs}", sym: sym, excel_op: excel_op, function: function)
+      [arith_line(dest: dest, rhs_expr: "Editable_R#{rhs}", sym: sym, excel_op: excel_op, function: function)]
     end
 
     def render_compare(dest:, sym:, excel_op:)
-      compare_line(dest: dest, rhs_reg: reg_at(dest, 1), sym: sym, excel_op: excel_op)
+      [compare_line(dest: dest, rhs_reg: reg_at(dest, 1), sym: sym, excel_op: excel_op)]
     end
 
     def render_find(dest:, receiver_phrase:, **)
-      "For each item in #{receiver_phrase}, run the block with that item. Stop at the first item whose block result is truthy and put that item in #{dest}. If no item matches, put nil in #{dest}."
+      [set("For each item in #{receiver_phrase}, run the block with that item. Stop at the first item whose block result is truthy and put that item in #{dest}. If no item matches, put nil in #{dest}.", "")]
     end
   end
 end

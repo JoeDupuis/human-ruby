@@ -6,7 +6,7 @@ module Opcodes
     def render
       old = args[1].to_s
       old = ":#{old}" unless old.start_with?(":")
-      "On the target class (the class currently being opened), make #{args[0]} an alias for #{old}."
+      [set("On the target class (the class currently being opened), make #{args[0]} an alias for #{old}.", "")]
     end
   end
 end

@@ -1,4 +1,77 @@
 module Opcodes
+  # The ONLY five step types. The col-A glyph+label string is the single
+  # source of truth the generator keys cell color (and the user keys behavior)
+  # off. Declared by the renderer — never inferred from the description.
+  STEP_TYPES = {
+    set:  "✎ SET",   # blue   OP_WRITE_FILL  D6E4F0
+    del:  "✕ DEL",   # red    OP_DELETE_FILL F0B8B0
+    skip: "• SKIP",  # purple OP_NAV_FILL    E2DAF0
+    sync: "⇅ SYNC",  # green  OP_SYNC_FILL   B7E3CE
+    jump: "➜ JUMP",  # yellow OP_JUMP_FILL   FFEB9C
+  }.freeze
+
+  # One emitted spreadsheet row. `type` is the steady-state type and drives the
+  # literal col-A glyph. `flip` is an optional dynamic re-type: { to:, when: }
+  # where `to` is one of the five type keys and `when` is a *bare* Excel boolean
+  # expression (no leading "="). When `flip` is present, col A becomes
+  #   =IF(<when>, "<to glyph>", "<type glyph>")
+  # — the ONE place <when> is evaluated. The generator keys the row's color CF
+  # on the col-A text, and the renderer's desc/link key off col A too (never
+  # re-evaluating <when>). `paste` carries helper/nav tokens beyond `link`.
+  Substep = ::Struct.new(:type, :desc, :value, :note, :link, :paste, :flip, keyword_init: true) do
+    def initialize(type:, desc:, value: "", note: "", link: "", paste: [], flip: nil)
+      unless STEP_TYPES.key?(type)
+        raise ::ArgumentError, "unknown step type #{type.inspect} (one of #{STEP_TYPES.keys.inspect})"
+      end
+      if flip
+        # NOTE: ::Hash / ::String are top-level-qualified on purpose. This struct
+        # is lexically inside `module Opcodes`, which defines opcode classes named
+        # Opcodes::Hash, Opcodes::String, Opcodes::Array, etc. A bare `Hash` here
+        # resolves to Opcodes::Hash and silently breaks is_a? once those load.
+        unless flip.is_a?(::Hash) && STEP_TYPES.key?(flip[:to]) && flip[:when].is_a?(::String)
+          raise ::ArgumentError, "flip must be {to: <type sym>, when: <bare excel bool string>}, got #{flip.inspect}"
+        end
+        if flip[:when].start_with?("=")
+          raise ::ArgumentError, "flip[:when] must be a BARE expression (no leading '='): #{flip[:when].inspect}"
+        end
+      end
+      super
+    end
+
+    # Content the generator writes verbatim into col A.
+    #   static row -> literal "✎ SET"                              (zero formulas)
+    #   flip row   -> =IF(<when>, "<to glyph>", "<type glyph>")    (one formula)
+    def col_a
+      return STEP_TYPES.fetch(type) unless flip
+      %{=IF(#{flip[:when]}, "#{STEP_TYPES.fetch(flip[:to])}", "#{STEP_TYPES.fetch(type)}")}
+    end
+
+    # The glyph this row shows in its steady (un-flipped) state.
+    def glyph
+      STEP_TYPES.fetch(type)
+    end
+
+    # The glyph the row flips TO, or nil for a static row.
+    def flip_glyph
+      flip && STEP_TYPES.fetch(flip[:to])
+    end
+
+    # JSON-wire record (string keys to match the Python generator's reader).
+    def to_h
+      {
+        "type"  => type.to_s,
+        "col_a" => col_a,
+        "glyph" => glyph,
+        "flip_glyph" => flip_glyph,
+        "desc"  => desc,
+        "value" => value,
+        "note"  => note,
+        "link"  => link,
+        "paste" => paste,
+      }
+    end
+  end
+
   REGISTRY = {}
 
   def self.register(klass)
@@ -149,6 +222,56 @@ module Opcodes
 
     def render
       raise NotImplementedError, "#{self.class} must implement #render"
+    end
+
+    # ---- Substep builders --------------------------------------------------
+    # A converted renderer returns an Array of these from #render. Signatures
+    # mirror the legacy tab-string order (desc, value, link, then paste tokens)
+    # so conversion is mechanical. `flip:` declares a runtime re-type.
+
+    # Blue: write a value somewhere. `link` selects the destination cell.
+    def set(desc, value, link: "", paste: [], flip: nil)
+      Substep.new(type: :set, desc: desc, value: value, link: link, paste: paste, flip: flip)
+    end
+
+    # Red: clear cell(s). Value is the quick-copy "x"; the real action is the
+    # Delete on the linked cells. Backward jumps reuse this shape.
+    def del(desc, link: "", value: "x", paste: [], flip: nil)
+      Substep.new(type: :del, desc: desc, value: value, link: link, paste: paste, flip: flip)
+    end
+
+    # Purple: a no-op. The taxonomy forbids a PRIMARY link on a skip, so `link`
+    # is forced empty (a skip with a visible link is a different step type — pick
+    # another). A skip MAY still carry HELPER cells via `helpers:` — e.g. a group
+    # header that offers a {{SELECT_VALUES}} bulk copy-paste shortcut. Those land
+    # past the (empty) Link column so the worker sees no link, and hide_debug
+    # blanks them in the MTurk view. See _emit_structured_row's skip-helper shift.
+    def skip(desc, helpers: [])
+      Substep.new(type: :skip, desc: desc, value: "", link: "", paste: helpers)
+    end
+
+    # Green: copy a reference column into the editable column. `link` selects
+    # the reference cells to copy from; value is the quick-copy "x".
+    def sync(desc, link:, value: "x", paste: [], flip: nil)
+      Substep.new(type: :sync, desc: desc, value: value, link: link, paste: paste, flip: flip)
+    end
+
+    # Yellow: forward jump. `link` selects the next substep's value cell.
+    def jump(desc, link:, value: "", paste: [], flip: nil)
+      Substep.new(type: :jump, desc: desc, value: value, link: link, paste: paste, flip: flip)
+    end
+
+    # Conditional jump (JMPIF/JMPNOT/JMPNIL). The row's STEADY state is the
+    # single-step "Continue to step N" fall-through — purple, no visible link.
+    # The {{STEP_LINK_IF:...}} token in the link column is resolved by the
+    # generator's resolve_step_link_placeholders, which renders the link as an
+    # =IF(...)-gated HYPERLINK (blank on continue, → step N on skip) AND adds the
+    # CF that flips the row + link yellow exactly when the multi-step skip fires.
+    # That generator-side flip is why this is a plain :skip with the token in
+    # link: (not a hand-declared :jump→:skip flip): the steady fill must be
+    # purple and the dynamic yellow comes entirely from the token's CF.
+    def step_link_if_skip(desc, step_link_if_token)
+      Substep.new(type: :skip, desc: desc, value: "", link: step_link_if_token)
     end
 
     def step_for_address(addr)

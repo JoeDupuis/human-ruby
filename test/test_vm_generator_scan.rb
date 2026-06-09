@@ -12,6 +12,17 @@ class TestVmGeneratorScan < Minitest::Test
     @scan = @data[:scan]
   end
 
+  # A slice carrier holds the `:__slice` marker in its structured substeps.
+  def step_mentions?(step, marker)
+    subs = step[:substeps]
+    return false unless subs.is_a?(Array)
+    subs.any? do |sub|
+      [sub["desc"], sub["value"], sub["link"], *(sub["paste"] || [])].any? do |cell|
+        cell.is_a?(String) && cell.include?(marker)
+      end
+    end
+  end
+
   def test_scan_present_in_generate_data
     refute_nil @scan, "generate_data must include :scan"
   end
@@ -98,7 +109,7 @@ class TestVmGeneratorScan < Minitest::Test
       main = data[:frames].first
       ops = main[:steps].map { |s| s[:op] }
       assert_includes ops, "RANGE_INC"
-      slice_carrier = main[:steps].find { |s| %w[GETIDX SEND].include?(s[:op]) && s[:body].include?(":__slice") }
+      slice_carrier = main[:steps].find { |s| %w[GETIDX SEND].include?(s[:op]) && step_mentions?(s, ":__slice") }
       refute_nil slice_carrier,
         "expected a GETIDX or SEND :[] step that dispatches to Array#__slice"
     end
@@ -113,7 +124,7 @@ class TestVmGeneratorScan < Minitest::Test
       main = data[:frames].first
       getidx_step = main[:steps].find { |s| s[:op] == "GETIDX" }
       refute_nil getidx_step, "optimized bytecode must contain a GETIDX for arr[1..]"
-      assert_includes getidx_step[:body], ":__slice",
+      assert step_mentions?(getidx_step, ":__slice"),
         "GETIDX following RANGE_INC must dispatch to Array#__slice"
     end
   end
@@ -125,7 +136,7 @@ class TestVmGeneratorScan < Minitest::Test
       irep = BytecodeParser.new(f.path).parse
       data = VmGenerator.new(irep).generate_data
       main = data[:frames].first
-      send_idx = main[:steps].index { |s| %w[GETIDX SEND].include?(s[:op]) && s[:body].include?(":__slice") }
+      send_idx = main[:steps].index { |s| %w[GETIDX SEND].include?(s[:op]) && step_mentions?(s, ":__slice") }
       refute_nil send_idx, "expected a slice-dispatching step"
       assert_equal "RESUME", main[:steps][send_idx + 1][:op],
         "slice dispatch must be followed by a synthetic RESUME step (frame-changing)"

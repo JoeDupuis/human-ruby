@@ -16,7 +16,7 @@ module Opcodes
       if previous_sets_range?(idx)
         render_slice(recv_reg: a, idx_reg: idx, dest_reg: a)
       else
-        "Index into the value in #{dest_arg} using the value in #{idx_arg} as the key. Store the result back in #{dest_arg}.\t\t{{NAV_REG:#{dest_arg}}}"
+        [set("Index into the value in #{dest_arg} using the value in #{idx_arg} as the key. Store the result back in #{dest_arg}.", "", link: "{{NAV_REG:#{dest_arg}}}")]
       end
     end
   end

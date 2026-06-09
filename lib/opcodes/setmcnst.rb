@@ -5,7 +5,7 @@ module Opcodes
 
     def render
       receiver, sym = args[0].to_s.split("::", 2)
-      "Set the constant #{sym} inside the module/class held in #{receiver.delete('()')} to the value in #{args[1]}."
+      [set("Set the constant #{sym} inside the module/class held in #{receiver.delete('()')} to the value in #{args[1]}.", "")]
     end
   end
 end

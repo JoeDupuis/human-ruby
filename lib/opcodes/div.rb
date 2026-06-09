@@ -9,7 +9,7 @@ module Opcodes
 
     def render
       rhs = reg_at(args[0], 1).sub(/^R/, "")
-      arith_line(dest: args[0], rhs_expr: "Editable_R#{rhs}", sym: "/", excel_op: "/")
+      [arith_line(dest: args[0], rhs_expr: "Editable_R#{rhs}", sym: "/", excel_op: "/")]
     end
   end
 end

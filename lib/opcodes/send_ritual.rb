@@ -1,7 +1,7 @@
 module Opcodes
   module SendRitual
     def send_ritual(receiver_kind:, dest:, method_sym:, arg_phrase:, with_block: false)
-      send_ritual_body(receiver_kind: receiver_kind, dest: dest, method_sym: method_sym, arg_phrase: arg_phrase, start_step: 1).join("\n")
+      send_ritual_body(receiver_kind: receiver_kind, dest: dest, method_sym: method_sym, arg_phrase: arg_phrase, start_step: 1)
     end
 
     # Returns the SEND ritual sub-step lines (no header) starting from the
@@ -45,23 +45,23 @@ module Opcodes
         # step the callee frame's R0 holds whatever junk was in R[a], so any
         # use of `self` inside the callee — ivars, self-sends, recursion —
         # reads garbage.
-        lines << "#{step}. Set #{dest} to `self` (the receiver — copy R0):\t=Editable_R0\t{{NAV_REG:#{dest}}}"
+        lines << set("#{step}. Set #{dest} to `self` (the receiver — copy R0):", "=Editable_R0", link: "{{NAV_REG:#{dest}}}")
         step += 1
       end
       # Helper cells laid out to match the ▶ row's E (parked_at), F
       # (proc_id, left blank — main has none), G (return_into) so a
       # paste covers E:G without writing into F. Without the blank, the
       # second helper landed in F (proc_id) instead of G (return_into).
-      lines << "#{step}. Switch to CallStack and set these on the row marked ▶:\t\t{{SELECT_VALUES}}\t{{NAV_CS_PARKED}}\t#{next_step}\t\t#{dest}"
-      lines << "#{step}a. parked_at_step (column E):\t#{next_step}\t{{NAV_CS_PARKED}}"
-      lines << "#{step}b. return_into_reg (column G):\t#{dest}\t{{NAV_CS_RETURN}}"
+      lines << skip("#{step}. Switch to CallStack and set these on the row marked ▶:", helpers: ["{{SELECT_VALUES}}", "{{NAV_CS_PARKED}}", next_step.to_s, "", dest])
+      lines << set("#{step}a. parked_at_step (column E):", next_step.to_s, link: "{{NAV_CS_PARKED}}")
+      lines << set("#{step}b. return_into_reg (column G):", dest, link: "{{NAV_CS_RETURN}}")
       step += 1
 
       pack_lines, step = build_kwarg_pack_lines(step, dest, arity_n, arity_nk, new_frame_id_expr)
       lines.concat(pack_lines)
 
       vmstack_link = %{=HYPERLINK("#VMStack_returning", "→ select Returning cells")}
-      lines << "#{step}. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack. This commits your pending edits.\t\t#{vmstack_link}"
+      lines << sync("#{step}. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack. This commits your pending edits.", value: "", link: vmstack_link)
       step += 1
       # Inline helper cells laid out to match CallStack columns B..G:
       #   B frame_id | C irep | D base | E parked(blank) | F proc_id |
@@ -77,15 +77,15 @@ module Opcodes
         else
           ""
         end
-      lines << "#{step}. Switch back to CallStack. Append a new row at the bottom with these values:\t\t{{SELECT_VALUES}}\t{{NAV_CS_NEXT}}\t=#{new_frame_id_expr}\t#{irep_lookup}\t=#{cs_caller_base} + #{a}*8\t\t#{cs_proc_id_inline}\t#{dest}"
+      lines << skip("#{step}. Switch back to CallStack. Append a new row at the bottom with these values:", helpers: ["{{SELECT_VALUES}}", "{{NAV_CS_NEXT}}", "=#{new_frame_id_expr}", irep_lookup, "=#{cs_caller_base} + #{a}*8", "", cs_proc_id_inline, dest])
       step += 1
-      lines << "#{step}. frame_id (from NextFrameId counter — type this number):\t=#{new_frame_id_expr}\t{{NAV_CS_NEXT_B}}"
+      lines << set("#{step}. frame_id (from NextFrameId counter — type this number):", "=#{new_frame_id_expr}", link: "{{NAV_CS_NEXT_B}}")
       step += 1
-      lines << "#{step}. irep:\t#{irep_lookup}\t{{NAV_CS_NEXT_C}}"
+      lines << set("#{step}. irep:", irep_lookup, link: "{{NAV_CS_NEXT_C}}")
       step += 1
-      lines << "#{step}. base_offset (last ready frame's base + #{a}*8 — type this number):\t=#{cs_caller_base} + #{a}*8\t{{NAV_CS_NEXT_D}}"
+      lines << set("#{step}. base_offset (last ready frame's base + #{a}*8 — type this number):", "=#{cs_caller_base} + #{a}*8", link: "{{NAV_CS_NEXT_D}}")
       step += 1
-      lines << "#{step}. parked_at_step: clear this cell — it must stay empty (this becomes the active frame).\t\t{{NAV_CS_NEXT_E}}"
+      lines << del("#{step}. parked_at_step: clear this cell — it must stay empty (this becomes the active frame).", link: "{{NAV_CS_NEXT_E}}", value: "")
       step += 1
       # proc_id: for BLKCALL the receiver IS the proc. For SEND :call we
       # also pass the receiver — Proc#call dispatches like BLKCALL, and
@@ -107,9 +107,9 @@ module Opcodes
         else
           "proc_id (leave blank — no Proc obj_id for method calls):"
         end
-      lines << "#{step}. #{proc_id_label}\t#{proc_id_value}\t{{NAV_CS_NEXT_F}}"
+      lines << set("#{step}. #{proc_id_label}", proc_id_value, link: "{{NAV_CS_NEXT_F}}")
       step += 1
-      lines << "#{step}. return_into_reg:\t#{dest}\t{{NAV_CS_NEXT_G}}"
+      lines << set("#{step}. return_into_reg:", dest, link: "{{NAV_CS_NEXT_G}}")
       # NextFrameId is now advanced by the _prep sheet (between "clear
       # notes" and "set ready"). Doing it here used to orphan the step:
       # step 7 cleared parked_at_step, the new frame became active, and
@@ -143,15 +143,15 @@ module Opcodes
       class_name_lookup = %{=IFERROR(INDEX(ObjectHeap_value, MATCH(Editable_R#{a_n} & "|name", ObjectHeap_lookup_key, 0)), IFERROR(INDEX(ObjectHeap_class, MATCH(Editable_R#{a_n}, ObjectHeap_obj_id, 0)), ""))}
       next_obj_id_formula = %{="obj_" & (1 + MAX(ObjectHeap_obj_id_num))}
       current_max_obj_id_formula = %{="obj_" & MAX(ObjectHeap_obj_id_num)}
-      <<~STEPS.strip
-        1. On the next empty row of ObjectHeap, set the following values:\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{next_obj_id_formula}\t(role)\tinstance\t#{class_name_lookup}
-        1a. In column A (obj_id), type:\t#{next_obj_id_formula}\t{{NAV_HEAP_NEXT_A}}
-        1b. In column B (key), type:\t(role)\t{{NAV_HEAP_LAST_B:"obj_" & MAX(ObjectHeap_obj_id_num)}}
-        1c. In column C (value), type:\tinstance\t{{NAV_HEAP_LAST_C:"obj_" & MAX(ObjectHeap_obj_id_num)}}
-        1d. In column D (class), type:\t#{class_name_lookup}\t{{NAV_HEAP_LAST_D:"obj_" & MAX(ObjectHeap_obj_id_num)}}
-        2. Set #{dest} to (the obj_id you just appended above):\t#{current_max_obj_id_formula}\t{{NAV_REG:#{dest}}}
-        3. Run the class's `initialize` method on the new instance using the SEND ritual against #{dest} (each SETIV inside `initialize` adds one more row to ObjectHeap for that ivar).#{arg_clause}
-      STEPS
+      [
+        skip("1. On the next empty row of ObjectHeap, set the following values:", helpers: ["{{SELECT_VALUES}}", "{{NAV_HEAP_NEXT}}", next_obj_id_formula, "(role)", "instance", class_name_lookup]),
+        set("1a. In column A (obj_id), type:", next_obj_id_formula, link: "{{NAV_HEAP_NEXT_A}}"),
+        set("1b. In column B (key), type:", "(role)", link: %{{{NAV_HEAP_LAST_B:"obj_" & MAX(ObjectHeap_obj_id_num)}}}),
+        set("1c. In column C (value), type:", "instance", link: %{{{NAV_HEAP_LAST_C:"obj_" & MAX(ObjectHeap_obj_id_num)}}}),
+        set("1d. In column D (class), type:", class_name_lookup, link: %{{{NAV_HEAP_LAST_D:"obj_" & MAX(ObjectHeap_obj_id_num)}}}),
+        set("2. Set #{dest} to (the obj_id you just appended above):", current_max_obj_id_formula, link: "{{NAV_REG:#{dest}}}"),
+        set("3. Run the class's `initialize` method on the new instance using the SEND ritual against #{dest} (each SETIV inside `initialize` adds one more row to ObjectHeap for that ivar).#{arg_clause}", "")
+      ]
     end
 
     private
@@ -251,14 +251,14 @@ module Opcodes
         key_reg = first_pair_reg + 2 * i
         val_reg = first_pair_reg + 2 * i + 1
         header = i.zero? ? "On ObjectHeap, in the first empty row, set the following values:" : "On the next empty row of ObjectHeap, set the following values:"
-        lines << "#{step}. #{header}\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{obj_id_formula}\t=Editable_R#{key_reg}\t=Editable_R#{val_reg}"
-        lines << "#{step}a. In column A (obj_id), type:\t#{obj_id_formula}\t{{NAV_HEAP_NEXT_A}}"
-        lines << "#{step}b. In column B (key), type:\t=Editable_R#{key_reg}\t{{NAV_HEAP_LAST_B:#{kw_expr}}}"
-        lines << "#{step}c. In column C (value), type:\t=Editable_R#{val_reg}\t{{NAV_HEAP_LAST_C:#{kw_expr}}}"
+        lines << skip("#{step}. #{header}", helpers: ["{{SELECT_VALUES}}", "{{NAV_HEAP_NEXT}}", obj_id_formula, "=Editable_R#{key_reg}", "=Editable_R#{val_reg}"])
+        lines << set("#{step}a. In column A (obj_id), type:", obj_id_formula, link: "{{NAV_HEAP_NEXT_A}}")
+        lines << set("#{step}b. In column B (key), type:", "=Editable_R#{key_reg}", link: "{{NAV_HEAP_LAST_B:#{kw_expr}}}")
+        lines << set("#{step}c. In column C (value), type:", "=Editable_R#{val_reg}", link: "{{NAV_HEAP_LAST_C:#{kw_expr}}}")
         step += 1
       end
       (first_pair_reg..last_pair_reg).each do |reg|
-        lines << "#{step}. Clear R#{reg}.\t\t{{NAV_REG:R#{reg}}}"
+        lines << del("#{step}. Clear R#{reg}.", link: "{{NAV_REG:R#{reg}}}", value: "")
         step += 1
       end
       [lines, step]

@@ -4,7 +4,7 @@ module Opcodes
     description "Write the value in the source register into a special variable."
 
     def render
-      "Set the special variable #{args[0]} to the value in #{args[1]}."
+      [set("Set the special variable #{args[0]} to the value in #{args[1]}.", "")]
     end
   end
 end

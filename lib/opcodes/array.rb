@@ -18,10 +18,10 @@ module Opcodes
 
       if step.nil?
         if n.zero?
-          return "Build an empty Array. Set #{dest} to that empty Array.\t\t{{NAV_REG:#{dest}}}"
+          return [set("Build an empty Array. Set #{dest} to that empty Array.", "", link: "{{NAV_REG:#{dest}}}")]
         end
         last = "R#{element_regs.last}"
-        return "Build an Array from R#{element_regs.first} through #{last} (#{n} elements) on the ObjectHeap. Set #{dest} to that Array.\t\t{{NAV_REG:#{dest}}}"
+        return [set("Build an Array from R#{element_regs.first} through #{last} (#{n} elements) on the ObjectHeap. Set #{dest} to that Array.", "", link: "{{NAV_REG:#{dest}}}")]
       end
 
       obj_id_expr = %{"ary_" & MAX(CallStack_frame_id) & "_" & #{step}}
@@ -35,21 +35,21 @@ module Opcodes
 
       rows.each_with_index do |(key, value), i|
         header = i.zero? ? "On ObjectHeap, in the first empty row, set the following values:" : "On the next empty row of ObjectHeap, set the following values:"
-        lines << "#{step_num}. #{header}\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{obj_id}\t#{key}\t#{value}\tArray"
-        lines << "#{step_num}a. In column A (obj_id), type:\t#{obj_id}\t{{NAV_HEAP_NEXT_A}}"
-        lines << "#{step_num}b. In column B (key), type:\t#{key}\t{{NAV_HEAP_LAST_B:#{obj_id_expr}}}"
-        lines << "#{step_num}c. In column C (value), type:\t#{value}\t{{NAV_HEAP_LAST_C:#{obj_id_expr}}}"
-        lines << "#{step_num}d. In column D (class), type:\tArray\t{{NAV_HEAP_LAST_D:#{obj_id_expr}}}"
+        lines << skip("#{step_num}. #{header}", helpers: ["{{SELECT_VALUES}}", "{{NAV_HEAP_NEXT}}", obj_id, key, value, "Array"])
+        lines << set("#{step_num}a. In column A (obj_id), type:", obj_id, link: "{{NAV_HEAP_NEXT_A}}")
+        lines << set("#{step_num}b. In column B (key), type:", key, link: "{{NAV_HEAP_LAST_B:#{obj_id_expr}}}")
+        lines << set("#{step_num}c. In column C (value), type:", value, link: "{{NAV_HEAP_LAST_C:#{obj_id_expr}}}")
+        lines << set("#{step_num}d. In column D (class), type:", "Array", link: "{{NAV_HEAP_LAST_D:#{obj_id_expr}}}")
         step_num += 1
       end
 
       element_regs.reject { |reg| reg == a }.each do |reg|
-        lines << "#{step_num}. Clear R#{reg}.\t\t{{NAV_REG:R#{reg}}}"
+        lines << del("#{step_num}. Clear R#{reg}.", link: "{{NAV_REG:R#{reg}}}", value: "")
         step_num += 1
       end
 
-      lines << "#{step_num}. Set #{dest} to (the array's obj_id):\t#{obj_id}\t{{NAV_REG:#{dest}}}"
-      lines.join("\n")
+      lines << set("#{step_num}. Set #{dest} to (the array's obj_id):", obj_id, link: "{{NAV_REG:#{dest}}}")
+      lines
     end
   end
 end

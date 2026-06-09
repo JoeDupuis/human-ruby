@@ -108,13 +108,14 @@ class TestCompiledFormulas < Minitest::Test
     # caller (second-largest ready frame_id). Monotonic frame_ids broke the
     # old `MAX(frame_id)-1` arithmetic (active=7 doesn't imply caller=6).
     # After the caller_irep is interpolated, the column letter follows as
-    # "'!<COL>". Default raw-ops mode → argc at col G.
+    # "'!<COL>". Default raw-ops mode → argc at col H (the dedicated Type
+    # column pushed everything from Value onward one column right).
     # `[^<]` keeps the match within a single formula's text content
     # (cell formulas can't contain `<` — those start XML tags).
-    assert_match(%r{LARGE\(CallStack_ready_fid, 2\)[^<]+?'!G"}, full_xml,
-      "ENTER's argc lookup should reference column G in default raw-ops mode")
-    refute_match(%r{LARGE\(CallStack_ready_fid, 2\)[^<]+?'!F"}, full_xml,
-      "ENTER must not reference column F in default raw-ops mode (Notes lives there)")
+    assert_match(%r{LARGE\(CallStack_ready_fid, 2\)[^<]+?'!H"}, full_xml,
+      "ENTER's argc lookup should reference column H in default raw-ops mode")
+    refute_match(%r{LARGE\(CallStack_ready_fid, 2\)[^<]+?'!G"}, full_xml,
+      "ENTER must not reference column G in default raw-ops mode (Notes lives there)")
   end
 
   def test_set_and_clear_steps_flip_to_purple_skip_when_already_correct
@@ -141,25 +142,35 @@ class TestCompiledFormulas < Minitest::Test
     assert_match(/LOWER\(\$[A-Z]+\$\d+&amp;""\)=LOWER\(\$[A-Z]+\$\d+&amp;""\)/, full_xml,
       "Set idempotence must compare values text-coerced (boolean/number duality)")
 
-    # The runtime tint comes from an expression conditional-format rule, the
-    # same mechanism the IN SYNC / ERROR banners use.
+    # In the structured (typed-substep) path the idempotence condition lives
+    # in the Type-column `=IF(<cond>, "• SKIP", <base glyph>)` formula; the
+    # runtime row-color CF then keys on that resolved glyph ($E="• SKIP" in
+    # raw-ops mode, where the Type column is E). So the ISBLANK/AND(NOT(ISBLANK
+    # shapes now appear in the Type-column formulas (sheet body), and the
+    # cfRule itself fires on the glyph.
     cf_xml, status = Open3.capture2("unzip", "-p", @out_path, "xl/worksheets/sheet3.xml")
     assert status.success?
-    assert_match(/<cfRule type="expression"[^>]*><formula>ISBLANK\(/, cf_xml,
-      "Clear steps need an ISBLANK expression rule on irep_main")
-    assert_match(/<cfRule type="expression"[^>]*><formula>AND\(NOT\(ISBLANK\(/, cf_xml,
-      "Set steps need an AND(NOT(ISBLANK(...)),...=...) expression rule on irep_main")
+    # Clear-Rn flip: Type col is =IF(ISBLANK($<cell>), "• SKIP", "✕ DEL").
+    assert_match(/IF\(ISBLANK\(\$[A-Z]+\$?\d+\),\s*"• SKIP",\s*"✕ DEL"\)/, cf_xml,
+      "Clear steps need a Type-col =IF(ISBLANK(reg), SKIP, DEL) flip on irep_main")
+    # Set-Rn flip: Type col is =IF(AND(NOT(ISBLANK($<cell>)),LOWER(...)=LOWER(...)), "• SKIP", "✎ SET").
+    assert_match(/IF\(AND\(NOT\(ISBLANK\(\$[A-Z]+\$?\d+\)\),LOWER/, cf_xml,
+      "Set steps need a Type-col =IF(AND(NOT(ISBLANK(reg)),…), SKIP, SET) flip on irep_main")
+    # The row-color CF keys on the resolved SKIP glyph in the Type column (E).
+    assert_match(/<cfRule type="expression"[^>]*><formula>\$E\d+="• SKIP"/, cf_xml,
+      "the idempotent-skip row tint must fire on the Type-column SKIP glyph")
 
     # The SEND/EXEC ritual's `parked_at_step: clear this cell` is also a
     # clear, but its destination is the new CallStack row (not a register),
-    # so it skips on ISBLANK of that dynamic cell via INDIRECT.
+    # so it skips on ISBLANK of that dynamic cell via INDIRECT — now carried
+    # in the col-A flip.
     assert_includes full_xml,
       %q{`parked_at_step` is already empty — continue to next step},
       "the ritual's parked_at_step clear should flip to a skip sentence"
     assert_match(
-      %r{<cfRule type="expression"[^>]*><formula>ISBLANK\(INDIRECT\("CallStack!E"},
+      %r{IF\(ISBLANK\(INDIRECT\("CallStack!E"},
       cf_xml,
-      "parked_at_step clear needs an ISBLANK(INDIRECT(CallStack!E...)) rule")
+      "parked_at_step clear needs a col-A IF(ISBLANK(INDIRECT(CallStack!E...))) flip")
 
     # The ritual's `parked_at_step` / `return_into_reg` sets onto the active
     # ▶ row are also idempotent: skip when that stable cell already holds the
@@ -171,9 +182,9 @@ class TestCompiledFormulas < Minitest::Test
       %q{`return_into_reg` already holds },
       "the active-row return_into_reg set should flip to a skip sentence"
     assert_match(
-      %r{<cfRule type="expression"[^>]*><formula>AND\(NOT\(ISBLANK\(INDIRECT\("CallStack!E" &amp; \(MATCH\(MAX\(CallStack_frame_id\)},
+      %r{IF\(AND\(NOT\(ISBLANK\(INDIRECT\("CallStack!E" &amp; \(MATCH\(MAX\(CallStack_frame_id\)},
       cf_xml,
-      "active-row parked_at_step set needs an AND(NOT(ISBLANK(INDIRECT(CallStack!E @ MAX frame_id))),…) rule")
+      "active-row parked_at_step set needs a col-A AND(NOT(ISBLANK(INDIRECT(CallStack!E @ MAX frame_id))),…) flip")
 
     # ObjectHeap "In column A/B/C/D" sub-steps: the group's stable obj_id
     # and key come from the col-B line (heap_group_ctx). Xa flips the moment
@@ -190,21 +201,25 @@ class TestCompiledFormulas < Minitest::Test
     assert_includes full_xml,
       %q{column C (value) already holds },
       "heap col C should flip with the live value spliced in"
+    # In the structured (typed-substep) path these conditions live in the
+    # col-A `=IF(<cond>, "• SKIP", "✎ SET")` flip (stored as a `<f>` cell
+    # formula); the row-color CF then keys on the resolved SKIP glyph. So the
+    # heap-existence shapes below now appear in col-A `<f>IF(<cond>,…` cells.
     # Xa: fresh-last-row OR the row already exists (revisit). The fresh
     # branch reads the last heap row's A/B via INDIRECT, not a position.
     assert_match(
-      %r{<formula>OR\(AND\(LOWER\(INDIRECT\("ObjectHeap!A" &amp; \(COUNTA\(ObjectHeap_obj_id\)},
+      %r{<f>IF\(OR\(AND\(LOWER\(INDIRECT\("ObjectHeap!A" &amp; \(COUNTA\(ObjectHeap_obj_id\)},
       full_xml,
-      "heap col A needs the OR(AND(LOWER(INDIRECT(ObjectHeap!A last row))…),ISNUMBER(MATCH…)) rule")
+      "heap col A needs the col-A IF(OR(AND(LOWER(INDIRECT(ObjectHeap!A last row))…),ISNUMBER(MATCH…)) flip")
     # Xb stays a plain content-addressed lookup-key existence check.
     assert_match(
-      %r{<cfRule type="expression"[^>]*><formula>ISNUMBER\(MATCH\([^<]*ObjectHeap_lookup_key, 0\)\)</formula>},
+      %r{<f>IF\(ISNUMBER\(MATCH\([^<]*ObjectHeap_lookup_key, 0\)\),},
       full_xml,
-      "heap col B needs ISNUMBER(MATCH(obj|key, ObjectHeap_lookup_key, 0))")
+      "heap col B needs col-A IF(ISNUMBER(MATCH(obj|key, ObjectHeap_lookup_key, 0)),…)")
     assert_match(
-      %r{<formula>IFERROR\(LOWER\(INDEX\(ObjectHeap_value, MATCH\([^<]*ObjectHeap_lookup_key, 0\)\)&amp;""\)=LOWER\(},
+      %r{<f>IF\(IFERROR\(LOWER\(INDEX\(ObjectHeap_value, MATCH\([^<]*ObjectHeap_lookup_key, 0\)\)&amp;""\)=LOWER\(},
       full_xml,
-      "heap col C needs IFERROR(LOWER(INDEX(ObjectHeap_value, MATCH(...))&\"\")=LOWER(...))")
+      "heap col C needs col-A IF(IFERROR(LOWER(INDEX(ObjectHeap_value, MATCH(...))&\"\")=LOWER(...)),…)")
 
     # The SEND ritual's new-CallStack-row writes are intentionally NOT
     # idempotent now: frame_id / base_offset use a relative "row above"
@@ -232,15 +247,15 @@ class TestCompiledFormulas < Minitest::Test
     assert status.success?
 
     refute_includes full_xml, "{{ARGC_COL}}"
-    assert_match(%r{LARGE\(CallStack_ready_fid, 2\)[^<]+?'!F"}, full_xml,
-      "ENTER's argc lookup should reference column F when --no-raw-ops shifts argc one column left")
+    assert_match(%r{LARGE\(CallStack_ready_fid, 2\)[^<]+?'!G"}, full_xml,
+      "ENTER's argc lookup should reference column G when --no-raw-ops puts argc there (Type column shifted everything one column right)")
   end
 
   # The irep REGISTERS table carries its own IN SYNC panel — the same
   # affordance as VMStack's, but validating Editable against the
   # VMStack-backed Initial column instead of Returning. VMStack's panel sums
   # the named range (SUM(VMStack_dirty)); the irep one sums a direct
-  # per-sheet dirty range (SUM($G$..) in raw-ops, $F$ in no-raw-ops), so the
+  # per-sheet dirty range (SUM($H$..) in raw-ops, $G$ in no-raw-ops), so the
   # SUM($<col>$ shape is unique to the register panel.
   def test_irep_registers_have_in_sync_panel
     output, status = Open3.capture2e("ruby", BIN, "compile", DEMO, "-o", @out_path)
@@ -249,10 +264,11 @@ class TestCompiledFormulas < Minitest::Test
     full_xml, status = Open3.capture2("unzip", "-p", @out_path)
     assert status.success?
 
-    assert_match(%r{IF\(SUM\(\$G\$\d+:\$G\$\d+\)=0, "[^"]*IN SYNC"},
+    assert_match(%r{IF\(SUM\(\$H\$\d+:\$H\$\d+\)=0, "[^"]*IN SYNC"},
       full_xml,
       "irep registers should have an IN SYNC panel summing the hidden " \
-      "dirty column G (default raw-ops mode)")
+      "dirty column H (default raw-ops mode; the Type column pushed the " \
+      "hidden argc/dirty column from G to H)")
     assert_match(%r{<f>IF\(C\d+=D\d+, 0, 1\)</f>}, full_xml,
       "irep registers need per-row Initial-vs-Editable dirty markers")
     assert_match(%r{<conditionalFormatting sqref="E\d+">}, full_xml,
@@ -266,10 +282,10 @@ class TestCompiledFormulas < Minitest::Test
     full_xml, status = Open3.capture2("unzip", "-p", @out_path)
     assert status.success?
 
-    assert_match(%r{IF\(SUM\(\$F\$\d+:\$F\$\d+\)=0, "[^"]*IN SYNC"},
+    assert_match(%r{IF\(SUM\(\$G\$\d+:\$G\$\d+\)=0, "[^"]*IN SYNC"},
       full_xml,
       "with --no-raw-ops the register dirty column shifts to the hidden " \
-      "column F, so the panel must sum $F$ instead of $G$")
+      "column G, so the panel must sum $G$ instead of $F$")
   end
 
   def test_irep_names_are_globally_unique_in_registry
@@ -530,10 +546,13 @@ class TestCompiledFormulas < Minitest::Test
             return rgb.upper() if isinstance(rgb, str) else None
 
         def cf_for_row(ws, r):
+            # raw-ops layout: Description=D(4), Type=E(5), Value=F(6),
+            # Notes=G(7). The row-band flip CF spans "A{r} D{r}:G{r}", so it
+            # ends at the Notes column (7).
             hits = []
             for cf_range, rules in ws.conditional_formatting._cf_rules.items():
                 refs = str(cf_range.sqref if hasattr(cf_range, "sqref") else cf_range)
-                if f"A{r}:" not in refs and f":{get_column_letter(6)}{r}" not in refs:
+                if f"A{r} " not in refs and f":{get_column_letter(7)}{r}" not in refs:
                     continue
                 for rule in rules:
                     fill = rule.dxf.fill if rule.dxf and rule.dxf.fill else None
@@ -552,12 +571,17 @@ class TestCompiledFormulas < Minitest::Test
                 desc = ws.cell(row=r, column=4).value
                 if not isinstance(desc, str) or target_phrase not in desc:
                     continue
-                body_cell = ws.cell(row=r, column=4)
-                value_cell = ws.cell(row=r, column=5)
-                link_cell = ws.cell(row=r, column=9)
+                body_cell = ws.cell(row=r, column=4)   # Description (D)
+                type_cell = ws.cell(row=r, column=5)   # Type glyph (E)
+                value_cell = ws.cell(row=r, column=6)  # Value (F)
+                link_cell = ws.cell(row=r, column=10)  # Links (J)
                 hits.append({
                     "name": name, "r": r, "desc": desc,
                     "val": value_cell.value, "link": link_cell.value,
+                    # The type glyph (and its =IF flip) now lives in the
+                    # dedicated Type column, not column A. Keep the "col_a"
+                    # key name for the assertions below.
+                    "col_a": type_cell.value,
                     "body_fill": fill_rgb(body_cell),
                     "value_fill": fill_rgb(value_cell),
                     "cf": cf_for_row(ws, r),
@@ -586,6 +610,11 @@ class TestCompiledFormulas < Minitest::Test
                 )
 
             # CF rule must turn the row red when the target cell is non-empty.
+            # In the structured (typed-substep) path the condition lives in the
+            # col-A `=IF(<target><>"", "✕ DEL", "• SKIP")` formula and the row's
+            # color CF keys on that resolved glyph ($A="✕ DEL"). So assert BOTH:
+            # a red CF rule gated on the DEL glyph, and the col-A formula
+            # carrying the CallStack!F non-empty test that drives it.
             cf_hits = h["cf"]
             assert cf_hits, f"{ctx}: missing CF rule for inert step"
             red_rules = [
@@ -597,10 +626,16 @@ class TestCompiledFormulas < Minitest::Test
                 f"got rules {cf_hits!r}. Without this, the user gets no signal "
                 f"when they mistakenly set the proc_id."
             )
-            formulas_text = " ".join(str(f) for f, _ in red_rules)
-            assert '<>""' in formulas_text and "INDIRECT(\\"CallStack!F\\"" in formulas_text, (
-                f"{ctx}: red CF rule must test that CallStack!F (the new row's "
-                f"proc_id column) is non-empty, got {formulas_text!r}"
+            red_formulas_text = " ".join(str(f) for f, _ in red_rules)
+            assert '"✕ DEL"' in red_formulas_text, (
+                f"{ctx}: red CF rule must fire on the DEL glyph (Type col=\\"✕ DEL\\"), "
+                f"got {red_formulas_text!r}"
+            )
+            col_a = str(h["col_a"] or "")
+            assert '<>""' in col_a and 'INDIRECT("CallStack!F"' in col_a, (
+                f"{ctx}: Type-column formula must test that CallStack!F (the new "
+                f"row's proc_id column) is non-empty to drive the DEL flip, "
+                f"got {col_a!r}"
             )
 
             # Link is wrapped in IF() so it stays blank by default and only
@@ -658,7 +693,9 @@ class TestCompiledFormulas < Minitest::Test
 
       wb = load_workbook(#{out.inspect}, data_only=False)
       NAV = "E2DAF0"; JUMP = "FFEB9C"
-      BODY_COL, VALUE_COL, LINK_COL = 4, 5, 9
+      # raw-ops layout: Description=D(4), Type=E(5), Value=F(6), Notes=G(7),
+      # Links=J(10). The Type column shifted Value/Links one column right.
+      BODY_COL, VALUE_COL, LINK_COL = 4, 6, 10
 
       def fill_rgb(cell):
           f = cell.fill
@@ -779,7 +816,9 @@ class TestCompiledFormulas < Minitest::Test
       wb = load_workbook(#{@out_path.inspect}, data_only=False)
       NAV = "E2DAF0"    # OP_NAV_FILL  (purple skip)
       JUMP = "FFEB9C"   # OP_JUMP_FILL (yellow jump)
-      BODY_COL, VALUE_COL, LINK_COL = 4, 5, 9
+      # raw-ops layout: Description=D(4), Type=E(5), Value=F(6), Notes=G(7),
+      # Links=J(10). The Type column shifted Value/Links one column right.
+      BODY_COL, VALUE_COL, LINK_COL = 4, 6, 10
 
       def fill_rgb(cell):
           f = cell.fill
@@ -1117,20 +1156,20 @@ class TestCompiledFormulas < Minitest::Test
                 continue
             ws = wb[name]
             for r in range(1, ws.max_row + 1):
-                desc = ws.cell(row=r, column=4).value
+                desc = ws.cell(row=r, column=4).value   # Description (D)
                 if not isinstance(desc, str) or target_phrase not in desc:
                     continue
-                value_cell = ws.cell(row=r, column=5)
-                link_cell = ws.cell(row=r, column=9)
+                value_cell = ws.cell(row=r, column=6)   # Value (F) — Type col (E) sits before it
+                link_cell = ws.cell(row=r, column=10)   # Links (J)
                 hits.append((name, r, desc, value_cell.value, link_cell.value))
         assert hits, "no 'proc_id (the receiver' step found — block dispatch ritual missing?"
         for name, r, desc, val, link in hits:
             assert isinstance(val, str) and "Editable_R" in val and val.startswith("="), (
-                f"{name}!E{r}: block-dispatch proc_id must carry the receiver "
+                f"{name}!F{r}: block-dispatch proc_id must carry the receiver "
                 f"formula (=...Editable_R<n>), got {val!r}"
             )
             assert link, (
-                f"{name}!I{r}: block-dispatch proc_id must keep its navigation link, "
+                f"{name}!J{r}: block-dispatch proc_id must keep its navigation link, "
                 f"got {link!r}"
             )
         print("OK", len(hits), "non-inert proc_id step(s) verified")
@@ -1141,6 +1180,54 @@ class TestCompiledFormulas < Minitest::Test
       FileUtils.rm_f(src)
       FileUtils.rm_f(out)
       FileUtils.rm_f(File.join(@tmp_dir, "check_proc_id_block.py"))
+    end
+  end
+
+  def test_ivar_keys_are_paste_safe_not_bare_at_prefix
+    # An instance-variable key like `@count` is a value the human COPIES into
+    # the ObjectHeap. Excel treats a cell entry whose first char is `@` as a
+    # formula, so a bare `@count` mis-parses and the row breaks on paste. The
+    # generator must emit such values paste-safe (="@count") — displays
+    # @count, but pastes as an explicit text value Excel won't reinterpret.
+    src = File.join(@tmp_dir, "ivar.rb")
+    out = File.join(@tmp_dir, "ivar.xlsx")
+    File.write(src, <<~RUBY)
+      class Box
+        def initialize(n)
+          @count = n
+        end
+      end
+    RUBY
+    begin
+      output, status = Open3.capture2e("ruby", BIN, "compile", src, "-o", out)
+      assert status.success?, output
+
+      script = File.join(@tmp_dir, "check_paste_safe.py")
+      File.write(script, <<~PY)
+        from openpyxl import load_workbook
+        wb = load_workbook(#{out.inspect}, data_only=False)
+        bare = []
+        for ws in wb.worksheets:
+            for r in ws.iter_rows():
+                for c in r:
+                    v = c.value
+                    if isinstance(v, str) and v.startswith("@"):
+                        bare.append(f"{ws.title}!{c.coordinate}={v!r}")
+        assert not bare, "bare @-leading cells break on paste in Excel: " + "; ".join(bare)
+        # ...and the @count key IS present, emitted in the paste-safe form:
+        safe = any(
+            isinstance(c.value, str) and c.value == '="@count"'
+            for ws in wb.worksheets for rr in ws.iter_rows() for c in rr
+        )
+        assert safe, 'expected the @count ivar key emitted paste-safe as ="@count"'
+        print("OK paste-safe")
+      PY
+      out_check, st = Open3.capture2e("python3", script)
+      assert st.success?, "paste-safe check failed: #{out_check}"
+    ensure
+      FileUtils.rm_f(src)
+      FileUtils.rm_f(out)
+      FileUtils.rm_f(File.join(@tmp_dir, "check_paste_safe.py"))
     end
   end
 end

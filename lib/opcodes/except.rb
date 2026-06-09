@@ -4,7 +4,7 @@ module Opcodes
     description "Inside a rescue handler, set R[a] to the current pending exception."
 
     def render
-      "Set #{args[0]} to the currently-raised exception.\t\t{{NAV_REG:#{args[0]}}}"
+      [set("Set #{args[0]} to the currently-raised exception.", "", link: "{{NAV_REG:#{args[0]}}}")]
     end
   end
 end

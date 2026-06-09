@@ -26,7 +26,7 @@ module Opcodes
 
       value_expr = %{IFERROR(#{env_value}, #{live_value})}
 
-      "Set #{dest} to:\t=#{value_expr}\t{{NAV_REG:#{dest}}}"
+      [set("Set #{dest} to:", "=#{value_expr}", link: "{{NAV_REG:#{dest}}}")]
     end
   end
 end

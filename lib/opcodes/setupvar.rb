@@ -28,7 +28,7 @@ module Opcodes
 
       link = %{=IFERROR(#{env_link}, #{vm_link})}
 
-      "Write the value in #{src} into the upvar slot (paste as value if you used a formula in #{src}):\t=Editable_R#{src_n}\t#{link}"
+      [set("Write the value in #{src} into the upvar slot (paste as value if you used a formula in #{src}):", "=Editable_R#{src_n}", link: link)]
     end
   end
 end

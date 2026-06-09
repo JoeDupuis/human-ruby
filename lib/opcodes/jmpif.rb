@@ -12,9 +12,13 @@ module Opcodes
         n = reg.sub(/^R/, "")
         falsy = %{OR(ISBLANK(Editable_R#{n}), Editable_R#{n}=FALSE, Editable_R#{n}="false", Editable_R#{n}="nil")}
         desc = %{=IF(#{falsy}, "Continue to step #{next_step}", "Skip to step #{target}")}
-        "#{desc}\t{{STEP_LINK_IF:truthy:#{reg}:#{target}:#{next_step}}}"
+        # Purple by default (single-step "Continue"); the {{STEP_LINK_IF}} token
+        # in the link column is resolved by resolve_step_link_placeholders, which
+        # also adds the CF that flips the row/link yellow exactly when the
+        # multi-step "Skip to step N" branch fires. So no hand-declared flip here.
+        [step_link_if_skip(desc, "{{STEP_LINK_IF:truthy:#{reg}:#{target}:#{next_step}}}")]
       else
-        "If the value in #{args[0]} is truthy (not nil, not false), continue executing at the instruction at address #{args[1]}. Otherwise continue with the next instruction."
+        [skip("If the value in #{args[0]} is truthy (not nil, not false), continue executing at the instruction at address #{args[1]}. Otherwise continue with the next instruction.")]
       end
     end
   end
