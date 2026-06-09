@@ -4,7 +4,7 @@ module Opcodes
     description "Set the target register to false."
 
     def render
-      "Set #{args[0]} to:\tfalse\t{{NAV_REG:#{args[0]}}}"
+      [set("Set #{args[0]} to:", "false", link: "{{NAV_REG:#{args[0]}}}")]
     end
   end
 end

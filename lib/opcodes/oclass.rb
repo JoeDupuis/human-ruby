@@ -13,15 +13,15 @@ module Opcodes
 
       step2_desc = %{=IFERROR("2. `Object` is already on ObjectHeap as " & #{found_obj_id} & ". You're done with this opcode.", "2. `Object` is not on ObjectHeap yet — continue with the next sub-step ↓.")}
 
-      <<~STEPS.strip
-        1. Set #{dest} to:\t#{next_or_existing}\t{{NAV_REG:#{dest}}}
-        #{step2_desc}
-        3. On the next empty row of ObjectHeap, set the following values:\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t=Editable_R#{a_n}\tname\tObject\tClass
-        3a. In column A (obj_id), type:\t=Editable_R#{a_n}\t{{NAV_HEAP_NEXT_A}}
-        3b. In column B (key), type:\tname\t{{NAV_HEAP_LAST_B:Editable_R#{a_n}}}
-        3c. In column C (value), type:\tObject\t{{NAV_HEAP_LAST_C:Editable_R#{a_n}}}
-        3d. In column D (class), type:\tClass\t{{NAV_HEAP_LAST_D:Editable_R#{a_n}}}
-      STEPS
+      [
+        set("1. Set #{dest} to:", next_or_existing, link: "{{NAV_REG:#{dest}}}"),
+        skip(step2_desc),
+        skip("3. On the next empty row of ObjectHeap, set the following values:", helpers: ["{{SELECT_VALUES}}", "{{NAV_HEAP_NEXT}}", "=Editable_R#{a_n}", "name", "Object", "Class"]),
+        set("3a. In column A (obj_id), type:", "=Editable_R#{a_n}", link: "{{NAV_HEAP_NEXT_A}}"),
+        set("3b. In column B (key), type:", "name", link: "{{NAV_HEAP_LAST_B:Editable_R#{a_n}}}"),
+        set("3c. In column C (value), type:", "Object", link: "{{NAV_HEAP_LAST_C:Editable_R#{a_n}}}"),
+        set("3d. In column D (class), type:", "Class", link: "{{NAV_HEAP_LAST_D:Editable_R#{a_n}}}"),
+      ]
     end
   end
 end

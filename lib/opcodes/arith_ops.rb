@@ -13,12 +13,15 @@ module Opcodes
 
     # rhs_expr is an Excel expression for the right operand: a register
     # (`Editable_R5`) for ADD/SUB/..., or an inline literal for ADDI/SUBI.
+    # Returns a single blue `set` Substep — the destination register holds the
+    # computed result, so the generator's idem detection flips it to purple
+    # when R[dest] already holds that value.
     def arith_line(dest:, rhs_expr:, sym:, excel_op:, function: false)
       di = dest.sub(/^R/, "")
       override = operator_override_expr(di, sym)
       primitive = function ? "#{excel_op}(Editable_R#{di}, #{rhs_expr})" \
                            : "Editable_R#{di} #{excel_op} #{rhs_expr}"
-      "Set #{dest} to:\t=IFERROR(#{override}, #{primitive})\t{{NAV_REG:#{dest}}}"
+      set("Set #{dest} to:", "=IFERROR(#{override}, #{primitive})", link: "{{NAV_REG:#{dest}}}")
     end
 
     def compare_line(dest:, rhs_reg:, sym:, excel_op:)
@@ -26,7 +29,8 @@ module Opcodes
       ai = rhs_reg.sub(/^R/, "")
       override = operator_override_expr(di, sym)
       primitive = %{IF(Editable_R#{di} #{excel_op} Editable_R#{ai}, "true", "false")}
-      "Set #{dest} to:\t=IFERROR(#{override}, #{primitive})\t{{NAV_REG:#{dest}}}"
+      set("Set #{dest} to:", "=IFERROR(#{override}, #{primitive})", link: "{{NAV_REG:#{dest}}}")
     end
+
   end
 end

@@ -22,7 +22,7 @@ module Opcodes
       step = step_number
 
       if step.nil?
-        return "Slice the Array in R#{recv_reg} using the Range in R#{idx_reg}. Set R#{dest_reg} to the new sliced Array.\t\t{{NAV_REG:R#{dest_reg}}}"
+        return [set("Slice the Array in R#{recv_reg} using the Range in R#{idx_reg}. Set R#{dest_reg} to the new sliced Array.", "", link: "{{NAV_REG:R#{dest_reg}}}")]
       end
 
       len_reg = idx_reg + 1
@@ -38,8 +38,8 @@ module Opcodes
       len_expr    = %{MAX(0,IF(#{rng_end}="nil",#{finish_expr}-(#{start_expr})+1,IF(#{rng_exc}=1,#{finish_expr}-(#{start_expr}),#{finish_expr}-(#{start_expr})+1)))}
 
       lines = []
-      lines << "1. Set R#{len_reg} to (slice length, computed from the Range in R#{idx_reg}):\t=#{len_expr}\t{{NAV_REG:R#{len_reg}}}"
-      lines << "2. Set R#{idx_reg} to (slice start — this overwrites the Range obj_id; do step 1 first):\t=#{start_expr}\t{{NAV_REG:R#{idx_reg}}}"
+      lines << set("1. Set R#{len_reg} to (slice length, computed from the Range in R#{idx_reg}):", "=#{len_expr}", link: "{{NAV_REG:R#{len_reg}}}")
+      lines << set("2. Set R#{idx_reg} to (slice start — this overwrites the Range obj_id; do step 1 first):", "=#{start_expr}", link: "{{NAV_REG:R#{idx_reg}}}")
 
       ritual = send_ritual_body(
         receiver_kind: :explicit,
@@ -49,7 +49,7 @@ module Opcodes
         start_step: 3
       )
 
-      (lines + ritual).join("\n")
+      lines + ritual
     end
 
     def previous_sets_range?(idx_reg)

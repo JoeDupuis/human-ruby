@@ -4,7 +4,7 @@ module Opcodes
     description "Prefix marker: widen the first operand of the next instruction to 16 bits (used when an opcode would otherwise overflow its 8-bit operand)."
 
     def render
-      "Widen the first operand of the next instruction to 16 bits, then execute it."
+      [set("Widen the first operand of the next instruction to 16 bits, then execute it.", "")]
     end
   end
 end

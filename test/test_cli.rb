@@ -576,7 +576,7 @@ class TestCLI < Minitest::Test
               break
       assert notes_col, "Notes header not found"
 
-      desc_col = notes_col - 2
+      desc_col = notes_col - 3
       links_col = notes_col + 3
       # frame_id sources from the monotonic counter; the description carries
       # that hint. base_offset still anchors on the caller.
@@ -731,9 +731,11 @@ class TestCLI < Minitest::Test
 
       raw = step_link_formulas(#{raw_path.inspect})
       no_raw = step_link_formulas(#{no_raw_path.inspect})
-      assert any("#'irep_main'!E" in f for f in raw), raw
+      # Jump links target the step's Value column. The dedicated Type column
+      # pushed Value one to the right: raw-ops E->F, no-raw-ops D->E.
+      assert any("#'irep_main'!F" in f for f in raw), raw
       assert all("#'irep_main'!A" not in f for f in raw), raw
-      assert any("#'irep_main'!D" in f for f in no_raw), no_raw
+      assert any("#'irep_main'!E" in f for f in no_raw), no_raw
       assert all("#'irep_main'!A" not in f for f in no_raw), no_raw
     PY
 
@@ -858,7 +860,9 @@ class TestCLI < Minitest::Test
                   break
           assert header_row and value_col, "STEPS Value header not found"
 
-          desc_col = value_col - 1
+          # Layout: Description, Type, Value, Notes — Description is two cols
+          # left of Value (the Type glyph column sits between them).
+          desc_col = value_col - 2
           checked = 0
           saw_x = False
           saw_inert_x = False

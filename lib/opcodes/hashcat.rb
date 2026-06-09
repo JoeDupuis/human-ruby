@@ -5,7 +5,7 @@ module Opcodes
 
     def render
       src = args[1].to_s.delete("()")
-      "Merge every entry of the Hash in #{src} into the Hash in #{args[0]} (later keys overwrite earlier ones)."
+      [set("Merge every entry of the Hash in #{src} into the Hash in #{args[0]} (later keys overwrite earlier ones).", "")]
     end
   end
 end

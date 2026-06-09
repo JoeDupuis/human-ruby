@@ -11,9 +11,9 @@ module Opcodes
 
       if lv.zero?
         src = "R#{1 + offset}"
-        "Set #{dest} to (this frame's block argument, #{src}):\t=Editable_R#{1 + offset}\t{{NAV_REG:#{dest}}}"
+        [set("Set #{dest} to (this frame's block argument, #{src}):", "=Editable_R#{1 + offset}", link: "{{NAV_REG:#{dest}}}")]
       else
-        "Set #{dest} to the block argument of the frame #{lv} closure level(s) out (the `&block`-style slot, located via the layout #{args[1]}).\t\t{{NAV_REG:#{dest}}}"
+        [set("Set #{dest} to the block argument of the frame #{lv} closure level(s) out (the `&block`-style slot, located via the layout #{args[1]}).", "", link: "{{NAV_REG:#{dest}}}")]
       end
     end
   end

@@ -8,7 +8,7 @@ module Opcodes
       first = reg_at(args[0], 1)
       last = reg_at(args[0], n * 2)
       range = n == 1 ? "#{first} and #{last}" : "#{first} through #{last}"
-      "Add #{n} pair(s) (alternating key, value) read from #{range} into the Hash in #{args[0]}."
+      [set("Add #{n} pair(s) (alternating key, value) read from #{range} into the Hash in #{args[0]}.", "")]
     end
   end
 end

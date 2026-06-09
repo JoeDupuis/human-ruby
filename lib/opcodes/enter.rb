@@ -8,19 +8,22 @@ module Opcodes
       ok_text = "Argument check ok! Continue with the next step."
 
       if all_zero?(sig)
-        return entry_check_formula(expected: 0, ok_text: ok_text, strict: true)
+        # The entry check is a decide/validate no-op (the IF resolves to
+        # either the OK sentence or the ArgumentError sentence the user
+        # reads), so it is a purple skip.
+        return [skip(entry_check_formula(expected: 0, ok_text: ok_text, strict: true))]
       end
 
       expected = sig[:req] + sig[:post]
       strict = sig[:opt].zero? && sig[:rest].zero?
-      header = entry_check_formula(expected: expected, ok_text: ok_text, strict: strict)
+      header = skip(entry_check_formula(expected: expected, ok_text: ok_text, strict: strict))
 
-      sub_lines = []
+      steps = [header]
       if sig[:key] > 0 || sig[:kdict] > 0
         kw_reg = sig[:req] + sig[:opt] + sig[:rest] + sig[:post] + 1
-        sub_lines << "Set R#{kw_reg} to:\t=\"kwargs_\" & MAX(CallStack_frame_id)\t{{NAV_REG:R#{kw_reg}}}"
+        steps << set("Set R#{kw_reg} to:", %{="kwargs_" & MAX(CallStack_frame_id)}, link: "{{NAV_REG:R#{kw_reg}}}")
       end
-      sub_lines.empty? ? header : ([header] + sub_lines).join("\n")
+      steps
     end
 
     private

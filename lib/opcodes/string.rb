@@ -7,9 +7,9 @@ module Opcodes
       pool_idx = args[1].to_s.sub(/^L\[(\d+)\]$/, '\1').to_i
       pool_data = @context[:pool]
       if pool_data && (pool_data[pool_idx].nil? || pool_data[pool_idx] == "")
-        "Clear #{args[0]}.\t\t{{NAV_REG:#{args[0]}}}"
+        [del("Clear #{args[0]}.", link: "{{NAV_REG:#{args[0]}}}", value: "")]
       else
-        "Set #{args[0]} to:\t=Pool_L#{pool_idx}\t{{NAV_REG:#{args[0]}}}"
+        [set("Set #{args[0]} to:", "=Pool_L#{pool_idx}", link: "{{NAV_REG:#{args[0]}}}")]
       end
     end
   end

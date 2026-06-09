@@ -171,7 +171,13 @@ def sheet_to_html_col(ws, sheet_col):
 
 def find_steps_header(ws):
     """Return (header_row, body_col, value_col, notes_col, link_col) — all
-    1-indexed sheet columns — for an irep sheet."""
+    1-indexed sheet columns — for an irep sheet.
+
+    Columns are resolved by HEADER NAME (Description/Value/Notes + the "Links"
+    column) so layout changes — like the dedicated Type column inserted between
+    Description and Value — don't silently retarget the walk. The Links column
+    is the first cell past the black spacer; locate it by its "Links" header.
+    """
     steps_row = None
     for r in range(1, ws.max_row + 1):
         if ws.cell(row=r, column=1).value == "STEPS":
@@ -180,10 +186,18 @@ def find_steps_header(ws):
     if steps_row is None:
         return None
     header_row = steps_row + 1
-    headers = [ws.cell(row=header_row, column=c).value for c in range(1, ws.max_column + 1)]
-    if "Op" in headers:
-        return header_row, 4, 5, 6, 9
-    return header_row, 3, 4, 5, 8
+    cols = {}
+    for c in range(1, ws.max_column + 1):
+        h = ws.cell(row=header_row, column=c).value
+        if h:
+            cols[str(h).strip()] = c
+    body_col = cols.get("Description")
+    value_col = cols.get("Value")
+    notes_col = cols.get("Notes")
+    link_col = cols.get("Links")
+    if None in (body_col, value_col, notes_col, link_col):
+        return None
+    return header_row, body_col, value_col, notes_col, link_col
 
 
 def find_active_irep(wb):

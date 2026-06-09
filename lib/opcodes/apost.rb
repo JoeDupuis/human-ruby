@@ -9,7 +9,7 @@ module Opcodes
       first_post = reg_at(args[0], 1)
       last_post = reg_at(args[0], post)
       post_range = post == 1 ? first_post : "#{first_post}..#{last_post}"
-      "Take the Array in #{args[0]}: copy elements at indexes #{pre}..(length-#{post + 1}) into a new Array and put it in #{args[0]}; copy the last #{post} element(s) into #{post_range}."
+      [set("Take the Array in #{args[0]}: copy elements at indexes #{pre}..(length-#{post + 1}) into a new Array and put it in #{args[0]}; copy the last #{post} element(s) into #{post_range}.", "")]
     end
   end
 end

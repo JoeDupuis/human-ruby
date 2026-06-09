@@ -48,6 +48,19 @@ class VmGenerator
   # method is a stepped core method, compile those core bodies, graft
   # each as a top-level frame, and pre-seed its owning built-in class
   # on the ObjectHeap.
+  # True when a step's structured substeps contain `marker` anywhere in
+  # desc/value/link/paste. Used to detect the synthetic `:__slice` dispatch
+  # carried by a renderer's substeps.
+  def step_mentions?(step, marker)
+    subs = step[:substeps]
+    return false unless subs.is_a?(Array)
+    subs.any? do |sub|
+      [sub["desc"], sub["value"], sub["link"], *(sub["paste"] || [])].any? do |cell|
+        cell.is_a?(String) && cell.include?(marker)
+      end
+    end
+  end
+
   def stitch_core_methods
     needed = []
     @frames.each do |frame|
@@ -58,8 +71,9 @@ class VmGenerator
         end
         # GETIDX / SEND :[] with a Range arg dispatches to Array#__slice
         # via the render_slice flow — same mechanic as :each (the SEND
-        # ritual is emitted from the renderer, not the bytecode).
-        if s[:body].is_a?(String) && s[:body].include?(":__slice")
+        # ritual is emitted from the renderer, not the bytecode). The
+        # `:__slice` marker rides in the renderer's structured substeps.
+        if step_mentions?(s, ":__slice")
           needed << "__slice" unless needed.include?("__slice")
         end
       end
@@ -275,10 +289,13 @@ class VmGenerator
           scan: nil
         }
         handler = handler_class.new(inst, context)
-        body = handler.render
+        rendered = handler.render
         signature = handler.signature
       else
-        body = "(no handler for #{inst[:op]})"
+        # No registered renderer — emit a structured no-op so the step still
+        # carries a valid type glyph. Every renderer returns Array<Substep>;
+        # there is no legacy String body path anymore.
+        rendered = [Opcodes::Substep.new(type: :skip, desc: "(no handler for #{inst[:op]})")]
         signature = inst_signature(inst)
       end
       steps << {
@@ -287,19 +304,26 @@ class VmGenerator
         line: inst[:line],
         op: inst[:op],
         signature: signature,
-        body: body
+        substeps: rendered.map(&:to_h)
       }
       display_num += 1
 
       if frame_changing?(inst, prev: i > 0 ? instructions[i - 1] : nil, instructions: instructions, index: i)
         dest = inst[:args] && inst[:args][0]
+        resume_sync = Opcodes::Substep.new(
+          type: :sync,
+          desc: "Refresh after the callee returns. Copy the Initial column (gray, formula-driven) into the Editable column (yellow) for every register row — the return value is now in #{dest}.",
+          value: "",
+          link: "{{NAV_INITIAL}}",
+          paste: []
+        )
         steps << {
           num: display_num,
           addr: nil,
           line: inst[:line],
           op: "RESUME",
           signature: "(post-return)",
-          body: "Refresh after the callee returns. Copy the Initial column (gray, formula-driven) into the Editable column (yellow) for every register row — the return value is now in #{dest}.\t\t{{NAV_INITIAL}}",
+          substeps: [resume_sync.to_h],
           synthetic: true
         }
         display_num += 1

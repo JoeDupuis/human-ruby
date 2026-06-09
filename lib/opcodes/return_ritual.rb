@@ -14,22 +14,30 @@ module Opcodes
       lines = []
 
       if value_already_in_r0
-        lines << "#{step}. Already in R0 (returning `self`)."
+        lines << skip("#{step}. Already in R0 (returning `self`).")
       elsif return_value
-        lines << "#{step}. Set R0 to:\t#{return_value}\t{{NAV_REG:R0}}"
+        lines << set("#{step}. Set R0 to:", return_value, link: "{{NAV_REG:R0}}")
       else
-        lines << "#{step}. Set R0 to the return value.\t\t{{NAV_REG:R0}}"
+        lines << set("#{step}. Set R0 to the return value.", "", link: "{{NAV_REG:R0}}")
       end
       step += 1
 
       vmstack_link = %{=HYPERLINK("#VMStack_returning", "→ select Returning cells")}
-      lines << "#{step}. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack.\t\t#{vmstack_link}"
+      lines << sync("#{step}. Switch to VMStack. Copy the Returning column (gray, formula-driven) into the Editable column (yellow) for the entire stack.", value: "", link: vmstack_link)
       step += 1
 
       env_lines, step = build_env_snapshot_lines(start_step: step)
       lines.concat(env_lines)
 
-      lines << "#{step}. #{unwind}\t\t{{NAV_CS_ACTIVE_CELLS}}"
+      # `:normal` unwind deletes one cell-row (the active ▶) — a red delete.
+      # The `:break` / `:return_blk` variants walk up and clear a *range* of
+      # frames; the baseline classified that prose as a plain blue step, not a
+      # single-cell delete, so keep them blue to preserve the resolved color.
+      if kind == :normal
+        lines << del("#{step}. #{unwind}", link: "{{NAV_CS_ACTIVE_CELLS}}", value: "")
+      else
+        lines << set("#{step}. #{unwind}", "", link: "{{NAV_CS_ACTIVE_CELLS}}")
+      end
       step += 1
 
       callstack_count = "COUNTA(CallStack_irep)"
@@ -53,9 +61,9 @@ module Opcodes
       clear_notes_link =
         "=IF(#{callstack_count} = 0, \"\"," \
         " HYPERLINK(\"#Nav_prep_notes\", \"→ select Notes to delete\"))"
-      lines << "#{clear_notes_desc}\t#{clear_notes_link}"
+      lines << del(clear_notes_desc, link: clear_notes_link, value: "")
 
-      lines.join("\n")
+      lines
     end
 
     # Heavy-RETURN snapshot. If any descendant Procs (created via
@@ -70,12 +78,6 @@ module Opcodes
 
       env_id_expr = %{"env_" & MAX(CallStack_frame_id)}
       env_id = %{=#{env_id_expr}}
-
-      # Heuristic skip: if no proc on ObjectHeap captured this frame, the
-      # snapshot is a no-op. Render the *count* of captures so the human
-      # can see whether to expand the sub-steps.
-      captures_count =
-        %{=COUNTIF(ObjectHeap_class_key_value, "Proc|closure_frame_id|" & MAX(CallStack_frame_id))}
 
       lines = []
       step = start_step
@@ -96,19 +98,22 @@ module Opcodes
 
       # No hyperlink: sub-steps within a single opcode aren't addressable
       # via Registry_StepRows (that maps opcode-level steps). The human
-      # scrolls past the snapshot rows on the same RETURN block.
-      lines << "#{check_desc}\t#{captures_count}"
+      # scrolls past the snapshot rows on the same RETURN block. This is a
+      # decide/no-op row (the IF resolves to exactly one sentence the user
+      # reads, then they either continue or jump past the slots), so it is a
+      # purple skip.
+      lines << skip(check_desc)
       step += 1
 
       slots.each_with_index do |slot, i|
         key = "slot_#{slot}"
         value_formula = "=Editable_R#{slot}"
         header = i.zero? ? "On ObjectHeap, in the first empty row, set the following values:" : "On the next empty row of ObjectHeap, set the following values:"
-        lines << "#{step}. #{header}\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t#{env_id}\t#{key}\t#{value_formula}\tEnv"
-        lines << "#{step}a. In column A (obj_id), type:\t#{env_id}\t{{NAV_HEAP_NEXT_A}}"
-        lines << "#{step}b. In column B (key), type:\t#{key}\t{{NAV_HEAP_LAST_B:#{env_id_expr}}}"
-        lines << "#{step}c. In column C (value), type the current value of R#{slot} (paste as value — formula must not survive):\t#{value_formula}\t{{NAV_HEAP_LAST_C:#{env_id_expr}}}"
-        lines << "#{step}d. In column D (class), type:\tEnv\t{{NAV_HEAP_LAST_D:#{env_id_expr}}}"
+        lines << skip("#{step}. #{header}", helpers: ["{{SELECT_VALUES}}", "{{NAV_HEAP_NEXT}}", env_id, key, value_formula, "Env"])
+        lines << set("#{step}a. In column A (obj_id), type:", env_id, link: "{{NAV_HEAP_NEXT_A}}")
+        lines << set("#{step}b. In column B (key), type:", key, link: "{{NAV_HEAP_LAST_B:#{env_id_expr}}}")
+        lines << set("#{step}c. In column C (value), type the current value of R#{slot} (paste as value — formula must not survive):", value_formula, link: "{{NAV_HEAP_LAST_C:#{env_id_expr}}}")
+        lines << set("#{step}d. In column D (class), type:", "Env", link: "{{NAV_HEAP_LAST_D:#{env_id_expr}}}")
         step += 1
       end
 

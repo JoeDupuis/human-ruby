@@ -12,7 +12,7 @@ module Opcodes
       body = jump_body(target, suffix: "First run any ensure-handlers between here and there.")
       return body if body
 
-      "Continue executing at the instruction at address #{args[0]}, but first run any ensure-handlers between here and there."
+      [skip("Continue executing at the instruction at address #{args[0]}, but first run any ensure-handlers between here and there.")]
     end
   end
 end

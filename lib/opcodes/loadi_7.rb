@@ -4,7 +4,7 @@ module Opcodes
     description "Set the target register to the integer 7."
 
     def render
-      "Set #{args[0]} to:\t7\t{{NAV_REG:#{args[0]}}}"
+      [set("Set #{args[0]} to:", "7", link: "{{NAV_REG:#{args[0]}}}")]
     end
   end
 end

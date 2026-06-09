@@ -16,13 +16,13 @@ module Opcodes
       a_in_frame = a_idx < frame_nregs.to_i
 
       lines = [
-        "1. Switch to ObjectHeap and find the first empty row. Paste the 3 cells from this row (right of the notes column) into columns A:C.\t\t{{SELECT_VALUES}}\t{{NAV_HEAP_NEXT}}\t=Editable_R0\t#{method_sym}\t#{irep_label}",
-        "2. In column A (obj_id), type:\t=Editable_R0\t{{NAV_HEAP_NEXT_A}}",
-        "3. In column B (key), type:\t#{method_sym}\t{{NAV_HEAP_LAST_B:Editable_R0}}",
-        "4. In column C (value), type:\t#{irep_label}\t{{NAV_HEAP_LAST_C:Editable_R0}}"
+        skip("1. Switch to ObjectHeap and find the first empty row. Paste the 3 cells from this row (right of the notes column) into columns A:C.", helpers: ["{{SELECT_VALUES}}", "{{NAV_HEAP_NEXT}}", "=Editable_R0", method_sym, irep_label]),
+        set("2. In column A (obj_id), type:", "=Editable_R0", link: "{{NAV_HEAP_NEXT_A}}"),
+        set("3. In column B (key), type:", method_sym, link: "{{NAV_HEAP_LAST_B:Editable_R0}}"),
+        set("4. In column C (value), type:", irep_label, link: "{{NAV_HEAP_LAST_C:Editable_R0}}")
       ]
-      lines << "5. Set #{reg_a} to:\t#{method_sym}\t{{NAV_REG:#{reg_a}}}" if a_in_frame
-      lines.join("\n")
+      lines << set("5. Set #{reg_a} to:", method_sym, link: "{{NAV_REG:#{reg_a}}}") if a_in_frame
+      lines
     end
   end
 end

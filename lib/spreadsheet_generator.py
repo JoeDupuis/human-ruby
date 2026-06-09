@@ -38,6 +38,25 @@ OP_SYNC_FILL = PatternFill(start_color="B7E3CE", end_color="B7E3CE", fill_type="
 # it's visually obvious the right-hand side is not meant to be edited.
 BLACK_FILL = PatternFill(start_color="000000", end_color="000000", fill_type="solid")
 
+# Structural step types (must mirror Opcodes::STEP_TYPES in lib/opcodes/base.rb).
+# A converted renderer DECLARES the type; col A holds the glyph+label string and
+# every step-type color keys off it. Maps the glyph -> the existing fill, so the
+# colors are byte-identical to the legacy regex-classifier path this replaces.
+TYPE_LABEL = {                         # type token -> col-A glyph+label
+    "set":  "✎ SET",
+    "del":  "✕ DEL",
+    "skip": "• SKIP",
+    "sync": "⇅ SYNC",
+    "jump": "➜ JUMP",
+}
+TYPE_FILLS = {                         # col-A glyph -> fill (colors unchanged)
+    "✎ SET":  OP_WRITE_FILL,
+    "✕ DEL":  OP_DELETE_FILL,
+    "• SKIP": OP_NAV_FILL,
+    "⇅ SYNC": OP_SYNC_FILL,
+    "➜ JUMP": OP_JUMP_FILL,
+}
+
 TITLE_FONT = Font(name="Arial", bold=True, size=18)
 HEADER_FONT = Font(name="Arial", bold=True, size=14)
 SECTION_FONT = Font(name="Arial", bold=True, size=12)
@@ -191,17 +210,37 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
     notes_column_width = 32
 
     if show_raw_ops:
-        ws.column_dimensions["A"].width = 16
-        ws.column_dimensions["B"].width = 18
-        ws.column_dimensions["C"].width = 28
-        ws.column_dimensions["D"].width = 70
-        ws.column_dimensions["E"].width = 18
-        ws.column_dimensions["F"].width = notes_column_width
-        ws.column_dimensions["G"].width = 6
+        ws.column_dimensions["A"].width = 16   # Step
+        ws.column_dimensions["B"].width = 18   # Addr
+        ws.column_dimensions["C"].width = 28   # Op
+        ws.column_dimensions["D"].width = 70   # Description
+        ws.column_dimensions["E"].width = 8    # Type
+        ws.column_dimensions["F"].width = 18   # Value
+        ws.column_dimensions["G"].width = notes_column_width  # Notes
+        ws.column_dimensions["H"].width = 6    # argc (hidden)
+        ws.column_dimensions["H"].hidden = True
+        ws.column_dimensions["I"].width = 3    # spacer
+        ws.column_dimensions["I"].hidden = False
+        ws.column_dimensions["J"].width = 18   # Links
+        ws.column_dimensions["K"].width = 24
+        ws.column_dimensions["L"].width = 18
+        ws.column_dimensions["M"].width = 14
+        ws.column_dimensions["N"].width = 20
+        ws.column_dimensions["O"].width = 14
+        ws.column_dimensions["P"].width = 10
+        total_cols = 6
+    else:
+        ws.column_dimensions["A"].width = 18   # Step
+        ws.column_dimensions["B"].width = 32   # Addr
+        ws.column_dimensions["C"].width = 80   # Description
+        ws.column_dimensions["D"].width = 8    # Type
+        ws.column_dimensions["E"].width = 18   # Value
+        ws.column_dimensions["F"].width = notes_column_width  # Notes
+        ws.column_dimensions["G"].width = 6    # argc (hidden)
         ws.column_dimensions["G"].hidden = True
-        ws.column_dimensions["H"].width = 3
+        ws.column_dimensions["H"].width = 3    # spacer
         ws.column_dimensions["H"].hidden = False
-        ws.column_dimensions["I"].width = 18
+        ws.column_dimensions["I"].width = 18   # Links
         ws.column_dimensions["J"].width = 24
         ws.column_dimensions["K"].width = 18
         ws.column_dimensions["L"].width = 14
@@ -209,24 +248,6 @@ def build_irep_sheet(wb, frame, taken_names, show_raw_ops, child_sheet_names=Non
         ws.column_dimensions["N"].width = 14
         ws.column_dimensions["O"].width = 10
         total_cols = 5
-    else:
-        ws.column_dimensions["A"].width = 18
-        ws.column_dimensions["B"].width = 32
-        ws.column_dimensions["C"].width = 80
-        ws.column_dimensions["D"].width = 18
-        ws.column_dimensions["E"].width = notes_column_width
-        ws.column_dimensions["F"].width = 6
-        ws.column_dimensions["F"].hidden = True
-        ws.column_dimensions["G"].width = 3
-        ws.column_dimensions["G"].hidden = False
-        ws.column_dimensions["H"].width = 18
-        ws.column_dimensions["I"].width = 24
-        ws.column_dimensions["J"].width = 18
-        ws.column_dimensions["K"].width = 14
-        ws.column_dimensions["L"].width = 20
-        ws.column_dimensions["M"].width = 14
-        ws.column_dimensions["N"].width = 10
-        total_cols = 4
 
     row = 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=total_cols)
@@ -432,58 +453,6 @@ def split_substep(line):
         paste = parts[2:] if len(parts) > 2 else []
         return desc, value, paste
     return line, "", []
-
-
-_OP_DELETE_PAT = re.compile(
-    r"clear r\d|clear cells a, b, c of row|delete the row marked|"
-    r"clear this cell|clear the notes column|leave blank —"
-)
-_OP_JUMP_PAT = re.compile(r"skip to step|jump back to step")
-_OP_NAV_PAT = re.compile(
-    r"skip to step|continue to step|continue executing at the instruction|"
-    r"continue with the next instruction|on the next empty row of objectheap|"
-    r"on objectheap, in the first empty row|"
-    r"switch to objectheap and find the first empty row|"
-    r"switch to callstack and set these on the row marked|"
-    r"switch back to callstack\. append a new row|"
-    r"sheet and follow its instructions|resume at frame entry|resume on step|"
-    r"resume on the caller's parked step|no caller|"
-    r"the program is finished\. stop executing|stop executing|argumenterror|"
-    r"raise it|overwrite its value|already on objectheap as|"
-    r"is not on objectheap yet|continue with the next sub-step|"
-    r"skip down to the last sub-step|click the link on the right to jump|"
-    r"begin at step 0|click the new row's resume_link|re-check this step|"
-    r"captured this frame|continue at sub-step|continue with sub-step"
-)
-_OP_NEUTRAL_PAT = re.compile(r"do nothing|already in r0 \(returning")
-
-
-def classify_op_fill(desc):
-    """Map a sub-step description (plain text or Excel formula) to its
-    operation-type tint. Default is a value write; only deletes, the two
-    column-syncs, and navigation/locate/decide rows are special-cased."""
-    if not desc:
-        return None
-    t = str(desc).lower()
-    if _OP_DELETE_PAT.search(t):
-        return OP_DELETE_FILL
-    if "copy the returning column" in t or "copy the initial column" in t:
-        return OP_SYNC_FILL
-    # A conditional jump's desc carries BOTH branch sentences
-    # (=IF(...,"Continue to step N","Skip to step M")). Its steady
-    # presentation is the single-step fall-through — purple. A CF rule
-    # (added in resolve_step_link_placeholders) flips it yellow only when
-    # the multi-step "Skip to step M" branch is taken. Pure "skip to step"
-    # / "jump back to step" descriptions (unconditional jumps) stay yellow.
-    if "continue to step" in t and "skip to step" in t:
-        return OP_NAV_FILL
-    if _OP_JUMP_PAT.search(t):
-        return OP_JUMP_FILL
-    if _OP_NAV_PAT.search(t):
-        return OP_NAV_FILL
-    if _OP_NEUTRAL_PAT.search(t):
-        return None
-    return OP_WRITE_FILL
 
 
 _IDEMPOTENT_STEP_RE = re.compile(
@@ -783,19 +752,24 @@ def idem_skip_for_row(desc, raw_paste, register_rows, value_col, row,
     return None
 
 
-def apply_idem_skip_cf(ws, row, body_col, notes_col, cf_formula):
-    """Paint the row's op-tinted cells (marker + Description..Notes) purple
-    at runtime when `cf_formula` is TRUE, overriding the static blue/red."""
-    bl = get_column_letter(body_col)
-    nl = get_column_letter(notes_col)
-    ws.conditional_formatting.add(
-        f"A{row} {bl}{row}:{nl}{row}",
-        FormulaRule(formula=[cf_formula], fill=OP_NAV_FILL, stopIfTrue=True),
-    )
+def paste_safe(value):
+    """Make a copyable cell value safe to paste in Excel.
+
+    Excel treats a cell entry whose first character is `@` (legacy Lotus
+    function marker / the implicit-intersection operator) as a FORMULA, so when
+    a human copies an instance/class-variable key like `@count` and pastes it
+    into the ObjectHeap, Excel mis-parses it and the row breaks. Wrap such a
+    literal in a string-formula (`="@count"`) that DISPLAYS `@count` but pastes
+    as an explicit text value Excel won't reinterpret. Real formulas (already
+    starting with `=`) and `+`/`-` numbers (which evaluate to the right number)
+    are left alone."""
+    if isinstance(value, str) and value.startswith("@"):
+        return '="' + value.replace('"', '""') + '"'
+    return value
 
 
 def step_value_cell(value):
-    return value if value != "" else "x"
+    return paste_safe(value) if value != "" else "x"
 
 
 # `(leave blank` at the start of a parenthetical is the inert marker —
@@ -1197,18 +1171,20 @@ def hide_links_when_skipped(ws, row, first_col, ncols, cond):
 def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
     if show_raw_ops:
         body_col = 4
+        type_col = 5
+        value_col = 6
+        notes_col = 7
+        argc_col = 8
+        body_col_chars = 70
+        header = ["Step", "Addr", "Op", "Description", "Type", "Value", "Notes"]
+    else:
+        body_col = 3
+        type_col = 4
         value_col = 5
         notes_col = 6
         argc_col = 7
-        body_col_chars = 70
-        header = ["#", "Addr", "Op", "Description", "Value", "Notes"]
-    else:
-        body_col = 3
-        value_col = 4
-        notes_col = 5
-        argc_col = 6
         body_col_chars = 80
-        header = ["#", "Addr", "Description", "Value", "Notes"]
+        header = ["Step", "Addr", "Description", "Type", "Value", "Notes"]
     if hide_debug:
         header = ["" if h in ("Addr", "Op") else h for h in header]
     spacer_col = argc_col + 1
@@ -1253,226 +1229,263 @@ def write_steps(ws, row, frame, show_raw_ops, register_rows, hide_debug=False):
         f'"#\'" & {sheet_lookup} & "\'!" & '
         f'ADDRESS({parked_row_lookup}, {value_col_lookup}, 4, TRUE)'
     )
-    resume_desc = (
-        f'=IF(AND({is_active_sheet}, {parked_expr}<>""), '
-        f'"Skip to step " & {parked_expr}, '
-        f'"Continue to step 1")'
-    )
-    # Purple (default "Continue to step 1") branch carries NO link — per
+    # CF formula for the resume sub-row: purple by default → yellow when
+    # the active frame is this sheet AND it has a parked step. Drives the
+    # col-A flip (=IF(..., "➜ JUMP", "• SKIP")); desc/link key off col A.
+    resume_cf_formula = f'AND({is_active_sheet},{parked_expr}<>"")'
+    # Desc/link key off col A (= the one place `resume_cf_formula` is
+    # evaluated) via {{COLA}}, which the structured render path rewrites to
+    # $A<row>. Purple ("Continue to step 1") branch carries NO link — per
     # the substep taxonomy a purple skip never links anywhere; step 1 is
     # simply the next row, so the user walks down. The HYPERLINK only
-    # appears on the yellow (parked) branch, where it's a real jump.
+    # appears on the yellow ("➜ JUMP") branch, where it's a real jump.
+    resume_desc = (
+        '=IF({{COLA}}="➜ JUMP", '
+        f'"Skip to step " & {parked_expr}, '
+        '"Continue to step 1")'
+    )
     resume_link = (
-        f'=IF(AND({is_active_sheet}, {parked_expr}<>""), '
+        '=IF({{COLA}}="➜ JUMP", '
         f'HYPERLINK({parked_target_addr}, "→ step " & {parked_expr}), '
-        f'"")'
+        '"")'
     )
 
+    # First line: copy the Initial column into Editable — a green sync, same
+    # shape as the post-return RESUME row. Second line: the "resume?"
+    # conditional jump — base SKIP (purple "Continue to step 1"), flipping to
+    # JUMP (yellow "Skip to step N") when this frame parked here.
+    entry_substeps = [
+        {
+            "type": "sync",
+            "col_a": "⇅ SYNC",
+            "glyph": "⇅ SYNC",
+            "flip_glyph": None,
+            "desc": (
+                "Frame entry — page in this frame's registers. Copy the Initial "
+                "column (gray, formula-driven) into the Editable column (yellow) "
+                "for every register row."
+            ),
+            "value": "",
+            "note": "",
+            "link": initial_link,
+            "paste": [],
+        },
+        {
+            "type": "jump",
+            "col_a": f'=IF({resume_cf_formula}, "➜ JUMP", "• SKIP")',
+            "glyph": "• SKIP",
+            "flip_glyph": "➜ JUMP",
+            "desc": resume_desc,
+            "value": "x",
+            "note": "",
+            "link": resume_link,
+            "paste": [],
+        },
+    ]
     entry_step = {
         "num": 0,
         "addr": 0,
         "signature": "(frame entry)",
-        "body": (
-            "Frame entry — page in this frame's registers. Copy the Initial column "
-            "(gray, formula-driven) into the Editable column (yellow) for every "
-            f"register row.\t\t{initial_link}\n"
-            f"{resume_desc}\tx\t{resume_link}"
-        ),
+        "substeps": entry_substeps,
     }
-    # CF formula for the resume sub-row: purple by default → yellow when
-    # the active frame is this sheet AND it has a parked step. Stamped at
-    # render time below when we recognize the sub-row.
-    resume_cf_formula = f'AND({is_active_sheet},{parked_expr}<>"")'
     argc_col_letter = get_column_letter(argc_col)
-    all_steps = [entry_step] + list(frame["steps"])
-    for s in all_steps:
-        body = resolve_reg_cell_placeholders(s["body"], register_rows)
-        body = body.replace("{{ARGC_COL}}", argc_col_letter)
-        lines = [ln.rstrip() for ln in body.splitlines() if ln.strip()]
-        if not lines:
-            lines = [""]
-        header_line = lines[0]
-        sub_lines = lines[1:]
 
+    # ---- Structured (renderer-declared type) render path -------------------
+    # A converted opcode ships `substeps` (list of typed records) instead of a
+    # tab-string `body`. col A holds the type glyph (literal, or =IF for a
+    # flip); the row's color CF keys on $A; idem/inert flips are detected with
+    # the SAME helpers the legacy path uses, so resolved colors are identical.
+    body_letter = get_column_letter(body_col)
+    type_letter = get_column_letter(type_col)
+    notes_letter = get_column_letter(notes_col)
+
+    def _resolve_struct_text(text):
+        if not isinstance(text, str):
+            return text
+        t = resolve_reg_cell_placeholders(text, register_rows)
+        t = t.replace("{{ARGC_COL}}", argc_col_letter)
+        t = t.replace("{{COLA}}", f"${type_letter}{row}")
+        return t
+
+    def _emit_structured_row(rec, is_header, signature, addr_label, heap_ctx, cs_ctx,
+                             step_cell):
+        nonlocal row
+        rtype = rec["type"]
+        base_glyph = rec.get("glyph") or TYPE_LABEL[rtype]
+        desc = _resolve_struct_text(rec.get("desc", ""))
+        value = _resolve_struct_text(rec.get("value", ""))
+        link = _resolve_struct_text(rec.get("link", ""))
+        paste = [_resolve_struct_text(p) for p in (rec.get("paste") or [])]
+        if rtype == "skip" and paste:
+            # A skip carries NO primary link (taxonomy), but MAY carry helper
+            # cells (e.g. a group header's {{SELECT_VALUES}} shortcut). The Link
+            # column (links_col+0) must stay EMPTY and the helpers start one
+            # column to the right, so the worker sees no link and hide_debug
+            # blanks the helpers. resolve_paste_placeholders already auto-prepends
+            # an empty Link cell when {{SELECT_VALUES}} is present (the shortcut
+            # has to sit one column left of the range it selects), so only add
+            # the empty cell here when no such token does it for us — otherwise
+            # we'd double-prepend and leave a stray empty column.
+            raw_paste = paste if "{{SELECT_VALUES}}" in paste else ["", *paste]
+        else:
+            raw_paste = ([link] if link else []) + paste
+
+        cola = base_glyph          # literal glyph (static)
+        flip_glyph = None
+        idem_for_links = None
+
+        declared_cola = rec.get("col_a")
+        if isinstance(declared_cola, str) and declared_cola.startswith("="):
+            # Renderer declared the flip (e.g. conditional jump); desc/link key
+            # off {{COLA}} which _resolve_struct_text already rewrote to $A.
+            cola = _resolve_struct_text(declared_cola)
+            flip_glyph = rec.get("flip_glyph")
+        else:
+            # Inert ("leave blank") wins over idem. A `proc_id (leave blank — …)`
+            # step also matches idem_skip_for_row's clear-cell shape (its
+            # `_CLEAR_CELL_RE` includes "leave blank —"), but its steady state is
+            # a purple SKIP that flips RED when the cell is wrongly filled — the
+            # inverse of idem's blue-SET→purple-SKIP. The legacy path resolved
+            # this by letting `is_inert_step` override the fill unconditionally,
+            # so check it first here too.
+            inert = is_inert_step(desc, value)
+            inert_target = inert_target_cell(raw_paste) if inert else None
+            idem = None if (inert and inert_target) else idem_skip_for_row(
+                desc, raw_paste, register_rows, value_col, row,
+                heap_ctx=heap_ctx, cs_ctx=cs_ctx,
+            )
+            if idem:
+                cond, flipped_desc = idem
+                flip_glyph = "• SKIP"
+                cola = f'=IF({cond}, "• SKIP", "{base_glyph}")'
+                # key the flipped description off the Type column (condition
+                # evaluated once)
+                desc = flipped_desc.replace(
+                    f"=IF({cond},", f'=IF(${type_letter}{row}="• SKIP",', 1)
+                idem_for_links = (cond, len(raw_paste))
+            elif inert and inert_target:
+                base_glyph = "• SKIP"
+                flip_glyph = "✕ DEL"
+                cola = f'=IF({inert_target}<>"", "✕ DEL", "• SKIP")'
+                raw_paste = inert_paste_with_conditional_link(raw_paste, inert_target)
+
+        base_fill = TYPE_FILLS.get(base_glyph, GREY)
+        value2, paste2 = move_value_link_to_links_column(value, raw_paste)
+
+        # Column 1 = the step NUMBER on a header row, "↳" on a sub-row. The
+        # type glyph (cola) lives in its own Type column (type_col) between
+        # Description and Value. The whole action band (col 1 + body + type +
+        # value + notes) shares the base fill so it reads as one color.
+        style_cell(ws, row, 1, step_cell, font=SMALL_FONT, fill=base_fill,
+                   border=THIN_BORDER, alignment=CENTER)
+        style_cell(ws, row, 2, addr_label, font=ADDR_FONT, fill=GREY,
+                   border=THIN_BORDER, alignment=CENTER)
+        if show_raw_ops:
+            style_cell(ws, row, 3, "" if (hide_debug or not is_header) else signature,
+                       font=OP_FONT, fill=GREY, border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, body_col, desc, font=NORMAL_FONT, fill=base_fill,
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, type_col, cola, font=SMALL_FONT, fill=base_fill,
+                   border=THIN_BORDER, alignment=CENTER)
+        style_cell(ws, row, value_col, step_value_cell(value2),
+                   font=NORMAL_FONT, fill=base_fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, notes_col, "", font=NORMAL_FONT, fill=base_fill,
+                   border=THIN_BORDER, alignment=CENTER)
+        style_cell(ws, row, spacer_col, "", fill=BLACK_FILL, border=THIN_BORDER)
+        if is_header:
+            argc = extract_argc_from_signature(signature)
+            if argc is not None:
+                ws.cell(row=row, column=argc_col, value=argc)
+        paste2 = resolve_paste_placeholders(ws.parent, ws, row, paste2, links_col, register_rows)
+        # A row whose STEADY state is a purple skip but that flips to a JUMP
+        # (the frame-entry / post-return "resume?" row) carries a real navigation
+        # link in its flipped state. In the steady (purple) state that link cell
+        # must read as part of the purple row, NOT a generic gray paste cell —
+        # otherwise it looks clickable before the row is even active. Paint the
+        # primary link (i==0) purple to match the body; the flip CF below repaints
+        # it yellow exactly when the row flips to JUMP. (Inert SKIP→DEL rows are
+        # excluded: their link is gated blank-until-filled, gray like baseline.)
+        steady_skip_link = base_glyph == "• SKIP" and flip_glyph == "➜ JUMP"
+        for i, paste_val in enumerate(paste2):
+            cell_val = "" if (hide_debug and i >= 1) else paste_safe(paste_val)
+            if cell_val and steady_skip_link and i == 0:
+                link_fill = OP_NAV_FILL
+            elif cell_val:
+                link_fill = GREY
+            else:
+                link_fill = None
+            style_cell(ws, row, links_col + i, cell_val, font=NORMAL_FONT,
+                       fill=link_fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+
+        if flip_glyph:
+            flip_fill = TYPE_FILLS[flip_glyph]
+            flip_cond = f'${type_letter}{row}="{flip_glyph}"'
+            ws.conditional_formatting.add(
+                f"A{row} {body_letter}{row}:{notes_letter}{row}",
+                FormulaRule(formula=[flip_cond], fill=flip_fill, stopIfTrue=True),
+            )
+            # When the flip makes the row MORE actionable (e.g. a SKIP→JUMP
+            # like the frame-entry "resume?" row), the link affordance must
+            # surface yellow too — the link cell sits past the notes column,
+            # outside the block CF above. (A SKIP flip is the inverse: the
+            # row goes inert and its link is blanked by hide_links_when_skipped,
+            # so it needs no extra fill.)
+            if flip_glyph != "• SKIP" and paste2:
+                flip_links_letter = get_column_letter(links_col)
+                flip_links_end = get_column_letter(links_col + len(paste2) - 1)
+                ws.conditional_formatting.add(
+                    f"{flip_links_letter}{row}:{flip_links_end}{row}",
+                    FormulaRule(formula=[flip_cond], fill=flip_fill, stopIfTrue=True),
+                )
+        if idem_for_links is not None:
+            idem_link_rows.append((row, idem_for_links[0], idem_for_links[1]))
+        ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(desc, body_col_chars) * 16 + 4)
+        row += 1
+
+    def emit_structured(s):
+        records = s["substeps"]
         step_header_rows.append({"num": s["num"], "row": row})
-
         is_entry = s["num"] == 0
         is_synthetic = bool(s.get("synthetic"))
-        step_label = str(s["num"])
         if hide_debug or is_entry or is_synthetic or s.get("addr") is None:
             addr_label = ""
         else:
             addr_label = f"{s['addr']:03d}"
+        # heap_group_ctx / callstack_newrow_ctx re-`split_substep` each sub-line
+        # to recover the `{{NAV_HEAP_LAST_B:…}}` / column-field paste tokens that
+        # anchor the heap/new-frame idem groups. Those tokens live in link/paste,
+        # NOT desc, so reconstruct the legacy `desc \t value \t link \t paste…`
+        # shape per record (link + paste kept RAW — HEAP_LAST_RE / _CS_NEWROW_RE
+        # match the unresolved tokens). Passing desc-only strings here silently
+        # emptied every group → heap/active-row sets never flipped to skip.
+        def _ctx_line(r):
+            link = r.get("link", "")
+            paste = r.get("paste") or []
+            parts = [_resolve_struct_text(r.get("desc", "")),
+                     _resolve_struct_text(r.get("value", "")),
+                     *([link] if link else []),
+                     *paste]
+            return "\t".join(p if isinstance(p, str) else "" for p in parts)
+        sub_lines = [_ctx_line(r) for r in records[1:]]
+        heap_ctx_by_idx = heap_group_ctx(sub_lines, row + 1, value_col)
+        cs_ctx_by_idx = callstack_newrow_ctx(sub_lines, row + 1, value_col)
+        step_label = str(s["num"])
+        for ri, rec in enumerate(records):
+            _emit_structured_row(
+                rec, ri == 0, s.get("signature"),
+                addr_label if ri == 0 else "",
+                heap_ctx_by_idx.get(ri - 1) if ri > 0 else None,
+                cs_ctx_by_idx.get(ri - 1) if ri > 0 else None,
+                step_label if ri == 0 else "↳",
+            )
 
-        header_desc, header_value, header_paste = split_substep(header_line)
-        raw_header_paste = list(header_paste)
-        header_value, header_paste = move_value_link_to_links_column(header_value, header_paste)
-        header_op_fill = classify_op_fill(header_desc)
-        header_idem = idem_skip_for_row(header_desc, raw_header_paste, register_rows, value_col, row)
-        header_body = header_idem[1] if header_idem else header_desc
-        style_cell(
-            ws, row, 1, step_label,
-            font=SMALL_FONT, fill=header_op_fill or GREY, border=THIN_BORDER, alignment=CENTER,
-        )
-        style_cell(
-            ws, row, 2, addr_label,
-            font=ADDR_FONT, fill=GREY, border=THIN_BORDER, alignment=CENTER,
-        )
-        if show_raw_ops:
-            style_cell(
-                ws, row, 3, "" if hide_debug else s["signature"],
-                font=OP_FONT, fill=GREY, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
-            )
-        style_cell(
-            ws, row, body_col, header_body,
-            font=NORMAL_FONT, fill=header_op_fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
-        )
-        style_cell(
-            ws, row, value_col, step_value_cell(header_value),
-            font=NORMAL_FONT, fill=header_op_fill or (GREY if header_value else None),
-            border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
-        )
-        style_cell(ws, row, notes_col, "",
-                   font=NORMAL_FONT, fill=header_op_fill,
-                   border=THIN_BORDER, alignment=CENTER)
-        style_cell(ws, row, spacer_col, "", fill=BLACK_FILL, border=THIN_BORDER)
-        argc = extract_argc_from_signature(s.get("signature"))
-        if argc is not None:
-            ws.cell(row=row, column=argc_col, value=argc)
-        header_paste = resolve_paste_placeholders(ws.parent, ws, row, header_paste, links_col, register_rows)
-        for i, paste_val in enumerate(header_paste):
-            # i == 0 is the link column (nav / select-values button) — always
-            # kept. i >= 1 are the helper columns; blank them under hide_debug.
-            cell_val = "" if (hide_debug and i >= 1) else paste_val
-            style_cell(
-                ws, row, links_col + i, cell_val,
-                font=NORMAL_FONT, fill=GREY if cell_val else None,
-                border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
-            )
-        if header_idem:
-            apply_idem_skip_cf(ws, row, body_col, notes_col, header_idem[0])
-            idem_link_rows.append((row, header_idem[0], len(header_paste)))
-        ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(header_desc, body_col_chars) * 16 + 4)
-        row += 1
-
-        heap_ctx_by_idx = heap_group_ctx(sub_lines, row, value_col)
-        cs_ctx_by_idx = callstack_newrow_ctx(sub_lines, row, value_col)
-        for idx, sub in enumerate(sub_lines):
-            sub_desc, sub_value, sub_paste = split_substep(sub)
-            raw_sub_paste = list(sub_paste)
-            sub_value, sub_paste = move_value_link_to_links_column(sub_value, sub_paste)
-            # First sub-row of the frame-entry step (num=0) is the "resume?"
-            # row — purple by default, CF flips it to yellow when the active
-            # frame parked here. The text reads "Skip to step N" on the
-            # yellow branch, which would normally trip classify_op_fill into
-            # OP_JUMP_FILL — override that here so the steady state stays
-            # purple.
-            is_resume_substep = (s.get("num") == 0 and idx == 0)
-            sub_op_fill = OP_NAV_FILL if is_resume_substep else classify_op_fill(sub_desc)
-            sub_inert = is_inert_step(sub_desc, sub_value)
-            inert_target = inert_target_cell(raw_sub_paste) if sub_inert else None
-            sub_idem = idem_skip_for_row(
-                sub_desc, raw_sub_paste, register_rows, value_col, row,
-                heap_ctx=heap_ctx_by_idx.get(idx),
-                cs_ctx=cs_ctx_by_idx.get(idx),
-            )
-            sub_body = sub_idem[1] if sub_idem else sub_desc
-            style_cell(ws, row, 1, "↳", font=SMALL_FONT, fill=sub_op_fill or GREY,
-                       border=THIN_BORDER, alignment=CENTER)
-            style_cell(ws, row, 2, "", font=ADDR_FONT, fill=GREY,
-                       border=THIN_BORDER, alignment=CENTER)
-            if show_raw_ops:
-                style_cell(ws, row, 3, "", font=OP_FONT, fill=GREY,
-                           border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-            # Inert "leave blank" steps: purple (OP_NAV_FILL / skip) as the
-            # default fill — it reads as "you can skip this, the cell is
-            # already empty as required". Value column gets the standard
-            # `"x"` marker so the user (and the executor) have something to
-            # stamp into Notes; the link is dropped in the steady state
-            # below so they can't accidentally paste the `"x"` into the
-            # target cell. A CF rule further down flips the row red when
-            # the target turns out non-empty (the user accidentally set it)
-            # so they're prompted to clean it up.
-            sub_body_fill = OP_NAV_FILL if sub_inert else sub_op_fill
-            style_cell(
-                ws, row, body_col, sub_body,
-                font=NORMAL_FONT, fill=sub_body_fill, border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
-            )
-            value_cell_text = step_value_cell(sub_value)
-            value_cell_fill = OP_NAV_FILL if sub_inert else (sub_op_fill or (GREY if sub_value else None))
-            style_cell(
-                ws, row, value_col, value_cell_text,
-                font=NORMAL_FONT, fill=value_cell_fill,
-                border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
-            )
-            style_cell(ws, row, notes_col, "",
-                       font=NORMAL_FONT, fill=OP_NAV_FILL if sub_inert else sub_op_fill,
-                       border=THIN_BORDER, alignment=CENTER)
-            style_cell(ws, row, spacer_col, "", fill=BLACK_FILL, border=THIN_BORDER)
-            # Inert steps drop their navigation link in the steady state —
-            # the cell is already empty, nothing to navigate to. But if the
-            # CF flips the row red (because the user set the target), the
-            # link to that cell becomes useful so they can jump and delete.
-            # Solved by always rendering the link cell but using IF() to
-            # blank it when the target is empty.
-            sub_paste_to_render = (
-                inert_paste_with_conditional_link(sub_paste, inert_target)
-                if sub_inert and inert_target else
-                ([] if sub_inert else sub_paste)
-            )
-            sub_paste_to_render = resolve_paste_placeholders(ws.parent, ws, row, sub_paste_to_render, links_col, register_rows)
-            for i, paste_val in enumerate(sub_paste_to_render):
-                cell_val = "" if (hide_debug and i >= 1) else paste_val
-                # Resume sub-row's link cell is purple-by-default, matching
-                # the rest of the row: in the steady ("Continue to step 1")
-                # state it's a skip with an empty link, so it must not read
-                # as a jump affordance. The CF rule below flips it to yellow
-                # (OP_JUMP_FILL) — and the formula reveals its HYPERLINK —
-                # only when this frame actually parked here.
-                if is_resume_substep and i == 0:
-                    link_fill = OP_NAV_FILL
-                else:
-                    link_fill = GREY if cell_val else None
-                style_cell(
-                    ws, row, links_col + i, cell_val,
-                    font=NORMAL_FONT, fill=link_fill,
-                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT,
-                )
-            # CF: when the inert-step target cell is non-empty (user
-            # accidentally set it), tint the whole row red so they know to
-            # clean it up. Cell-references via INDIRECT keep this immune
-            # to row shifts.
-            if sub_inert and inert_target:
-                non_empty_cond = f'{inert_target}<>""'
-                ws.conditional_formatting.add(
-                    f"A{row}:{get_column_letter(notes_col)}{row}",
-                    FormulaRule(formula=[non_empty_cond],
-                                fill=OP_DELETE_FILL, stopIfTrue=True),
-                )
-
-            # CF: the frame-entry "resume?" sub-row flips purple → yellow
-            # when this sheet IS the active frame's irep AND that frame has
-            # a `parked_at_step`. We force purple-default above (so the
-            # row reads as a non-action in the steady state); CF paints
-            # the body+value+notes block AND the link cell yellow when
-            # the active branch fires, so the human/executor treats it
-            # the same as any other yellow JUMP row.
-            if is_resume_substep:
-                ws.conditional_formatting.add(
-                    f"A{row}:{get_column_letter(notes_col)}{row}",
-                    FormulaRule(formula=[resume_cf_formula],
-                                fill=OP_JUMP_FILL, stopIfTrue=True),
-                )
-                ws.conditional_formatting.add(
-                    f"{get_column_letter(links_col)}{row}",
-                    FormulaRule(formula=[resume_cf_formula],
-                                fill=OP_JUMP_FILL, stopIfTrue=True),
-                )
-            if sub_idem:
-                apply_idem_skip_cf(ws, row, body_col, notes_col, sub_idem[0])
-                idem_link_rows.append((row, sub_idem[0], len(sub_paste)))
-            ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(sub_desc, body_col_chars) * 16 + 4)
-            row += 1
+    # Every step (the frame-entry step, each opcode, and the synthetic
+    # post-return RESUME) now ships renderer-declared `substeps`; there is
+    # no legacy tab-string `body` path left. col A carries the type glyph
+    # (literal or =IF flip); the row's color CF keys on it.
+    all_steps = [entry_step] + list(frame["steps"])
+    for s in all_steps:
+        emit_structured(s)
 
     resolve_step_link_placeholders(ws, value_col, links_col, steps_first_row, row,
                                    step_header_rows, notes_col=notes_col)
