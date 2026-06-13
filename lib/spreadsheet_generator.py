@@ -71,18 +71,19 @@ BACK_BUTTON_FILL = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_ty
 VIDEO_CTA_FONT = Font(name="Arial", bold=True, size=16, color="B71C1C", underline="single")
 VIDEO_CTA_FILL = PatternFill(start_color="FFE0B2", end_color="FFE0B2", fill_type="solid")
 
-# Placeholder YouTube tutorials surfaced on the Overview sheet (and the HIT).
-# There are no real videos yet — swap these URLs when they exist. The Overview
+# YouTube tutorials surfaced on the Overview sheet (and the HIT). The Overview
 # reads every link from here so the operator-facing page has a single edit
 # point: one intro/overview video (it also covers recovery, and the HIT links
-# the same one), plus one short refresher clip per step color.
+# the same one), one short refresher clip per step color, and one for the Prep
+# sheet.
 TUTORIAL_LINKS = {
-    "intro": "https://www.youtube.com/watch?v=REPLACE_INTRO",
-    "blue": "https://www.youtube.com/watch?v=REPLACE_BLUE_SET",
-    "red": "https://www.youtube.com/watch?v=REPLACE_RED_DELETE",
-    "green": "https://www.youtube.com/watch?v=REPLACE_GREEN_SYNC",
-    "yellow": "https://www.youtube.com/watch?v=REPLACE_YELLOW_JUMP",
-    "purple": "https://www.youtube.com/watch?v=REPLACE_PURPLE_SKIP",
+    "intro": "https://youtu.be/-n2rLpR995M",
+    "blue": "https://youtu.be/noF8eKXNUVA",
+    "red": "https://youtu.be/F-WZ36H9a-U",
+    "green": "https://youtu.be/0hD6uJjWZS8",
+    "yellow": "https://youtu.be/lfGii5bLt4k",
+    "purple": "https://youtu.be/0ePlmFqvBaU",
+    "prep": "https://youtu.be/YtYS22rjlfg",
 }
 STEP_JUMP_LINK_FONT = Font(name="Arial", bold=True, size=11, color="7F3F00", underline="single")
 ADDR_FONT = Font(name="Courier New", size=9, color="666666")
@@ -2748,7 +2749,9 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
          "1. Click the step's link — it selects the gray cells.\n"
          "2. Copy them (Ctrl+C).\n"
          "3. Paste into the yellow cells beside them, by values only (Ctrl+Shift+V).\n"
-         "4. Check that “In sync” turned green.",
+         "4. Check that the cells stayed yellow — if one lost its color you "
+         "pasted wrong: press Ctrl+Z and redo with values only.\n"
+         "5. Check that “In sync” turned green.",
          TUTORIAL_LINKS["green"]),
         (OP_NAV_FILL, "🟪  Purple — Skip",
          "Nothing to do — pasting the note was the whole step.",
@@ -3036,6 +3039,16 @@ def build_prep_sheet(wb, taken_names):
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
     ws.row_dimensions[row].height = 44
+    row += 1
+    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=4)
+    style_cell(
+        ws, row, 1,
+        f'=HYPERLINK("{TUTORIAL_LINKS["prep"]}", '
+        '"▶  Watch this first — how to prep a sheet")',
+        font=VIDEO_CTA_FONT, fill=VIDEO_CTA_FILL,
+        border=THIN_BORDER, alignment=CENTER,
+    )
+    ws.row_dimensions[row].height = 38
     row += 1
     write_table_header(ws, row, ["Step", "Value", "Note", "Link"])
     row += 1

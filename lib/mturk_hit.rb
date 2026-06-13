@@ -2,10 +2,9 @@ module HumanRuby
   module MTurkHit
     NS = "http://mechanicalturk.amazonaws.com/AWSMechanicalTurkDataSchemas/2011-11-11/HTMLQuestion.xsd"
 
-    # Placeholder for the instruction video — swap for the real YouTube link
-    # before posting. Must match the workbook Overview's intro clip
+    # Instruction video. Must match the workbook Overview's intro clip
     # (TUTORIAL_LINKS["intro"] in lib/spreadsheet_generator.py).
-    VIDEO_URL = "https://www.youtube.com/watch?v=REPLACE_INTRO".freeze
+    VIDEO_URL = "https://youtu.be/-n2rLpR995M".freeze
 
     # Placeholder for the short before-you-accept demo clip — swap for the real
     # YouTube link before posting.
