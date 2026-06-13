@@ -77,12 +77,12 @@ VIDEO_CTA_FILL = PatternFill(start_color="FFE0B2", end_color="FFE0B2", fill_type
 # the same one), one short refresher clip per step color, and one for the Prep
 # sheet.
 TUTORIAL_LINKS = {
-    "intro": "https://youtu.be/-n2rLpR995M",
+    "intro": "https://youtu.be/os0vCXNv7fE",
     "blue": "https://youtu.be/noF8eKXNUVA",
     "red": "https://youtu.be/F-WZ36H9a-U",
     "green": "https://youtu.be/0hD6uJjWZS8",
     "yellow": "https://youtu.be/lfGii5bLt4k",
-    "purple": "https://youtu.be/0ePlmFqvBaU",
+    "purple": "https://youtu.be/mg37doCMHVw",
     "prep": "https://youtu.be/YtYS22rjlfg",
 }
 STEP_JUMP_LINK_FONT = Font(name="Arial", bold=True, size=11, color="7F3F00", underline="single")
