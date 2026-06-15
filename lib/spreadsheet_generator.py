@@ -6,6 +6,7 @@ import os
 import re
 
 from openpyxl import Workbook
+from openpyxl.drawing.image import Image as XLImage
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.utils import get_column_letter
@@ -2818,6 +2819,26 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
     style_cell(ws, row, 1, done_note, font=NORMAL_FONT, alignment=WRAP_TOP_LEFT)
     ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(done_note, 116) * 16 + 4)
     row += 2
+
+    # --- The loop at a glance (flowchart) ---------------------------------
+    # A single picture of the whole operator loop with the per-color sub-steps,
+    # so everything written above also lives as one diagram at the bottom of
+    # the page. PNG (Excel/Sheets don't render SVG); source SVG lives beside it
+    # in assets/ for regeneration.
+    loop_png = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "..", "assets", "operator_loop.png")
+    if os.path.exists(loop_png):
+        style_cell(ws, row, 1, "The loop at a glance", font=SECTION_FONT)
+        row += 1
+        img = XLImage(loop_png)
+        target_w = 900
+        img.height = round(target_w * img.height / img.width)
+        img.width = target_w
+        ws.add_image(img, f"A{row}")
+        # Reserve vertical room so the image doesn't overlap the dev section.
+        for r in range(row, row + round(img.height / 18) + 1):
+            ws.row_dimensions[r].height = 18
+        row += round(img.height / 18) + 2
 
     # --- Under the hood (dev only) ----------------------------------------
     # The VM-internals tour and the detected-features dump are debugging aids,

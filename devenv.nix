@@ -22,7 +22,7 @@
     libxslt
     libffi
     docker
-    (python3.withPackages (ps: with ps; [ openpyxl ]))
+    (python3.withPackages (ps: with ps; [ openpyxl pillow ]))
   ];
 
   languages.ruby.enable = true;
