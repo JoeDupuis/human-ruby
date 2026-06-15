@@ -4,7 +4,7 @@ module HumanRuby
 
     # Instruction video. Must match the workbook Overview's intro clip
     # (TUTORIAL_LINKS["intro"] in lib/spreadsheet_generator.py).
-    VIDEO_URL = "https://youtu.be/os0vCXNv7fE".freeze
+    VIDEO_URL = "https://youtu.be/vMDA1DtM6GY".freeze
 
     # Placeholder for the short before-you-accept demo clip — swap for the real
     # YouTube link before posting.
