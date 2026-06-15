@@ -2683,6 +2683,12 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
     row += 2
 
     # --- Instructions: the loop -------------------------------------------
+    # Resolved once here so the "see the diagram" pointer below and the actual
+    # embed at the bottom of the sheet agree on whether the asset is present.
+    loop_png = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "..", "assets", "operator_loop.png")
+    has_loop_png = os.path.exists(loop_png)
+
     style_cell(ws, row, 1, "Instructions — repeat for every step", font=SECTION_FONT)
     row += 1
     loop_steps = [
@@ -2704,7 +2710,18 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
     ws.row_dimensions[row].height = 22
-    row += 2
+    row += 1
+    if has_loop_png:
+        merge3(row)
+        style_cell(
+            ws, row, 1,
+            "Prefer a picture? Scroll to the bottom of this page for “The loop "
+            "at a glance” — the whole loop and all 5 step types in one diagram.",
+            font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
+        )
+        ws.row_dimensions[row].height = 22
+        row += 1
+    row += 1
 
     # --- Start / Continue button ------------------------------------------
     # Two-way: program over → Done; otherwise resume the active frame — same
@@ -2825,9 +2842,7 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
     # so everything written above also lives as one diagram at the bottom of
     # the page. PNG (Excel/Sheets don't render SVG); source SVG lives beside it
     # in assets/ for regeneration.
-    loop_png = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            "..", "assets", "operator_loop.png")
-    if os.path.exists(loop_png):
+    if has_loop_png:
         style_cell(ws, row, 1, "The loop at a glance", font=SECTION_FONT)
         row += 1
         img = XLImage(loop_png)
