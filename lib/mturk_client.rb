@@ -3,6 +3,8 @@ require "json"
 
 module HumanRuby
   class MTurkClient
+    class RequestRejected < StandardError; end
+
     SANDBOX_ENDPOINT = "https://mturk-requester-sandbox.us-east-1.amazonaws.com"
     PRODUCTION_ENDPOINT = "https://mturk-requester.us-east-1.amazonaws.com"
     WORKER_SANDBOX_URL = "https://workersandbox.mturk.com"
@@ -80,6 +82,19 @@ module HumanRuby
       @client = client || build_client
     end
 
+    # Cheap authorization check (GetAccountBalance) so a bad profile / unlinked
+    # requester account fails in ~2s instead of after the multi-minute measure.
+    def preflight!
+      balance
+      true
+    rescue StandardError => e
+      raise unless mturk_service_error?(e)
+
+      raise RequestRejected,
+            "MTurk preflight failed (#{e.message.strip}). Check --aws-profile and that the account is a " \
+            "registered MTurk #{@sandbox ? 'Sandbox ' : ''}Requester."
+    end
+
     def create_hit(question:, title:, description:, reward:, assignment_duration:, lifetime:,
                    keywords: "human-ruby", auto_approval: 86_400)
       resp = @client.create_hit(
@@ -94,6 +109,13 @@ module HumanRuby
         keywords: keywords
       )
       CreatedHit.new(hit_id: resp.hit.hit_id, hit_type_id: resp.hit.hit_type_id)
+    rescue StandardError => e
+      raise unless mturk_service_error?(e)
+
+      raise RequestRejected,
+            "MTurk rejected the HIT (#{e.message.strip}). Reward attempted: $#{reward}. " \
+            "Unapproved/sandbox requester accounts cap the per-HIT reward — if that's more than a few dollars, " \
+            "lower --hourly-rate (or --steps) for testing, or get your requester account approved."
     end
 
     def worker_preview_url(hit_type_id)
@@ -135,6 +157,10 @@ module HumanRuby
     end
 
     private
+
+    def mturk_service_error?(error)
+      defined?(Aws::MTurk::Errors::ServiceError) && error.is_a?(Aws::MTurk::Errors::ServiceError)
+    end
 
     def build_client
       require "aws-sdk-mturk"

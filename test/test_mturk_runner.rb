@@ -3,6 +3,7 @@ require "stringio"
 
 $LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
 require "segment_runner"
+require "step_counter"
 
 class TestMTurkRunner < Minitest::Test
   class FakePlatform
@@ -16,7 +17,7 @@ class TestMTurkRunner < Minitest::Test
       @segment = 0
     end
 
-    def post(dispatch_id:, seed_path: nil)
+    def post(dispatch_id:, seed_path: nil, reward: nil, estimated_minutes: nil)
       @segment += 1
       @log << [:post, dispatch_id, seed_path]
       { dispatch_id: dispatch_id, segment: @segment }
@@ -88,7 +89,7 @@ class TestMTurkRunner < Minitest::Test
       @map = {}
     end
 
-    def post(dispatch_id:, seed_path: nil)
+    def post(dispatch_id:, seed_path: nil, reward: nil, estimated_minutes: nil)
       @log << [:post, dispatch_id, seed_path]
       @map[dispatch_id] = @results.shift
       { dispatch_id: dispatch_id }
@@ -149,6 +150,16 @@ class TestMTurkRunner < Minitest::Test
     runner = build([ok("exit_code" => "7", "stdout" => [], "done" => true)])
     assert_equal 7, runner.run
     assert_equal 1, @platform.log.count { |e| e.first == :post }, "single segment"
+  end
+
+  def test_auto_measure_first_segment_uses_the_canonical_workbook_not_nil
+    measured = []
+    counter = HumanRuby::ExecutorStepCounter.new(out: nil, runner: ->(seed) { measured << seed; 5 })
+    runner = build([ok("exit_code" => "0", "stdout" => [], "done" => true)],
+                   counter: counter, canonical_seed: "canonical.xlsx")
+    assert_equal 0, runner.run
+    assert_equal ["canonical.xlsx"], measured,
+                 "segment 1 must measure the generated workbook; a nil seed would raise MeasureError and abort the run"
   end
 
   def test_each_segment_gets_a_distinct_dispatch_id

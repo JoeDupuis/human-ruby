@@ -15,10 +15,10 @@ module HumanRuby
                    out: $stdout, err: $stderr, stdin: $stdin, verbose: false,
                    max_segments: 100, read_retries: 3,
                    reader: nil, pause: nil, sleeper: nil, poll_interval: 5,
-                   trace: nil, policy: nil, ledger: nil, estimator: nil,
-                   max_attempts: 3, max_fails: 3, hit_timeout: SegmentPolicy::DEFAULT_TIMEOUT,
+                   trace: nil, policy: nil, ledger: nil, pricing: nil, counter: nil,
+                   max_attempts: 3, max_fails: 3, hit_timeout: nil,
                    reward: 0.0, resume: nil, source_id: nil, checkpoint: nil,
-                   segment_frames: 0)
+                   segment_frames: 0, canonical_seed: nil)
       @platform = platform
       @out = out
       @err = err
@@ -27,6 +27,7 @@ module HumanRuby
       @max_segments = max_segments
       @read_retries = read_retries
       @segment_frames = segment_frames.to_i
+      @canonical_seed = canonical_seed
       @reader = reader || method(:default_read_state)
       @pause = pause || PauseHandler.new
       @sleeper = sleeper || ->(secs) { sleep secs }
@@ -36,7 +37,7 @@ module HumanRuby
       @source_id = source_id
       @checkpoint = checkpoint
       @policy = policy || SegmentPolicy.new(
-        platform, ledger: ledger, estimator: estimator, trace: trace,
+        platform, ledger: ledger, pricing: pricing, counter: counter, trace: trace,
                   max_attempts: max_attempts, max_fails: max_fails, hit_timeout: hit_timeout,
                   poll_interval: poll_interval, reward: reward, sleeper: @sleeper,
                   valid: method(:reached_stop?),
@@ -93,7 +94,7 @@ module HumanRuby
     private
 
     def resume_state
-      return [0, nil, 0] unless @checkpoint
+      return [0, @canonical_seed, 0] unless @checkpoint
 
       skip_consumed_stdin(@checkpoint.stdin_consumed)
       [@checkpoint.next_segment - 1, @checkpoint.sheet_path, @checkpoint.stdin_consumed]

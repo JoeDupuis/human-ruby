@@ -193,8 +193,33 @@ class HumanRubyCLI
         @options[:max_hits] = n
       end
       opts.on("--hit-timeout SECONDS", Integer,
-              "Add a backup worker if a HIT gets no submission within SECONDS (default: 600)") do |n|
+              "Post a backup worker if a HIT gets no submission within SECONDS. " \
+              "Default: off — no backup is ever auto-posted (independent of the task-length estimate)") do |n|
         @options[:hit_timeout] = n
+      end
+      opts.on("--steps N", Integer,
+              "Price every HIT for a fixed N steps instead of auto-measuring each segment in LibreOffice") do |n|
+        @options[:steps] = n
+      end
+      opts.on("--hourly-rate DOLLARS", Float,
+              "Pay rate applied to the whole estimated task length (default: 17.00)") do |v|
+        @options[:hourly_rate] = v
+      end
+      opts.on("--time-base SECONDS", Integer,
+              "Fixed task-length estimate: intro video + reading instructions (default: 540 = 7min video + 2min reading)") do |v|
+        @options[:time_base] = v
+      end
+      opts.on("--time-per-step SECONDS", Integer,
+              "Task-length estimate added per executed step (default: 10)") do |v|
+        @options[:time_per_step] = v
+      end
+      opts.on("--assignment-duration SECONDS", Integer,
+              "Hard MTurk window before a worker's HIT expires (default: 7200 = 2h)") do |v|
+        @options[:assignment_duration] = v
+      end
+      opts.on("--max-spend DOLLARS", Float,
+              "Pause and ask before total run reward would exceed DOLLARS (default: unbounded)") do |v|
+        @options[:max_spend] = v
       end
       opts.on("--auto-max-steps N", Integer,
               "Cap the auto-executor at N ticks (default: unlimited; use for headless tests that need to bail on infinite loops)") do |n|
@@ -284,6 +309,8 @@ class HumanRubyCLI
     runner = build_mturk_runner(output_path, run_id: run_id, resume: resume)
     install_termination_trap
     runner.run
+  rescue HumanRuby::StepCounter::MeasureError, HumanRuby::MTurkClient::RequestRejected => e
+    abort "human-ruby: #{e.message}"
   end
 
   def resume_on_mturk
@@ -302,6 +329,8 @@ class HumanRubyCLI
     )
     install_termination_trap
     exit(runner.run || 0)
+  rescue HumanRuby::StepCounter::MeasureError, HumanRuby::MTurkClient::RequestRejected => e
+    abort "human-ruby: #{e.message}"
   end
 
   def install_termination_trap
@@ -311,28 +340,47 @@ class HumanRubyCLI
   end
 
   def build_mturk_runner(seed_path, run_id:, resume:, checkpoint: nil)
+    mturk = HumanRuby::MTurkClient.new(sandbox: true, profile: @options[:aws_profile])
+    mturk.preflight!
     graph = HumanRuby::GraphClient.new
     graph.authenticate!
-    mturk = HumanRuby::MTurkClient.new(sandbox: true, profile: @options[:aws_profile])
     platform = HumanRuby::MTurkPlatform.new(
       seed_path, graph: graph, mturk: mturk,
+                 assignment_duration: @options[:assignment_duration] || 7200,
                  folder: @options[:mturk_folder] || ENV["HUMAN_RUBY_MTURK_FOLDER"] || "human-ruby",
                  err: $stderr, verbose: !@options[:verbose].nil?
     )
     trace = HumanRuby::TraceStore.new(run_id, dir: trace_dir)
     warn "human-ruby: recording traces under #{trace.run_dir}" if @options[:verbose]
     ledger = HumanRuby::BudgetLedger.new(
-      max_hits: @options[:max_hits], prompt: method(:budget_prompt), out: $stderr
+      max_hits: @options[:max_hits], max_spend: @options[:max_spend],
+      prompt: method(:budget_prompt), out: $stderr
     )
     HumanRuby::SegmentRunner.new(
       platform, out: $stdout, err: $stderr, stdin: $stdin, verbose: !!@options[:verbose],
-                trace: trace, ledger: ledger, resume: resume, source_id: current_source_id,
+                trace: trace, ledger: ledger, pricing: build_pricing, counter: build_step_counter,
+                resume: resume, source_id: current_source_id,
                 checkpoint: checkpoint,
                 max_attempts: @options[:max_attempts_per_segment] || 3,
                 max_fails: @options[:max_fails] || 3,
-                hit_timeout: @options[:hit_timeout] || 600,
-                segment_frames: @options[:segment_frames] || 0
+                hit_timeout: @options[:hit_timeout],
+                segment_frames: @options[:segment_frames] || 0,
+                canonical_seed: seed_path
     )
+  end
+
+  def build_pricing
+    HumanRuby::Pricing.new(
+      hourly_rate: @options[:hourly_rate] || HumanRuby::Pricing::DEFAULT_HOURLY_RATE,
+      base_time: @options[:time_base] || HumanRuby::Pricing::DEFAULT_BASE_TIME,
+      per_step_time: @options[:time_per_step] || HumanRuby::Pricing::DEFAULT_PER_STEP_TIME
+    )
+  end
+
+  def build_step_counter
+    return HumanRuby::FixedStepCounter.new(@options[:steps]) if @options[:steps]
+
+    HumanRuby::ExecutorStepCounter.new(out: $stderr, verbose: !!@options[:verbose])
   end
 
   def guard_resume_source!(checkpoint)
@@ -357,6 +405,8 @@ class HumanRubyCLI
     require "mturk_platform"
     require "segment_runner"
     require "budget_ledger"
+    require "pricing"
+    require "step_counter"
     require "trace_store"
     require "resume_store"
   end

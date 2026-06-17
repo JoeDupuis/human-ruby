@@ -1,6 +1,7 @@
 require "fileutils"
 require "tmpdir"
 require_relative "spreadsheet_watcher"
+require_relative "executor_env"
 
 # Drives a generated workbook to completion without a human in the loop.
 #
@@ -11,13 +12,7 @@ require_relative "spreadsheet_watcher"
 # same file to stream stdout to the terminal and report the program's
 # exit code -- so `--auto` behaves like a normal `ruby` run.
 class AutoRunner
-  EXECUTOR_SCRIPT = File.expand_path("spreadsheet_executor.py", __dir__)
-  SOFFICE_CANDIDATES = [
-    "/opt/homebrew/bin/soffice",
-    "/Applications/LibreOffice.app/Contents/MacOS/soffice",
-    "/usr/bin/soffice",
-    "/usr/local/bin/soffice",
-  ].freeze
+  EXECUTOR_SCRIPT = ExecutorEnv::EXECUTOR_SCRIPT
   EXECUTOR_FLUSH_GRACE = 5
 
   def initialize(xlsx_path, out: $stdout, err: $stderr, verbose: false,
@@ -88,33 +83,13 @@ class AutoRunner
   private
 
   def find_soffice
-    SOFFICE_CANDIDATES.find { |p| File.executable?(p) } || which("soffice")
-  end
-
-  def which(name)
-    ENV["PATH"].to_s.split(File::PATH_SEPARATOR).each do |dir|
-      path = File.join(dir, name)
-      return path if File.executable?(path)
-    end
-    nil
+    ExecutorEnv.find_soffice
   end
 
   # Mirror the e2e harness's recalc-on-load profile so soffice picks up
   # every formula change without us having to script Calc directly.
   def ensure_profile
-    profile = File.join(Dir.tmpdir, "human-ruby-auto-lo-profile")
-    user_dir = File.join(profile, "user")
-    return profile if File.directory?(user_dir)
-
-    FileUtils.mkdir_p(user_dir)
-    File.write(File.join(user_dir, "registrymodifications.xcu"), <<~XCU)
-      <?xml version="1.0" encoding="UTF-8"?>
-      <oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-       <item oor:path="/org.openoffice.Office.Calc/Formula/Load"><prop oor:name="OOXMLRecalcMode" oor:op="fuse"><value>0</value></prop></item>
-       <item oor:path="/org.openoffice.Office.Calc/Formula/Load"><prop oor:name="ODFRecalcMode" oor:op="fuse"><value>0</value></prop></item>
-      </oor:items>
-    XCU
-    profile
+    ExecutorEnv.ensure_profile("human-ruby-auto-lo-profile")
   end
 
   def spawn_executor(soffice, profile, workdir)

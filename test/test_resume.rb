@@ -19,7 +19,7 @@ class TestResume < Minitest::Test
       @segment = 0
     end
 
-    def post(dispatch_id:, seed_path: nil)
+    def post(dispatch_id:, seed_path: nil, reward: nil, estimated_minutes: nil)
       @segment += 1
       sheet = File.join(@sheet_dir, "filled-#{@segment}.xlsx")
       File.binwrite(sheet, "PK seg #{@segment}")
