@@ -43,11 +43,11 @@ module HumanRuby
       @dispatches = {}
     end
 
-    def post(dispatch_id:, seed_path: nil)
+    def post(dispatch_id:, seed_path: nil, reward: nil, estimated_minutes: nil)
       copy = @graph.provision_copy(seed_path || @xlsx_path, folder: @folder)
       store = OneDriveStore.new(@graph, copy[:item_id])
       baseline = safe_content_tag(copy[:item_id])
-      hit = post_hit(copy[:url])
+      hit = post_hit(copy[:url], reward: reward || @reward, estimated_minutes: estimated_minutes || @estimated_minutes)
       dispatch = Dispatch.new(
         dispatch_id: dispatch_id, item_id: copy[:item_id], store: store,
         hit_id: hit.hit_id, permission_id: copy[:permission_id], baseline: baseline
@@ -94,12 +94,12 @@ module HumanRuby
 
     private
 
-    def post_hit(url)
+    def post_hit(url, reward:, estimated_minutes:)
       question = MTurkHit.question(edit_url: url, title: @title, video_url: @video_url,
-                                   demo_url: @demo_url, estimated_minutes: @estimated_minutes)
+                                   demo_url: @demo_url, estimated_minutes: estimated_minutes)
       @mturk.create_hit(
         question: question, title: @title, description: @description,
-        reward: @reward, assignment_duration: @assignment_duration, lifetime: @lifetime
+        reward: reward, assignment_duration: @assignment_duration, lifetime: @lifetime
       )
     end
 

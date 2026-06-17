@@ -32,7 +32,7 @@ class TestSegmentRunnerPolicy < Minitest::Test
       @poll_counts = Hash.new(0)
     end
 
-    def post(dispatch_id:, seed_path: nil)
+    def post(dispatch_id:, seed_path: nil, reward: nil, estimated_minutes: nil)
       @log << [:post, dispatch_id]
       script = @scripts.shift || ->(_p, _id) { nil }
       @dispatches[dispatch_id] = script
@@ -98,6 +98,28 @@ class TestSegmentRunnerPolicy < Minitest::Test
     assert_equal :done, res.outcome
     assert_equal 1, platform.posts, "a clean first submission never posts a backup"
     assert_equal 1, platform.log.count { |e| e.first == :settle }, "the winning HIT is settled (paid)"
+  end
+
+  def test_no_backup_is_ever_posted_when_no_timeout_is_set
+    platform = FakePlatform.new([submits(outcome: :done, worker: "W1", after: 6)])
+    clock = FakeClock.new
+    policy = build_policy(platform, clock, hit_timeout: nil)
+
+    res = policy.acquire(segment: 1)
+    assert_equal :done, res.outcome
+    assert_equal 1, platform.posts, "with no hit-timeout, even a slow worker never triggers a backup HIT"
+    assert clock.now >= 25, "the poll loop still paces itself while waiting (no busy-spin)"
+  end
+
+  def test_backup_timeout_is_independent_of_step_count
+    counter = Object.new
+    counter.define_singleton_method(:count) { |_seed| 1000 }
+    platform = FakePlatform.new([submits(outcome: :done, worker: "W1", after: 6)])
+    clock = FakeClock.new
+    policy = build_policy(platform, clock, hit_timeout: nil, counter: counter)
+
+    policy.acquire(segment: 1, seed_path: "seed.xlsx")
+    assert_equal 1, platform.posts, "a 1000-step estimate must NOT shorten/define the backup timeout"
   end
 
   def test_timeout_adds_a_backup_without_cancelling_the_original

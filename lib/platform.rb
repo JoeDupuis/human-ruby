@@ -6,7 +6,7 @@ module HumanRuby
   )
 
   module Platform
-    def post(dispatch_id:, seed_path: nil)
+    def post(dispatch_id:, seed_path: nil, reward: nil, estimated_minutes: nil)
       raise NotImplementedError, "#{self.class}#post"
     end
 
