@@ -2719,11 +2719,11 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
     style_cell(ws, row, 1, "Instructions — repeat for every step", font=SECTION_FONT)
     row += 1
     loop_steps = [
-        "1.  Click the “Next step” link. It automatically selects a cell — this is the value cell.",
+        "1.  Hold Ctrl and click the “Next step” link (Mac: hold Cmd). It automatically selects a cell — this is the value cell.",
         "2.  Copy the value cell (Ctrl+C, or right-click → Copy).",
         "3.  To the right of the value cell is an empty cell — the note cell. Paste what you just copied into it.",
         "4.  Execute the step. There are 5 types, color-coded — see “The 5 step types” below.",
-        "5.  Repeat — click the “Next step” link to select the next step.",
+        "5.  Repeat — hold Ctrl and click the “Next step” link to select the next step.",
     ]
     for ls in loop_steps:
         merge3(row)
