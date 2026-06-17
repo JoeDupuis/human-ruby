@@ -67,10 +67,14 @@ SMALL_FONT = Font(name="Arial", size=10)
 ITALIC_FONT = Font(name="Arial", italic=True, size=10)
 BACK_BUTTON_FONT = Font(name="Arial", bold=True, size=14, color="1F4E79", underline="single")
 BACK_BUTTON_FILL = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
-# Prominent "watch the video" call-to-action on the Overview — deliberately
-# louder than the Start button so a first-timer can't skip past the intro clip.
+# Prominent "watch the video" call-to-action — deliberately louder than the
+# Start button so a first-timer can't skip past it (used on the Prep sheet).
 VIDEO_CTA_FONT = Font(name="Arial", bold=True, size=16, color="B71C1C", underline="single")
 VIDEO_CTA_FILL = PatternFill(start_color="FFE0B2", end_color="FFE0B2", fill_type="solid")
+# Quiet link for the Overview's "need something more visual?" cluster: a plain
+# blue underline, no fill — the videos there restate the written loop, so they
+# read as optional extras rather than a wall the operator must clear first.
+VIDEO_LINK_FONT = Font(name="Arial", size=11, color="1F4E79", underline="single")
 
 # YouTube tutorials surfaced on the Overview sheet (and the HIT). The Overview
 # reads every link from here so the operator-facing page has a single edit
@@ -2623,9 +2627,12 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
     reading order:
 
       1. Title + one-line framing ("you're standing in for the computer").
-      2. The walkthrough video (watch-first) + an optional full-run demo —
-         the same two clips the HIT links.
-      3. Instructions: the loop the operator repeats for every step.
+      2. Instructions: the loop the operator repeats for every step — the
+         written how-to comes first because it's all most operators need.
+      3. "Need something more visual?" — the same two clips the HIT links (a
+         video version of the instructions + a full-run demo) plus a pointer
+         to the flowchart, kept deliberately quieter than the loop since they
+         only restate it.
       4. A Start/Continue button → the same Nav_back_active_frame the Done
          sheet uses. On a fresh book it lands on the first step; mid-run it
          lands on wherever the operator actually is. So it doubles as the
@@ -2663,55 +2670,11 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
     ws.row_dimensions[row].height = 22
     row += 2
 
-    # --- Watch this first -------------------------------------------------
-    # The intro is a loud boxed call-to-action (VIDEO_CTA_*) so a first-timer
-    # can't skim past it; the five per-color clips sit in the step-type
-    # legend's "Watch" column below, so all the videos live in one cluster.
-    merge3(row)
-    style_cell(ws, row, 1,
-               f'=HYPERLINK("{TUTORIAL_LINKS["intro"]}", '
-               '"▶  Watch this first — walkthrough video")',
-               font=VIDEO_CTA_FONT, fill=VIDEO_CTA_FILL,
-               border=THIN_BORDER, alignment=CENTER)
-    ws.row_dimensions[row].height = 38
-    row += 1
-    merge3(row)
-    style_cell(
-        ws, row, 1,
-        "Each step type below also has its own short refresher clip in the Watch "
-        "column — replay any one anytime you're stuck on that kind of step.",
-        font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
-    )
-    ws.row_dimensions[row].height = 24
-    row += 1
-
-    # Full-run demo — a complete run from start to finish so the operator can see
-    # the whole shape of the task. Deliberately framed as NOT instructions and
-    # NOT required viewing, so a first-timer doesn't think they must sit through
-    # ~10 minutes before starting.
-    merge3(row)
-    style_cell(ws, row, 1,
-               f'=HYPERLINK("{TUTORIAL_LINKS["demo"]}", '
-               '"▶  Optional — watch a full run, start to finish (~10 min demo)")',
-               font=VIDEO_CTA_FONT, fill=VIDEO_CTA_FILL,
-               border=THIN_BORDER, alignment=CENTER)
-    ws.row_dimensions[row].height = 38
-    row += 1
-    merge3(row)
-    style_cell(
-        ws, row, 1,
-        "This demo is a complete run from start to finish — not an instruction "
-        "video, and you don't need to watch the whole thing. It just shows what a "
-        "run looks like end to end. To learn how to do the task, use the "
-        "walkthrough above and the steps below.",
-        font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
-    )
-    ws.row_dimensions[row].height = 36
-    row += 2
-
     # --- Instructions: the loop -------------------------------------------
-    # Resolved once here so the "see the diagram" pointer below and the actual
-    # embed at the bottom of the sheet agree on whether the asset is present.
+    # The written loop leads: it's the actual how-to and all most operators
+    # need. The videos and flowchart below only restate it, so they follow.
+    # Resolved here so the "more visual" pointers below and the actual embed at
+    # the bottom of the sheet agree on whether the flowchart asset is present.
     loop_png = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                             "..", "assets", "operator_loop.png")
     has_loop_png = os.path.exists(loop_png)
@@ -2737,18 +2700,53 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
     ws.row_dimensions[row].height = 22
+    row += 2
+
+    # --- Need something more visual? --------------------------------------
+    # Same two clips the HIT links, plus the flowchart pointer, gathered into
+    # one quiet cluster. Plain underline links (VIDEO_LINK_FONT), no boxes —
+    # they restate the loop above, so they're an optional extra, not a gate a
+    # first-timer must clear before starting.
+    style_cell(ws, row, 1, "Need something more visual?", font=SECTION_FONT)
+    row += 1
+    merge3(row)
+    style_cell(
+        ws, row, 1,
+        f'=HYPERLINK("{TUTORIAL_LINKS["intro"]}", '
+        '"▶  A video version of these instructions")',
+        font=VIDEO_LINK_FONT, alignment=WRAP_TOP_LEFT,
+    )
+    ws.row_dimensions[row].height = 22
+    row += 1
+    merge3(row)
+    style_cell(
+        ws, row, 1,
+        f'=HYPERLINK("{TUTORIAL_LINKS["demo"]}", '
+        '"▶  A demo of a full run, start to finish (~10 min)")',
+        font=VIDEO_LINK_FONT, alignment=WRAP_TOP_LEFT,
+    )
+    ws.row_dimensions[row].height = 22
+    row += 1
+    demo_note = ("The demo isn't required, and you don't need to watch the whole "
+                 "thing — it just shows what a run looks like end to end.")
+    merge3(row)
+    style_cell(ws, row, 1, demo_note, font=ITALIC_FONT, alignment=WRAP_TOP_LEFT)
+    ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(demo_note, 116) * 14 + 6)
     row += 1
     if has_loop_png:
+        flow_note = ("There's also a flow chart of what you need to do — “The loop "
+                     "at a glance,” at the bottom of this page.")
         merge3(row)
-        style_cell(
-            ws, row, 1,
-            "Prefer a picture? Scroll to the bottom of this page for “The loop "
-            "at a glance” — the whole loop and all 5 step types in one diagram.",
-            font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
-        )
-        ws.row_dimensions[row].height = 22
+        style_cell(ws, row, 1, flow_note, font=ITALIC_FONT, alignment=WRAP_TOP_LEFT)
+        ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(flow_note, 116) * 14 + 6)
         row += 1
-    row += 1
+    refresher_note = ("Each of the 5 step types below also has its own short "
+                      "refresher clip in the Watch column — replay any one "
+                      "anytime you're stuck on that kind of step.")
+    merge3(row)
+    style_cell(ws, row, 1, refresher_note, font=ITALIC_FONT, alignment=WRAP_TOP_LEFT)
+    ws.row_dimensions[row].height = max(20, estimate_wrapped_lines(refresher_note, 116) * 14 + 6)
+    row += 2
 
     # --- Start / Continue button ------------------------------------------
     # Two-way: program over → Done; otherwise resume the active frame — same
@@ -2768,7 +2766,7 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
     merge3(row)
     style_cell(
         ws, row, 1,
-        "New here? Watch the video and read the loop first. Coming back? This button drops you on the "
+        "New here? Read the loop above first — that's all you need. Coming back? This button drops you on the "
         "exact step you should be doing right now — it's also your “take me back” button any time you lose your place.",
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
