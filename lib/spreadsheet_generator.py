@@ -74,11 +74,13 @@ VIDEO_CTA_FILL = PatternFill(start_color="FFE0B2", end_color="FFE0B2", fill_type
 
 # YouTube tutorials surfaced on the Overview sheet (and the HIT). The Overview
 # reads every link from here so the operator-facing page has a single edit
-# point: one intro/overview video (it also covers recovery, and the HIT links
-# the same one), one short refresher clip per step color, and one for the Prep
-# sheet.
+# point: one walkthrough/intro video (it also covers recovery, and the HIT
+# links the same one), one full-run demo (a complete run start to finish, also
+# linked from the HIT), one short refresher clip per step color, and one for
+# the Prep sheet.
 TUTORIAL_LINKS = {
     "intro": "https://youtu.be/vMDA1DtM6GY",
+    "demo": "https://youtu.be/hSaJCwFRyjw",
     "blue": "https://youtu.be/noF8eKXNUVA",
     "red": "https://youtu.be/F-WZ36H9a-U",
     "green": "https://youtu.be/0hD6uJjWZS8",
@@ -2621,7 +2623,8 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
     reading order:
 
       1. Title + one-line framing ("you're standing in for the computer").
-      2. The intro/overview video (watch-first) — the same clip the HIT links.
+      2. The walkthrough video (watch-first) + an optional full-run demo —
+         the same two clips the HIT links.
       3. Instructions: the loop the operator repeats for every step.
       4. A Start/Continue button → the same Nav_back_active_frame the Done
          sheet uses. On a fresh book it lands on the first step; mid-run it
@@ -2667,7 +2670,7 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
     merge3(row)
     style_cell(ws, row, 1,
                f'=HYPERLINK("{TUTORIAL_LINKS["intro"]}", '
-               '"▶  Watch this first — full instruction video")',
+               '"▶  Watch this first — walkthrough video")',
                font=VIDEO_CTA_FONT, fill=VIDEO_CTA_FILL,
                border=THIN_BORDER, alignment=CENTER)
     ws.row_dimensions[row].height = 38
@@ -2680,6 +2683,30 @@ def build_overview_sheet(wb, taken_names, scan, max_stack_depth, hide_debug=Fals
         font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
     )
     ws.row_dimensions[row].height = 24
+    row += 1
+
+    # Full-run demo — a complete run from start to finish so the operator can see
+    # the whole shape of the task. Deliberately framed as NOT instructions and
+    # NOT required viewing, so a first-timer doesn't think they must sit through
+    # ~10 minutes before starting.
+    merge3(row)
+    style_cell(ws, row, 1,
+               f'=HYPERLINK("{TUTORIAL_LINKS["demo"]}", '
+               '"▶  Optional — watch a full run, start to finish (~10 min demo)")',
+               font=VIDEO_CTA_FONT, fill=VIDEO_CTA_FILL,
+               border=THIN_BORDER, alignment=CENTER)
+    ws.row_dimensions[row].height = 38
+    row += 1
+    merge3(row)
+    style_cell(
+        ws, row, 1,
+        "This demo is a complete run from start to finish — not an instruction "
+        "video, and you don't need to watch the whole thing. It just shows what a "
+        "run looks like end to end. To learn how to do the task, use the "
+        "walkthrough above and the steps below.",
+        font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
+    )
+    ws.row_dimensions[row].height = 36
     row += 2
 
     # --- Instructions: the loop -------------------------------------------

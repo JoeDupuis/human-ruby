@@ -51,16 +51,18 @@ class TestMTurkHit < Minitest::Test
     assert_match(/#b91c1c/, c, "the problem option is styled red")
   end
 
-  def test_links_the_instruction_video
+  def test_links_the_intro_video
     c = content(video_url: "https://vid/intro")
-    assert_includes c, %(href="https://vid/intro"), "the chosen instruction video is linked"
-    assert_match(/instruction video/i, c)
+    assert_includes c, %(href="https://vid/intro"), "the chosen intro video is linked"
+    assert_match(/Intro video/i, c)
   end
 
-  def test_links_a_separate_before_you_accept_demo_video
+  def test_links_a_separate_full_run_demo_video
     c = content(demo_url: "https://vid/demo")
-    assert_includes c, %(href="https://vid/demo"), "the short demo clip is linked"
-    assert_match(/30-second demo/i, c)
+    assert_includes c, %(href="https://vid/demo"), "the full-run demo clip is linked"
+    assert_match(/full run demo/i, c)
+    assert_match(/not.{0,15}an instruction video/i, c,
+                 "the demo is flagged as not an instruction video")
   end
 
   def test_estimated_minutes_renders_as_a_substitutable_placeholder_by_default

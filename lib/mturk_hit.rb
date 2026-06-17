@@ -2,13 +2,17 @@ module HumanRuby
   module MTurkHit
     NS = "http://mechanicalturk.amazonaws.com/AWSMechanicalTurkDataSchemas/2011-11-11/HTMLQuestion.xsd"
 
-    # Instruction video. Must match the workbook Overview's intro clip
-    # (TUTORIAL_LINKS["intro"] in lib/spreadsheet_generator.py).
-    VIDEO_URL = "https://youtu.be/vMDA1DtM6GY".freeze
+    # Intro video — the HIT page's own "watch this first" clip: a short tour
+    # that helps a worker decide whether to take the task. Distinct from the
+    # workbook Overview's main instruction video (TUTORIAL_LINKS["intro"] in
+    # lib/spreadsheet_generator.py). Placeholder until recorded — swap for the
+    # real YouTube link before posting.
+    VIDEO_URL = "https://www.youtube.com/watch?v=REPLACE_INTRO".freeze
 
-    # Placeholder for the short before-you-accept demo clip — swap for the real
-    # YouTube link before posting.
-    DEMO_URL = "https://www.youtube.com/watch?v=REPLACE_DEMO".freeze
+    # Full-run demo — a real run executed start to finish (~10 min) so a worker
+    # can see what a complete run looks like. NOT an instruction video; workers
+    # aren't expected to watch all of it.
+    DEMO_URL = "https://youtu.be/hSaJCwFRyjw".freeze
 
     # Literal token left in the copy when no per-run estimate is supplied. The
     # HIT generator computes the real minutes and passes estimated_minutes:.
@@ -42,11 +46,11 @@ module HumanRuby
 
           <p style="font-size:16px;line-height:1.6;">A spreadsheet gives you steps; you execute them one at a time. They're simple — for example: "Copy cell A into cell B" (copy, paste) or "Delete cell A" (select it, press Delete on your keyboard). You'll get detailed instructions and a how-to video once you accept.</p>
 
-          <p style="font-size:18px;margin:16px 0;">▶ <b>30-second demo</b> — watch a few steps being executed so you know exactly what you're signing up for: <a href="#{escape(demo_url)}" target="_blank" rel="noopener"><b>watch the demo ↗</b></a></p>
+          <p style="font-size:18px;margin:16px 0;"><a href="#{escape(video_url)}" target="_blank" rel="noopener"><b>▶ Watch this first — Intro video</b></a> — gives you a quick tour so you can decide if you want to take this task.</p>
 
-          <p style="font-size:16px;line-height:1.6;">Expect to spend about <b>#{escape(estimated_minutes)} minutes</b> on this HIT, including reading the instructions. It's priced so a first-timer who watches the video and goes slowly still clears minimum wage — if you're quick with keyboard shortcuts (copy, paste, undo), you'll do quite a bit better. If copy-paste shortcuts are a struggle for you, this HIT probably isn't worth your time, and it's fine to skip it.</p>
+          <p style="font-size:15px;line-height:1.6;color:#444;margin:8px 0 16px;">Want to see the whole thing first? Here's a <a href="#{escape(demo_url)}" target="_blank" rel="noopener"><b>full run demo (~10 min) ↗</b></a> — a real run executed start to finish. It's <b>not</b> an instruction video and you don't need to watch all of it; it just shows what a complete run looks like. To learn how to do the task, watch the intro video above or read the written instructions.</p>
 
-          <p style="font-size:18px;margin:16px 0;"><a href="#{escape(video_url)}" target="_blank" rel="noopener"><b>▶ Watch this first — instruction video</b></a> — it shows exactly how the task works.</p>
+          <p style="font-size:16px;line-height:1.6;">Expect to spend about <b>#{escape(estimated_minutes)} minutes</b> on this HIT, including reading the instructions. It's priced so a first-timer who watches the intro video and goes slowly still clears minimum wage — if you're quick with keyboard shortcuts (copy, paste, undo), you'll do quite a bit better. If copy-paste shortcuts are a struggle for you, this HIT probably isn't worth your time, and it's fine to skip it.</p>
 
           <p><b>How it works</b></p>
           <ol style="font-size:16px;line-height:1.6;">
