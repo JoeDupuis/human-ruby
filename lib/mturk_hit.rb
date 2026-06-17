@@ -5,9 +5,8 @@ module HumanRuby
     # Intro video — the HIT page's own "watch this first" clip: a short tour
     # that helps a worker decide whether to take the task. Distinct from the
     # workbook Overview's main instruction video (TUTORIAL_LINKS["intro"] in
-    # lib/spreadsheet_generator.py). Placeholder until recorded — swap for the
-    # real YouTube link before posting.
-    VIDEO_URL = "https://www.youtube.com/watch?v=REPLACE_INTRO".freeze
+    # lib/spreadsheet_generator.py).
+    VIDEO_URL = "https://youtu.be/fFH6g9Z29t0".freeze
 
     # Full-run demo — a real run executed start to finish (~10 min) so a worker
     # can see what a complete run looks like. NOT an instruction video; workers
