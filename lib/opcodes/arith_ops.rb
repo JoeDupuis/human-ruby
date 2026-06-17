@@ -24,11 +24,27 @@ module Opcodes
       set("Set #{dest} to:", "=IFERROR(#{override}, #{primitive})", link: "{{NAV_REG:#{dest}}}")
     end
 
+    # Order comparisons (`<`, `>`, `<=`, `>=`) must coerce numeric-looking text
+    # to real numbers before comparing. Excel/Sheets rank every number below
+    # every text, so a values-only paste that leaves one register a native
+    # number and the other text makes e.g. `4 < "2"` evaluate TRUE — an
+    # `i < n` loop then never exits and the counter runs away. `IFERROR(VALUE
+    # (x), x)` turns "4" into 4 while leaving genuine text as itself, so string
+    # ordering (String includes Comparable) still works. Equality (`=`) is left
+    # untouched: `"4" = 4` is correctly FALSE and matches Ruby's `"4" == 4`.
+    ORDER_OPS = ["<", ">", "<=", ">="].freeze
+
     def compare_line(dest:, rhs_reg:, sym:, excel_op:)
       di = dest.sub(/^R/, "")
       ai = rhs_reg.sub(/^R/, "")
       override = operator_override_expr(di, sym)
-      primitive = %{IF(Editable_R#{di} #{excel_op} Editable_R#{ai}, "true", "false")}
+      lhs = "Editable_R#{di}"
+      rhs = "Editable_R#{ai}"
+      if ORDER_OPS.include?(excel_op)
+        lhs = "IFERROR(VALUE(#{lhs}), #{lhs})"
+        rhs = "IFERROR(VALUE(#{rhs}), #{rhs})"
+      end
+      primitive = %{IF(#{lhs} #{excel_op} #{rhs}, "true", "false")}
       set("Set #{dest} to:", "=IFERROR(#{override}, #{primitive})", link: "{{NAV_REG:#{dest}}}")
     end
 

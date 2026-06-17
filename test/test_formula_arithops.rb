@@ -47,6 +47,22 @@ class TestFormulaArithOps < FormulaEvalTest
     assert_equal "false", r[:values]["lt"]
   end
 
+  # Regression: a values-only paste in Excel/Sheets can leave one register a
+  # native number and the other text. Excel ranks every number below every
+  # text, so without numeric coercion `5 < "4"` evaluates TRUE and an `i < n`
+  # loop never exits (the counter runs away). The order ops coerce both sides
+  # via IFERROR(VALUE(x), x), so the comparison stays numeric. Here R7 is a
+  # number and R8 is the text "4".
+  def test_lt_handles_mixed_number_and_text_registers
+    r = evaluate(
+      source: SRC,
+      writes: { "Editable_R7" => 5, "Editable_R8" => "4" },
+      locate: { lt: { sheet: "irep_main", contains: '"|:<"' } },
+      values: [:lt],
+    )
+    assert_equal "false", r[:values]["lt"]
+  end
+
   def test_operator_override_on_heap_takes_precedence_over_primitive
     r = evaluate(
       source: OVERRIDE_SRC,
