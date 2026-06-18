@@ -154,8 +154,8 @@ module Opcodes
     # Fixed-size-segment chunk size (frames per segment); 0 = segmentation off.
     # Loop renderers use it to decide whether to emit a work-counter bump so a
     # call-free loop still advances the segment fence.
-    def segment_frames
-      @context[:segment_frames].to_i
+    def segment_steps
+      @context[:segment_steps].to_i
     end
 
     # Walk back through the instruction stream from the current index and

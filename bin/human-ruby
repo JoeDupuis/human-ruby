@@ -70,9 +70,9 @@ class HumanRubyCLI
       opts.on("--object-heap-size N", Integer, "Pre-allocate N blank rows on the ObjectHeap (default: 500)") do |n|
         @options[:object_heap_size] = n
       end
-      opts.on("--segment-frames N", Integer,
-              "Fence the walkthrough into segments every N work-odometer advances (frame entries / loop iterations); 0 disables (default: 0)") do |n|
-        @options[:segment_frames] = n
+      opts.on("--segment-steps N", Integer,
+              "Fence the walkthrough into segments of ~N executed steps; 0 disables (default: 0)") do |n|
+        @options[:segment_steps] = n
       end
       opts.on("--keep-values",
               "Preserve user-edited cell values from the existing output file (VMStack/ObjectHeap/CallStack/irep registers)") do
@@ -123,7 +123,7 @@ class HumanRubyCLI
       hide_debug: @options[:hide_debug],
       max_stack_depth: @options[:max_stack_depth] || 8,
       object_heap_size: @options[:object_heap_size] || 500,
-      segment_frames: @options[:segment_frames] || 0,
+      segment_steps: @options[:segment_steps] || 0,
       keep_values: keep_values
     ).generate
     puts output_path
@@ -149,9 +149,9 @@ class HumanRubyCLI
       opts.on("--object-heap-size N", Integer, "Pre-allocate N blank rows on the ObjectHeap (default: 500)") do |n|
         @options[:object_heap_size] = n
       end
-      opts.on("--segment-frames N", Integer,
-              "Fence the walkthrough into segments every N work-odometer advances; 0 disables (default: 0)") do |n|
-        @options[:segment_frames] = n
+      opts.on("--segment-steps N", Integer,
+              "Fence the walkthrough into segments of ~N executed steps; 0 disables (default: 0)") do |n|
+        @options[:segment_steps] = n
       end
       opts.on("--keep-values", "Preserve user-edited cell values from an existing output file") do
         @options[:keep_values] = true
@@ -243,15 +243,6 @@ class HumanRubyCLI
   def run_program
     return resume_on_mturk if @options[:resume]
 
-    # Fixed-size segments only re-dispatch through a multi-segment runner
-    # (--mturk). The local --auto executor walks a single pass and would stop
-    # at the first fence, so segmentation is meaningless there — ignore it.
-    if @options[:auto] && (@options[:segment_frames] || 0).positive?
-      warn "human-ruby: --segment-frames is ignored under --auto (the local " \
-           "executor runs a single pass); generating without segmentation."
-      @options[:segment_frames] = 0
-    end
-
     irep = BytecodeParser.new(@source, optimize: !@options[:optimize].nil?).parse
     inputs = @options[:inputs] || []
     output_path = @options[:output] || default_output_path(".xlsx")
@@ -265,7 +256,7 @@ class HumanRubyCLI
       hide_debug: @options[:hide_debug],
       max_stack_depth: @options[:max_stack_depth] || 8,
       object_heap_size: @options[:object_heap_size] || 500,
-      segment_frames: @options[:segment_frames] || 0,
+      segment_steps: @options[:segment_steps] || 0,
       keep_values: !@options[:keep_values].nil?
     ).generate
 
@@ -285,6 +276,8 @@ class HumanRubyCLI
     exit_code =
       if @options[:mturk]
         run_on_mturk(output_path)
+      elsif @options[:auto] && (@options[:segment_steps] || 0).positive?
+        run_auto_segmented(output_path)
       elsif @options[:auto]
         require "auto_runner"
         AutoRunner.new(
@@ -296,9 +289,32 @@ class HumanRubyCLI
           trace: !@options[:auto_trace].nil?
         ).run
       else
-        SpreadsheetWatcher.new(output_path, verbose: !@options[:verbose].nil?).watch
+        SpreadsheetWatcher.new(
+          output_path, verbose: !@options[:verbose].nil?,
+          segment_steps: @options[:segment_steps] || 0
+        ).watch
       end
     exit(exit_code || 0)
+  end
+
+  # Watch a program segment itself locally: the auto-executor plays the worker
+  # for each segment, the real SegmentRunner re-bases and re-seeds between them.
+  # No humans, no MTurk, no cost — just see --segment-steps in action.
+  def run_auto_segmented(output_path)
+    require "segment_runner"
+    require "local_auto_platform"
+    platform = HumanRuby::LocalAutoPlatform.new(
+      out: $stderr, verbose: !!@options[:verbose],
+      max_steps: @options[:auto_max_steps] || 5000
+    )
+    runner = HumanRuby::SegmentRunner.new(
+      platform, out: $stdout, err: $stderr, stdin: $stdin,
+                verbose: !!@options[:verbose],
+                segment_steps: @options[:segment_steps],
+                canonical_seed: output_path
+    )
+    install_termination_trap
+    runner.run
   end
 
   def run_on_mturk(output_path)
@@ -364,7 +380,7 @@ class HumanRubyCLI
                 max_attempts: @options[:max_attempts_per_segment] || 3,
                 max_fails: @options[:max_fails] || 3,
                 hit_timeout: @options[:hit_timeout],
-                segment_frames: @options[:segment_frames] || 0,
+                segment_steps: @options[:segment_steps] || 0,
                 canonical_seed: seed_path
     )
   end
@@ -379,6 +395,13 @@ class HumanRubyCLI
 
   def build_step_counter
     return HumanRuby::FixedStepCounter.new(@options[:steps]) if @options[:steps]
+
+    # --segment-steps already bounds each segment to ~N steps, so price each HIT
+    # at N directly instead of test-running every segment in LibreOffice. An
+    # explicit --steps still wins; only without a fence do we fall back to
+    # auto-measuring.
+    segment_steps = (@options[:segment_steps] || 0).to_i
+    return HumanRuby::FixedStepCounter.new(segment_steps) if segment_steps.positive?
 
     HumanRuby::ExecutorStepCounter.new(out: $stderr, verbose: !!@options[:verbose])
   end

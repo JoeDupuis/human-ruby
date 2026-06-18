@@ -127,6 +127,66 @@ def segment_base(wb):
     return val
 
 
+def _count_nonempty_range(wb, ref):
+    from openpyxl.utils import range_boundaries
+    sheet, rng = ref.split("!", 1)
+    sheet = sheet.strip()
+    if sheet.startswith("'") and sheet.endswith("'"):
+        sheet = sheet[1:-1].replace("''", "'")
+    if sheet not in wb:
+        return 0
+    ws = wb[sheet]
+    min_c, min_r, max_c, max_r = range_boundaries(rng.replace("$", ""))
+    n = 0
+    for row in ws.iter_rows(min_row=min_r, max_row=max_r,
+                            min_col=min_c, max_col=max_c):
+        for cell in row:
+            if cell.value not in (None, ""):
+                n += 1
+    return n
+
+
+def live_notes_count(wb):
+    """Count non-empty note cells across every irep sheet, read from ACTUAL
+    cell values (not the Live_notes formula's cached value, which the
+    auto-executor leaves stale because it saves via openpyxl without recalc).
+    Inactive frames' notes are cleared on entry/return, so this sum equals the
+    active sheet's live notes. Notes-range strings live in Registry_IREPs col 5."""
+    from openpyxl.utils import range_boundaries
+    if "Registry_IREPs" not in wb.defined_names:
+        return 0
+    total = 0
+    for sheet, coord in wb.defined_names["Registry_IREPs"].destinations:
+        ws = wb[sheet]
+        min_c, min_r, _, max_r = range_boundaries(coord.replace("$", ""))
+        for r in range(min_r, max_r + 1):
+            notes_ref = ws.cell(row=r, column=min_c + 4).value  # col 5 = notes_range
+            if notes_ref and "!" in str(notes_ref):
+                total += _count_nonempty_range(wb, str(notes_ref))
+    return total
+
+
+def step_total(wb):
+    """The step odometer — Step_accumulator (steps banked across note-clears)
+    plus the live (un-cleared) notes counted host-side. The host compares it to
+    Step_base to detect the step-granular segment fence. None on workbooks
+    without the counter."""
+    if "Step_accumulator" not in wb.defined_names:
+        return None
+    acc = _int_named_cell(wb, "Step_accumulator")
+    return (acc or 0) + live_notes_count(wb)
+
+
+def step_base(wb):
+    """Step_base — the step odometer reading at the start of the current
+    segment. The fence has tripped when step_total - step_base >= segment size.
+    0 when blank (first segment); None on workbooks without the cell."""
+    val = _int_named_cell(wb, "Step_base")
+    if val is None and "Step_base" in wb.defined_names:
+        return 0
+    return val
+
+
 def latest_extension_request(wb):
     """Return the latest (kind, args) pair from the Extension sheet —
     i.e. the request the watcher needs to dispatch right now. Returns
@@ -180,11 +240,14 @@ def main():
         extension = latest_extension_request(wb)
         nfid = next_frame_id(wb)
         seg_base = segment_base(wb)
+        steps = step_total(wb)
+        step_base_val = step_base(wb)
     finally:
         wb.close()
     json.dump({"ok": True, "stdout": lines, "done": done,
                "exit_code": exit_code, "extension": extension,
-               "next_frame_id": nfid, "segment_base": seg_base}, sys.stdout)
+               "next_frame_id": nfid, "segment_base": seg_base,
+               "step_total": steps, "step_base": step_base_val}, sys.stdout)
 
 
 if __name__ == "__main__":

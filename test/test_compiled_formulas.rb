@@ -1068,7 +1068,7 @@ class TestCompiledFormulas < Minitest::Test
   end
 
   def test_back_button_routes_segment_state_to_nav_segment
-    # With --segment-frames the back-button leads with a Segment_fires branch.
+    # With --segment-steps the back-button leads with a Segment_fires branch.
     # Every state now shows the uniform "→ Next step" label, so the segment
     # routing is only visible in the formula: the fenced state must target
     # Nav_segment. (The recalc behaviour of Segment_fires is covered by
@@ -1078,7 +1078,7 @@ class TestCompiledFormulas < Minitest::Test
     File.write(src, "puts 1\n")
     begin
       output, status = Open3.capture2e("ruby", BIN, "compile", src,
-                                       "--segment-frames", "2", "-o", out)
+                                       "--segment-steps", "2", "-o", out)
       assert status.success?, "CLI failed: #{output}"
 
       full_xml, status = Open3.capture2("unzip", "-p", out)

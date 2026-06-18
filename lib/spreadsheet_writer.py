@@ -74,14 +74,15 @@ def clear_exit_code(wb):
     wb[ws_title][coord.replace("$", "")] = None
 
 
-def write_segment_base(wb, value):
-    """Set `Segment_base_fid` to `value` — the work-odometer reading at the
-    start of the next fixed-size segment. Raises if the workbook wasn't
-    compiled with --segment-frames (no such name)."""
-    dest = named_range_dest(wb, "Segment_base_fid")
+def write_step_base(wb, value):
+    """Set `Step_base` to `value` — the step-odometer reading at the start of
+    the next segment. The step fence trips when step_total - Step_base >= the
+    segment size. Raises if the workbook wasn't compiled with --segment-steps
+    (no such name)."""
+    dest = named_range_dest(wb, "Step_base")
     if dest is None:
-        raise KeyError("Segment_base_fid named range not found — was the "
-                       "program compiled without --segment-frames?")
+        raise KeyError("Step_base named range not found — was the "
+                       "program compiled without --segment-steps?")
     ws_title, coord = dest
     wb[ws_title][coord.replace("$", "")] = int(value)
 
@@ -91,16 +92,16 @@ def main():
 
     * stdin (`{"path", "line"}`): write the line into the next Stdin_data
       cell and clear Exit_code (the gets pause/resume).
-    * segment seed (`{"path", "segment_base_fid": N}`): set Segment_base_fid
-      to N and clear Exit_code, so the next fixed-size segment starts a fresh
-      frame budget and doesn't reopen onto the "submit" sentinel.
+    * segment seed (`{"path", "step_base": N}`): set Step_base to N and clear
+      Exit_code, so the next segment starts a fresh step budget and doesn't
+      reopen onto the "submit" sentinel.
     """
     try:
         payload = json.load(sys.stdin)
         path = payload["path"]
-        segment_mode = "segment_base_fid" in payload
+        segment_mode = "step_base" in payload
         if segment_mode:
-            base = payload["segment_base_fid"]
+            base = payload["step_base"]
             line = None
         else:
             # `gets` returns the line *without* the trailing newline (our
@@ -121,7 +122,7 @@ def main():
 
     try:
         if segment_mode:
-            write_segment_base(wb, base)
+            write_step_base(wb, base)
             clear_exit_code(wb)
             row = None
         else:

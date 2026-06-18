@@ -6,7 +6,7 @@ require "platform"
 require "segment_runner"
 
 # The fixed-size-segment fence, no worker sentinel: the host infers a segment
-# boundary from the work counter (next_frame_id advanced >= K past the
+# boundary from the work counter (step odometer advanced >= K past the
 # segment's base). On a fence the runner re-bases the submitted sheet (via the
 # pause handler) and re-dispatches the NEXT segment from it — never returning
 # early. A later segment that reaches `done` ends the run normally.
@@ -54,7 +54,7 @@ class TestSegmentRunnerFence < Minitest::Test
     HumanRuby::SegmentRunner.new(
       FakePlatform.new, out: opts[:out] || StringIO.new, err: StringIO.new,
       reader: ->(path) { states.fetch(path) }, pause: pause, policy: policy,
-      segment_frames: 2
+      segment_steps: 2
     )
   end
 
@@ -63,9 +63,9 @@ class TestSegmentRunnerFence < Minitest::Test
     # base 0 to 2 (>= K). Segment 2 finishes the program.
     states = {
       "seg1.xlsx" => { "ok" => true, "exit_code" => nil, "done" => false,
-                       "next_frame_id" => 2, "segment_base" => 0, "stdout" => [] },
+                       "step_total" => 2, "step_base" => 0, "stdout" => [] },
       "seg2.xlsx" => { "ok" => true, "exit_code" => nil, "done" => true,
-                       "next_frame_id" => 5, "segment_base" => 2, "stdout" => ["4"] }
+                       "step_total" => 5, "step_base" => 2, "stdout" => ["4"] }
     }
     policy = FakePolicy.new([result("seg1.xlsx"), result("seg2.xlsx")])
     pause = FakePause.new
@@ -75,16 +75,16 @@ class TestSegmentRunnerFence < Minitest::Test
 
     assert_equal 0, code, "a done segment ends the run with the program's exit code"
     assert_equal [["seg1.xlsx", 2]], pause.seeded,
-      "the fence re-bases Segment_base_fid to the submitted odometer reading — no sentinel involved"
+      "the fence re-bases Step_base to the submitted odometer reading — no sentinel involved"
     assert_equal [nil, "seg1.xlsx"], policy.seeds,
       "segment 2 must be seeded from segment 1's submitted sheet"
     assert_equal "4\n", out.string, "stdout from the finishing segment is streamed"
   end
 
-  def test_missing_next_frame_id_rebases_to_zero
+  def test_missing_step_total_rebases_to_zero
     states = {
       "only.xlsx" => { "ok" => true, "exit_code" => nil, "done" => false,
-                       "next_frame_id" => nil, "segment_base" => 0, "stdout" => [] },
+                       "step_total" => nil, "step_base" => 0, "stdout" => [] },
       "done.xlsx" => { "ok" => true, "exit_code" => nil, "done" => true, "stdout" => [] }
     }
     policy = FakePolicy.new([result("only.xlsx"), result("done.xlsx")])
@@ -100,9 +100,9 @@ class TestSegmentRunnerFence < Minitest::Test
   # and reject a genuinely incomplete one (counter short of K, no done/exit).
   def test_reached_stop_accepts_fence_and_rejects_incomplete
     fence = { "ok" => true, "done" => false, "exit_code" => nil,
-              "next_frame_id" => 4, "segment_base" => 2 }   # 4 - 2 >= 2
+              "step_total" => 4, "step_base" => 2 }   # 4 - 2 >= 2
     short = { "ok" => true, "done" => false, "exit_code" => nil,
-              "next_frame_id" => 3, "segment_base" => 2 }   # 3 - 2 < 2
+              "step_total" => 3, "step_base" => 2 }   # 3 - 2 < 2
     states = { "f.xlsx" => fence, "s.xlsx" => short }
     runner = runner_for(states, FakePolicy.new([]), FakePause.new)
 

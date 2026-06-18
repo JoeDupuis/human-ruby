@@ -12,14 +12,16 @@ class SpreadsheetWatcher
   POLL_INTERVAL = 0.5
 
   def initialize(path = nil, store: nil, out: $stdout, err: $stderr, stdin: $stdin,
-                 reopen_on_stdin: true, verbose: false,
-                 poll_interval: POLL_INTERVAL)
+                 reopen_on_stdin: true, verbose: false, segment_steps: 0,
+                 reader: nil, pause: nil, poll_interval: POLL_INTERVAL)
     raise ArgumentError, "SpreadsheetWatcher requires a path or store:" if store.nil? && path.nil?
     @store = store || HumanRuby::LocalStore.new(path)
     @path = @store.path
     @out = out
     @err = err
     @stdin_io = stdin
+    @segment_steps = segment_steps.to_i
+    @reader = reader
     @poll_interval = poll_interval
     # `reopen_on_stdin` nudges the GUI app (macOS `open`) to refresh the
     # workbook after we write the stdin line. That's only useful when
@@ -31,7 +33,7 @@ class SpreadsheetWatcher
     @verbose = verbose
     @printed = 0
     @last_mtime = nil
-    @pause = HumanRuby::PauseHandler.new
+    @pause = pause || HumanRuby::PauseHandler.new
   end
 
   def watch
@@ -64,6 +66,19 @@ class SpreadsheetWatcher
         next
       end
 
+      # Fixed-size-segment boundary: the worker reached the fence's Done page
+      # (step odometer crossed the budget, program unfinished, no pause). The
+      # Done page is a plain dead-end — no extra action — so they just close the
+      # workbook. Wait until it's CLOSED (so reopening shows a fresh copy, not a
+      # focus of the stale still-open window), then re-base in place and reopen.
+      # Silent unless verbose.
+      if @segment_steps.positive? && !result["done"] &&
+         blank_exit_code?(result["exit_code"]) && fence_reached?(result)
+        await_workbook_closed
+        handle_segment_boundary(result["step_total"])
+        next
+      end
+
       if result["done"] || result["exit_code"]
         return exit_code_for(result["exit_code"])
       end
@@ -71,6 +86,47 @@ class SpreadsheetWatcher
   end
 
   private
+
+  # Block until the spreadsheet app has released the workbook (its lock sidecar
+  # is gone), so a reopen shows the re-based file instead of focusing the still-
+  # open stale window. Only meaningful interactively; if no known lock is present
+  # the file is already closed, so this returns at once (never hangs on an app we
+  # don't recognize).
+  def await_workbook_closed
+    return unless @reopen_on_stdin
+
+    @err.puts "human-ruby: close the workbook to load the next part..." if @verbose && workbook_open?
+    sleep @poll_interval while workbook_open?
+  end
+
+  def workbook_open?
+    dir = File.dirname(@path)
+    base = File.basename(@path)
+    [
+      File.join(dir, "~$#{base}"),       # Microsoft Excel owner file
+      File.join(dir, ".~lock.#{base}#"), # LibreOffice lock file
+    ].any? { |lock| File.exist?(lock) }
+  end
+
+  def blank_exit_code?(code)
+    code.nil? || code.to_s.strip.empty?
+  end
+
+  def fence_reached?(result)
+    (result["step_total"].to_i - result["step_base"].to_i) >= @segment_steps
+  end
+
+  def handle_segment_boundary(step_total)
+    @err.puts "human-ruby: segment complete — continuing the next part" if @verbose
+    result = @pause.prepare_segment_seed(@path, step_total.to_i)
+    unless result.ok
+      @err.puts "human-ruby: segment-seed error: #{result.error}"
+      return
+    end
+    @store.commit
+    @last_mtime = nil  # our write changed mtime; force a re-read next tick
+    reopen_workbook if @reopen_on_stdin
+  end
 
   def handle_stdin_request
     @err.puts "human-ruby: paused for stdin (close the workbook if it's still open)" if @verbose
@@ -117,6 +173,8 @@ class SpreadsheetWatcher
   end
 
   def read_state
+    return @reader.call(@path) if @reader
+
     @store.refresh
     payload = JSON.generate(path: @path)
     output, status = run_reader(payload)

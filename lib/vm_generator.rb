@@ -22,9 +22,9 @@ class VmGenerator
     "times"   => { owner: "Integer", irep: "times" }
   }.freeze
 
-  def initialize(irep_tree, segment_frames: 0)
+  def initialize(irep_tree, segment_steps: 0)
     @irep = irep_tree
-    @segment_frames = segment_frames.to_i
+    @segment_steps = segment_steps.to_i
     @frames = []
     @frame_id_by_irep = {}
     @builtin_heap_seed = []
@@ -285,7 +285,7 @@ class VmGenerator
           previous_instruction: i > 0 ? irep[:instructions][i - 1] : nil,
           instructions: irep[:instructions],
           instruction_index: i,
-          segment_frames: @segment_frames,
+          segment_steps: @segment_steps,
           scan: nil
         }
         handler = handler_class.new(inst, context)

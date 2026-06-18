@@ -42,6 +42,20 @@ module Opcodes
 
       callstack_count = "COUNTA(CallStack_irep)"
 
+      # Bank the notes the clear below is about to remove, so the step counter
+      # stays monotonic across the return. COUNTA(Nav_prep_notes) is the live
+      # count of the sheet we're returning to (the frame just popped, for
+      # recursion; the resuming caller's stale notes otherwise); 0 when the
+      # stack is empty (return from main — nothing to clear). Single blue SET,
+      # before the red clear, so each row is one step type. Only when
+      # segmenting — non-segmented workbooks are byte-identical to before.
+      if segment_steps.positive?
+        lines << set("#{step}. Add the returning call's notes to the step counter (so the segment count stays correct), then clear them below.",
+                     "=Step_accumulator + IF(#{callstack_count}=0, 0, COUNTA(Nav_prep_notes))",
+                     link: %{=HYPERLINK("#Step_accumulator", "→ Step counter cell")})
+        step += 1
+      end
+
       # Clearing the caller's stale notes is the last RETURN step. There is
       # NO explicit "resume → jump to caller" step: once the ▶ row is deleted
       # the caller becomes the active frame, and the top-of-sheet "back to

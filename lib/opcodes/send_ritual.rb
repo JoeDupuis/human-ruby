@@ -38,6 +38,14 @@ module Opcodes
 
       lines = []
       step = start_step
+      # Segmentation: snapshot the step counter before pushing the frame. The
+      # entered frame's _prep compares Step_accumulator to this snapshot to bank
+      # (once) the stale notes it clears on recursion entry, keeping the segment
+      # step count monotonic. Off → nothing (non-segmented workbooks unchanged).
+      if segment_steps.positive?
+        lines << set("#{step}. Snapshot the step counter for this call (segment bookkeeping):", "=Step_accumulator", link: %{=HYPERLINK("#Step_acc_snapshot", "→ snapshot cell")})
+        step += 1
+      end
       if %i[self super].include?(receiver_kind)
         # mruby's OP_SSEND/SSEND0/SSENDB/SUPER all run `regs[a] = regs[0]`
         # before dispatching: the receiver slot R[a] (which the callee's R0

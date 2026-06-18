@@ -900,6 +900,24 @@ def resolve_reg_cell_placeholders(text, register_rows):
 _STEP_LINK_RE = re.compile(r"^\s*\{\{STEP_LINK:(\d+)\}\}\s*$")
 _STEP_LINK_IF_RE = re.compile(r"^\s*\{\{STEP_LINK_IF:(\w+):R(\d+):(\d+):(\d+)\}\}\s*$")
 _NOTES_CLEAR_RE = re.compile(r"^\s*\{\{NOTES_CLEAR:(\d+):(\d+)\}\}\s*$")
+# Inline (substring) token: the row count of the note-clear range for steps
+# from..to — the constant the loop-back bank adds to Step_accumulator. Resolved
+# here, not in the renderer, because only the laid-out sheet knows how many
+# (sub-)rows steps from..to occupy. Uses the SAME lo:hi math as NOTES_CLEAR so
+# the banked count matches the cleared range exactly.
+_NOTES_ROWCOUNT_RE = re.compile(r"\{\{NOTES_ROWCOUNT:(\d+):(\d+)\}\}")
+
+
+def _notes_clear_span(from_num, to_num, rows_by_num, all_header_rows, last_row):
+    """(lo, hi) absolute rows the clear of steps from_num..to_num covers, hi
+    extending through to_num's sub-rows. Returns None if unresolvable."""
+    lo = rows_by_num.get(from_num)
+    to_hdr = rows_by_num.get(to_num)
+    if lo is None or to_hdr is None:
+        return None
+    after = [hr for hr in all_header_rows if hr > to_hdr]
+    hi = (after[0] - 1) if after else (last_row - 1)
+    return (lo, hi)
 
 
 def _falsy_test(reg_n):
@@ -921,6 +939,18 @@ def resolve_step_link_placeholders(ws, value_col, link_col, first_row, last_row,
     all_header_rows = sorted(entry["row"] for entry in step_header_rows)
     sheet_name = ws.title.replace("'", "''")
     value_col_letter = get_column_letter(value_col)
+
+    # Value-column pass: inline NOTES_ROWCOUNT tokens (the loop-back bank's
+    # constant) resolve to the row count of the matching clear range.
+    def _rowcount_sub(m):
+        span = _notes_clear_span(int(m.group(1)), int(m.group(2)),
+                                 rows_by_num, all_header_rows, last_row)
+        return str(span[1] - span[0] + 1) if span else "0"
+    for r in range(first_row, last_row):
+        vcell = ws.cell(row=r, column=value_col)
+        if isinstance(vcell.value, str) and "{{NOTES_ROWCOUNT:" in vcell.value:
+            vcell.value = _NOTES_ROWCOUNT_RE.sub(_rowcount_sub, vcell.value)
+
     for r in range(first_row, last_row):
         cell = ws.cell(row=r, column=link_col)
         v = cell.value
@@ -931,15 +961,12 @@ def resolve_step_link_placeholders(ws, value_col, link_col, first_row, last_row,
         if mnc and notes_col is not None:
             from_num = int(mnc.group(1))
             to_num = int(mnc.group(2))
-            lo = rows_by_num.get(from_num)
-            to_hdr = rows_by_num.get(to_num)
-            if lo is None or to_hdr is None:
+            span = _notes_clear_span(from_num, to_num, rows_by_num,
+                                     all_header_rows, last_row)
+            if span is None:
                 cell.value = "(notes range unresolved)"
                 continue
-            # Cover every row of step `to_num` (its sub-rows too): up to the
-            # row just before the next step header, else the steps block end.
-            after = [hr for hr in all_header_rows if hr > to_hdr]
-            hi = (after[0] - 1) if after else (last_row - 1)
+            lo, hi = span
             nl = get_column_letter(notes_col)
             cell.value = (
                 f'=HYPERLINK("#\'{sheet_name}\'!{nl}{lo}:{nl}{hi}", '
@@ -1669,6 +1696,30 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
                fill=YELLOW, border=THIN_BORDER, alignment=CENTER)
     seg_base_value_addr = f"$C${seg_base_row}"
     ws.row_dimensions[seg_base_row].hidden = True
+
+    # Step counter (the step-granular fence). `Step_accumulator` banks the steps
+    # carried over note-clears; total executed steps = Step_accumulator + the live
+    # (un-cleared) notes on the active sheet. The worker pastes into it at each
+    # clear site, so it's editable (yellow) and sits in free column D of the
+    # visible NextFrameId row. `Step_base` is the accumulator+live reading at the
+    # start of the current segment; host-only, so it lives on the hidden seg-base
+    # row. Both reuse free columns on existing rows — no new rows, no shift.
+    style_cell(ws, next_fid_row, 4, 0,
+               font=Font(name="Arial", bold=True, size=11),
+               fill=YELLOW, border=THIN_BORDER, alignment=CENTER)
+    step_acc_value_addr = f"$D${next_fid_row}"
+    style_cell(ws, seg_base_row, 4, 0,
+               font=Font(name="Arial", bold=True, size=11),
+               fill=GREY, border=THIN_BORDER, alignment=CENTER)
+    step_base_value_addr = f"$D${seg_base_row}"
+    # Step_acc_snapshot: Step_accumulator captured at the SEND/EXEC that pushes a
+    # frame. The entered frame's _prep compares it to Step_accumulator to tell
+    # whether it has already banked the stale notes it's about to clear (so the
+    # bank fires once, before the clear). Worker-written at SEND → editable.
+    style_cell(ws, next_fid_row, 5, 0,
+               font=Font(name="Arial", bold=True, size=11),
+               fill=YELLOW, border=THIN_BORDER, alignment=CENTER)
+    step_acc_snapshot_addr = f"$E${next_fid_row}"
     row += 2  # header lands where it always did (next_fid_row + 2); no shift
 
     # Column order matches the SEND-ritual write order so the human types
@@ -1750,6 +1801,9 @@ def build_callstack_sheet(wb, taken_names, max_stack_depth):
         "last_data_row": last_data_row,
         "next_fid_value_addr": next_fid_value_addr,
         "seg_base_value_addr": seg_base_value_addr,
+        "step_acc_value_addr": step_acc_value_addr,
+        "step_base_value_addr": step_base_value_addr,
+        "step_acc_snapshot_addr": step_acc_snapshot_addr,
     }
 
 
@@ -1779,10 +1833,20 @@ def build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list):
 
     style_cell(ws, row, 1, "IREPs", font=SECTION_FONT)
     row += 1
-    write_table_header(ws, row, ["irep_name", "sheet_name", "nregs", "steps_first_row", "notes_range", "value_col"])
+    write_table_header(ws, row, ["irep_name", "sheet_name", "nregs", "steps_first_row", "notes_range", "value_col", "header_rows_range", "live_notes"])
     row += 1
     irep_table_first = row
+    irep_table_row = {}
     for meta in irep_meta_list:
+        irep_table_row[meta["irep_name"]] = row
+        # col 8 (H): live note count for this irep = COUNTA over its notes
+        # range. Live_notes SUMs this column across ALL ireps, so dormant
+        # frames' notes stay counted (a call doesn't drop the total). A formula
+        # so it recalcs live for the in-sheet fence; the host reader counts the
+        # same notes from cell values (cached formula values can be stale).
+        style_cell(ws, row, 8,
+                   f'=IF($E${row}="",0,COUNTA(INDIRECT($E${row})))',
+                   font=NORMAL_FONT, border=THIN_BORDER, alignment=CENTER)
         style_cell(ws, row, 1, meta["irep_name"], font=NORMAL_FONT,
                    border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
         style_cell(ws, row, 2, meta["sheet_name"], font=NORMAL_FONT,
@@ -1809,7 +1873,9 @@ def build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list):
     write_table_header(ws, row, ["key (irep|step)", "row"])
     row += 1
     step_rows_first = row
+    header_block = {}
     for meta in irep_meta_list:
+        block_first = row
         for entry in meta.get("step_header_rows", []):
             key = f'{meta["irep_name"]}|{entry["num"]}'
             style_cell(ws, row, 1, key, font=NORMAL_FONT,
@@ -1817,7 +1883,21 @@ def build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list):
             style_cell(ws, row, 2, entry["row"], font=NORMAL_FONT,
                        border=THIN_BORDER, alignment=CENTER)
             row += 1
+        if row > block_first:
+            header_block[meta["irep_name"]] = (block_first, row - 1)
     step_rows_last = row - 1
+
+    # header_rows_range (Registry_IREPs col 7): per-irep range over THIS irep's
+    # step-header row numbers (col B of the Step-rows block above). The fence's
+    # opcode-boundary gate MATCHes the back-button's landing row against this so
+    # it only fires cleanly between opcodes — never mid-clear (when the landing
+    # is a sub-step row absent from this block). Filtered per irep so a row
+    # number that's a header on one sheet but a sub-row on another can't alias.
+    sheet_quoted = ws.title.replace("'", "''")
+    for irep_name, (bf, bl) in header_block.items():
+        rng = f"'{sheet_quoted}'!$B${bf}:$B${bl}"
+        style_cell(ws, irep_table_row[irep_name], 7, rng, font=ADDR_FONT,
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
 
     return {
         "sheet_name": ws.title,
@@ -1825,6 +1905,7 @@ def build_registry_sheet(wb, taken_names, max_stack_depth, irep_meta_list):
         "irep_table_last": irep_table_last,
         "step_rows_first": step_rows_first,
         "step_rows_last": step_rows_last,
+        "live_count_col": 8,
     }
 
 
@@ -2082,7 +2163,7 @@ def define_nav_paused(wb, paused_sheet_name):
     define_workbook_name(wb, "Nav_paused", f"'{paused_sheet_name}'!$A$1")
 
 
-def define_segment_fence(wb, callstack_meta, done_sheet_name, segment_frames):
+def define_segment_fence(wb, callstack_meta, registry_meta, done_sheet_name, segment_steps):
     """Wire the fixed-size-segment fence.
 
     `Segment_base_fid` and `Segment_fires` are ALWAYS defined so the
@@ -2098,10 +2179,39 @@ def define_segment_fence(wb, callstack_meta, done_sheet_name, segment_frames):
     cs_sheet = quote_sheet(callstack_meta["sheet_name"])
     define_workbook_name(wb, "Segment_base_fid",
                          f"{cs_sheet}!{callstack_meta['seg_base_value_addr']}")
-    if segment_frames and segment_frames > 0:
+
+    # Live (un-cleared) notes across ALL irep sheets. Total executed steps =
+    # Step_accumulator + Live_notes. Summing every sheet (not just the active
+    # one) keeps the total monotonic across calls: a dormant caller's notes stay
+    # counted while a callee runs, so entering a call never drops the total.
+    # SUM over the per-irep COUNTA column → scalar, @-injection-safe.
+    active_irep = _active_frame_irep_expr()
+    reg_sheet = quote_sheet(registry_meta["sheet_name"])
+    lc_col = get_column_letter(registry_meta["live_count_col"])
+    lc_first = registry_meta["irep_table_first"]
+    lc_last = registry_meta["irep_table_last"]
+    define_workbook_name(
+        wb, "Live_notes",
+        f"SUM({reg_sheet}!${lc_col}${lc_first}:${lc_col}${lc_last})")
+
+    if segment_steps and segment_steps > 0:
+        # Step-granular fence: fire when BOTH
+        #   (a) the step odometer (Step_accumulator + Live_notes) advanced
+        #       >= segment size past Step_base, AND
+        #   (b) the back-button's landing row is an opcode boundary (a header row
+        #       of the active irep). The gate (b) is load-bearing: at a clear
+        #       site the worker bumps Step_accumulator BEFORE the paired Delete
+        #       removes those notes, so total transiently over-counts. During
+        #       that window the landing is a sub-step row (absent from the
+        #       header-rows block) so the fence stays inert — it can only fire
+        #       cleanly between opcodes, never mid-clear.
+        landing = _active_frame_target_row_expr()
+        header_range = f"VLOOKUP({active_irep}, Registry_IREPs, 7, FALSE)"
+        at_boundary = f"ISNUMBER(MATCH({landing}, INDIRECT({header_range}), 0))"
         define_workbook_name(
             wb, "Segment_fires",
-            f"(CallStack_next_frame_id - Segment_base_fid) >= {int(segment_frames)}")
+            f"AND((Step_accumulator + Live_notes - Step_base) >= {int(segment_steps)}, "
+            f"{at_boundary})")
     else:
         define_workbook_name(wb, "Segment_fires", "FALSE")
     define_workbook_name(wb, "Nav_segment", f"'{done_sheet_name}'!$A$1")
@@ -2113,7 +2223,7 @@ def back_to_active_frame_link():
     #      (CallStack_next_frame_id) has advanced >= Segment_size frames since
     #      this chunk began; tell the human to paste the `segment` sentinel and
     #      submit. Gated by the `Segment_fires` named range, which is FALSE on
-    #      workbooks compiled without --segment-frames, so this branch is inert
+    #      workbooks compiled without --segment-steps, so this branch is inert
     #      there (same value as before) — no flag threading needed.
     #   1. Exit_code = "stdin" → gets pause sentinel. The CLI is waiting on
     #      terminal stdin; tell the human to save+close.
@@ -2399,6 +2509,14 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
     next_fid_addr = callstack_meta["next_fid_value_addr"]
     define_workbook_name(wb, "CallStack_next_frame_id",
                          f"{cs_sheet}!{next_fid_addr}")
+    # Step-granular fence counter cells (see build_callstack_sheet). Both sit on
+    # rows above the pop-able stack, so they survive every RETURN.
+    define_workbook_name(wb, "Step_accumulator",
+                         f"{cs_sheet}!{callstack_meta['step_acc_value_addr']}")
+    define_workbook_name(wb, "Step_base",
+                         f"{cs_sheet}!{callstack_meta['step_base_value_addr']}")
+    define_workbook_name(wb, "Step_acc_snapshot",
+                         f"{cs_sheet}!{callstack_meta['step_acc_snapshot_addr']}")
     define_workbook_name(wb, "CallStack_first_data_row",
                          str(cs_first))
     # B:H of the active row — frame_id..proc_id. Deleting the ▶ row therefore
@@ -2416,7 +2534,7 @@ def define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta
     reg_last = registry_meta["irep_table_last"]
     if reg_last >= reg_first:
         define_workbook_name(wb, "Registry_IREPs",
-                             f"{reg_sheet}!$A${reg_first}:$F${reg_last}")
+                             f"{reg_sheet}!$A${reg_first}:$G${reg_last}")
 
     sr_first = registry_meta.get("step_rows_first")
     sr_last = registry_meta.get("step_rows_last")
@@ -2989,7 +3107,7 @@ def build_done_sheet(wb, taken_names, uses_stdin=False, uses_extension=False,
 
     # Continue button (row 8): only the in-between resume state shows it.
     # Every terminal state renders "" so the page is a clean dead-end and the
-    # worker just exits the spreadsheet.
+    # worker just exits the spreadsheet — no extra action, no off-taxonomy step.
     if needs_pause:
         style_cell(
             ws, 8, 1,
@@ -3002,7 +3120,7 @@ def build_done_sheet(wb, taken_names, uses_stdin=False, uses_extension=False,
     return ws.title
 
 
-def build_prep_sheet(wb, taken_names):
+def build_prep_sheet(wb, taken_names, segmented=False):
     """One shared sheet every freshly-pushed frame visits once before it
     runs. A recursive irep shares a single sheet across many live frames;
     its notes column can't track them, so on (re-)entry the stale notes of
@@ -3055,23 +3173,68 @@ def build_prep_sheet(wb, taken_names):
     define_workbook_name(wb, "Nav_prep_next_fid", next_fid_cell)
 
     # Only ONE step is ever live: the first one whose work isn't already done.
-    # Each step is "active" when every earlier step is satisfied and its own
-    # isn't. Every other row (already-done OR not-yet-reachable) greys out, so
-    # the user just does the single coloured row instead of scanning the list
-    # for the first non-skip. `gray_N` is the de-emphasis condition (= not
-    # active); `active_N` gates that row's link so only the live step is
-    # clickable, which also enforces the order.
-    active1 = f"NOT({notes_empty})"
-    active2 = f"AND({notes_empty}, NOT({next_fid_advanced}))"
-    active3 = f"AND({notes_empty}, {next_fid_advanced}, NOT({ready_set}))"
-    active4 = f"AND({notes_empty}, {next_fid_advanced}, {ready_set})"
-    gray1 = notes_empty
-    gray2 = f"OR(NOT({notes_empty}), {next_fid_advanced})"
-    gray3 = f"OR(NOT({notes_empty}), NOT({next_fid_advanced}), {ready_set})"
-    gray4 = (
-        f"OR(NOT({notes_empty}), NOT({next_fid_advanced}), NOT({ready_set}))"
-    )
+    # Each step greys out unless it's the single live one; its link is gated so
+    # only that row is clickable, enforcing order. With --segment-steps a
+    # leading BANK step is inserted: on recursion re-entry it adds the stale
+    # notes (about to be cleared) to Step_accumulator, keeping the segment step
+    # count monotonic. `banked` (Step_accumulator moved off the SEND snapshot)
+    # distinguishes the bank from the clear so each fires once, in order.
     dim_font = Font(name="Arial", size=11, color="A6A6A6")
+    banked = "Step_accumulator <> Step_acc_snapshot"
+    bank_active = f"AND(NOT({notes_empty}), NOT({banked}))"
+    clear_active = (f"AND(NOT({notes_empty}), {banked})" if segmented
+                    else f"NOT({notes_empty})")
+    fid_active = f"AND({notes_empty}, NOT({next_fid_advanced}))"
+    ready_active = f"AND({notes_empty}, {next_fid_advanced}, NOT({ready_set}))"
+    go_active = f"AND({notes_empty}, {next_fid_advanced}, {ready_set})"
+
+    specs = []
+    n = 1
+    if segmented:
+        specs.append(dict(
+            active=bank_active, fill=OP_WRITE_FILL, height=34,
+            desc=(f'=IF({notes_empty},'
+                  f'"{n}. This sheet has no other call\'s notes — continue ↓",'
+                  f'"{n}. This sheet shows another call\'s notes — paste this into the Step counter (segment bookkeeping), then clear them below:")'),
+            value=f'=IF({bank_active}, Step_accumulator + COUNTA(Nav_prep_notes), "")',
+            link=f'=IF({bank_active}, HYPERLINK("#Step_accumulator", "→ Step counter cell"), "")',
+        ))
+        n += 1
+    specs.append(dict(
+        active=clear_active, fill=OP_DELETE_FILL, height=34,
+        desc=(f'=IF({notes_empty},'
+              f'"{n}. The sheet you are entering has no notes — continue ↓",'
+              f'"{n}. Select the Notes column of " & {active_irep} & '
+              f'" and press Delete (it shows another call\'s notes):")'),
+        value="x",
+        link=f'=IF({notes_empty}, "", HYPERLINK("#Nav_prep_notes", "→ select Notes to delete"))',
+    ))
+    n += 1
+    specs.append(dict(
+        active=fid_active, fill=OP_WRITE_FILL, height=34,
+        desc=(f'=IF({next_fid_advanced},'
+              f'"{n}. NextFrameId is already past this frame — continue ↓",'
+              f'"{n}. NextFrameId needs to advance. Type this number into the NextFrameId cell at the top of CallStack: " & ('
+              f"{next_fid_target}) & \" (don't paste the formula — type the literal number)\")"),
+        value=f'=IF({fid_active}, {next_fid_target}, "")',
+        link=f'=IF({fid_active}, HYPERLINK("#Nav_prep_next_fid", "→ NextFrameId counter"), "")',
+    ))
+    n += 1
+    specs.append(dict(
+        active=ready_active, fill=OP_WRITE_FILL, height=30,
+        desc=(f'=IF({ready_set},'
+              f'"{n}. This frame is already marked ready — continue ↓",'
+              f'"{n}. Put a checkmark in the active (▶) frame\'s ready cell on CallStack:")'),
+        value="✓",
+        link=f'=IF({ready_active}, HYPERLINK("#Nav_prep_ready", "→ ready cell (▶)"), "")',
+    ))
+    n += 1
+    specs.append(dict(
+        active=go_active, fill=OP_NAV_FILL, height=24,
+        desc=f"{n}. Done — go run the frame:",
+        value="x",
+        link=f'=IF({go_active}, HYPERLINK("#Nav_back_active_frame", "→ Next step"), "")',
+    ))
 
     row = 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=4)
@@ -3115,113 +3278,32 @@ def build_prep_sheet(wb, taken_names):
     row += 1
 
     landing_row = row
-    p1 = (
-        f'=IF({notes_empty},'
-        f'"1. The sheet you are entering has no notes — continue ↓",'
-        f'"1. Select the Notes column of " & {active_irep} & '
-        f'" and press Delete (it shows another call\'s notes):")'
-    )
-    style_cell(ws, row, 1, p1, font=NORMAL_FONT, fill=OP_DELETE_FILL,
-               border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-    style_cell(ws, row, 2, "x", font=NORMAL_FONT, fill=OP_DELETE_FILL,
-               border=THIN_BORDER, alignment=CENTER)
-    style_cell(ws, row, 3, prep_note, font=ITALIC_FONT, fill=OP_DELETE_FILL,
-               border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-    style_cell(ws, row, 4,
-               '=IF(' + notes_empty + ', "", HYPERLINK("#Nav_prep_notes", '
-               '"→ select Notes to delete"))',
-               font=NORMAL_FONT, fill=OP_DELETE_FILL, border=THIN_BORDER,
-               alignment=WRAP_TOP_LEFT)
-    ws.conditional_formatting.add(
-        f"A{row}:D{row}",
-        FormulaRule(formula=[gray1], fill=GREY, font=dim_font,
-                    stopIfTrue=True),
-    )
-    ws.row_dimensions[row].height = 34
-    row += 1
-
-    p_fid = (
-        f'=IF({next_fid_advanced},'
-        f'"2. NextFrameId is already past this frame — continue ↓",'
-        f'"2. NextFrameId needs to advance. Type this number into the NextFrameId cell at the top of CallStack: " & ('
-        f"{next_fid_target}) & \" (don't paste the formula — type the literal number)\")"
-    )
-    style_cell(ws, row, 1, p_fid, font=NORMAL_FONT, fill=OP_WRITE_FILL,
-               border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-    style_cell(ws, row, 2,
-               f'=IF({active2}, {next_fid_target}, "")',
-               font=NORMAL_FONT, fill=OP_WRITE_FILL,
-               border=THIN_BORDER, alignment=CENTER)
-    style_cell(ws, row, 3, prep_note, font=ITALIC_FONT, fill=OP_WRITE_FILL,
-               border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-    style_cell(ws, row, 4,
-               '=IF(' + active2 + ', HYPERLINK("#Nav_prep_next_fid", '
-               '"→ NextFrameId counter"), "")',
-               font=NORMAL_FONT, fill=OP_WRITE_FILL, border=THIN_BORDER,
-               alignment=WRAP_TOP_LEFT)
-    ws.conditional_formatting.add(
-        f"A{row}:D{row}",
-        FormulaRule(formula=[gray2], fill=GREY, font=dim_font,
-                    stopIfTrue=True),
-    )
-    ws.row_dimensions[row].height = 34
-    row += 1
-
-    p2 = (
-        f'=IF({ready_set},'
-        f'"3. This frame is already marked ready — continue ↓",'
-        f'"3. Put a checkmark in the active (▶) frame\'s ready cell on '
-        f'CallStack:")'
-    )
-    style_cell(ws, row, 1, p2, font=NORMAL_FONT, fill=OP_WRITE_FILL,
-               border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-    style_cell(ws, row, 2, "✓", font=NORMAL_FONT, fill=OP_WRITE_FILL,
-               border=THIN_BORDER, alignment=CENTER)
-    style_cell(ws, row, 3, prep_note, font=ITALIC_FONT, fill=OP_WRITE_FILL,
-               border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-    style_cell(ws, row, 4,
-               '=IF(' + active3 + ', HYPERLINK("#Nav_prep_ready", '
-               '"→ ready cell (▶)"), "")',
-               font=NORMAL_FONT, fill=OP_WRITE_FILL, border=THIN_BORDER,
-               alignment=WRAP_TOP_LEFT)
-    ws.conditional_formatting.add(
-        f"A{row}:D{row}",
-        FormulaRule(formula=[gray3], fill=GREY, font=dim_font,
-                    stopIfTrue=True),
-    )
-    ws.row_dimensions[row].height = 30
-    row += 1
-
-    style_cell(ws, row, 1, "4. Done — go run the frame:", font=NORMAL_FONT,
-               fill=OP_NAV_FILL, border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-    style_cell(ws, row, 2, "x", font=NORMAL_FONT, fill=OP_NAV_FILL,
-               border=THIN_BORDER, alignment=CENTER)
-    style_cell(ws, row, 3, prep_note, font=ITALIC_FONT, fill=OP_NAV_FILL,
-               border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
-    style_cell(ws, row, 4,
-               '=IF(' + active4 + ', HYPERLINK("#Nav_back_active_frame", '
-               '"→ Next step"), "")',
-               font=NORMAL_FONT, fill=OP_NAV_FILL, border=THIN_BORDER,
-               alignment=WRAP_TOP_LEFT)
-    ws.conditional_formatting.add(
-        f"A{row}:D{row}",
-        FormulaRule(formula=[gray4], fill=GREY, font=dim_font,
-                    stopIfTrue=True),
-    )
-    ws.row_dimensions[row].height = 24
+    for spec in specs:
+        style_cell(ws, row, 1, spec["desc"], font=NORMAL_FONT, fill=spec["fill"],
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, 2, spec["value"], font=NORMAL_FONT, fill=spec["fill"],
+                   border=THIN_BORDER, alignment=CENTER)
+        style_cell(ws, row, 3, prep_note, font=ITALIC_FONT, fill=spec["fill"],
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        style_cell(ws, row, 4, spec["link"], font=NORMAL_FONT, fill=spec["fill"],
+                   border=THIN_BORDER, alignment=WRAP_TOP_LEFT)
+        ws.conditional_formatting.add(
+            f"A{row}:D{row}",
+            FormulaRule(formula=[f"NOT({spec['active']})"], fill=GREY,
+                        font=dim_font, stopIfTrue=True),
+        )
+        ws.row_dimensions[row].height = spec["height"]
+        row += 1
 
     prep_q = quote_sheet(title)
-    # Land on the value cell (col B) of whichever step is live, not the static
-    # top of the list — so the "→ Next step" link drops the user straight on
-    # the one executable row. Same active_N partition as the grey-out, so
-    # exactly one branch ever matches.
-    r1, r2, r3, r4 = landing_row, landing_row + 1, landing_row + 2, landing_row + 3
-    landing_formula = (
-        f"IF({active1}, {prep_q}!$B${r1}, "
-        f"IF({active2}, {prep_q}!$B${r2}, "
-        f"IF({active3}, {prep_q}!$B${r3}, {prep_q}!$B${r4})))"
-    )
-    define_workbook_name(wb, "Nav_prep_landing", landing_formula)
+    # Land on the value cell (col B) of whichever step is live — the "→ Next
+    # step" link drops the user straight on the one executable row. Same active
+    # partition as the grey-out, so exactly one branch ever matches.
+    landing = f"{prep_q}!$B${landing_row + len(specs) - 1}"
+    for i in reversed(range(len(specs) - 1)):
+        landing = (f"IF({specs[i]['active']}, {prep_q}!$B${landing_row + i}, "
+                   f"{landing})")
+    define_workbook_name(wb, "Nav_prep_landing", landing)
     return {"sheet_name": title, "landing_row": landing_row}
 
 
@@ -3232,9 +3314,9 @@ def main():
     hide_debug = bool(data.get("hide_debug", False))
     max_stack_depth = int(data.get("max_stack_depth", 8))
     object_heap_size = int(data.get("object_heap_size", 500))
-    # Fixed-size segments: fence the walkthrough every `segment_frames` advances
+    # Fixed-size segments: fence the walkthrough every `segment_steps` advances
     # of the work odometer (CallStack_next_frame_id). 0 disables segmentation.
-    segment_frames = int(data.get("segment_frames", 0) or 0)
+    segment_steps = int(data.get("segment_steps", 0) or 0)
     scan = data.get("scan") or {}
     max_nregs = int(scan.get("max_nregs") or 1)
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
@@ -3287,10 +3369,10 @@ def main():
     # the Continue button there for the human to pick the program back up.
     done_sheet_name = build_done_sheet(
         wb, taken_names, uses_stdin=uses_stdin, uses_extension=uses_extension,
-        segmented=(segment_frames > 0))
+        segmented=(segment_steps > 0))
     if uses_extension:
         build_crash_sheet(wb, taken_names)
-    build_prep_sheet(wb, taken_names)
+    build_prep_sheet(wb, taken_names, segment_steps > 0)
 
     define_workbook_named_ranges(wb, vmstack_meta, callstack_meta, registry_meta, object_heap_meta, stdout_meta, stdin_meta, extension_meta)
     define_irep_editable_names(wb, irep_meta_list)
@@ -3298,7 +3380,7 @@ def main():
     define_nav_back_active_frame(wb)
     define_nav_done(wb, done_sheet_name)
     define_nav_paused(wb, done_sheet_name)
-    define_segment_fence(wb, callstack_meta, done_sheet_name, segment_frames)
+    define_segment_fence(wb, callstack_meta, registry_meta, done_sheet_name, segment_steps)
     define_callstack_row_nav_names(wb, callstack_meta)
     wire_irep_formulas(wb, irep_meta_list)
     wire_vmstack_formulas(wb, vmstack_meta)

@@ -18,7 +18,7 @@ module HumanRuby
                    trace: nil, policy: nil, ledger: nil, pricing: nil, counter: nil,
                    max_attempts: 3, max_fails: 3, hit_timeout: nil,
                    reward: 0.0, resume: nil, source_id: nil, checkpoint: nil,
-                   segment_frames: 0, canonical_seed: nil)
+                   segment_steps: 0, canonical_seed: nil)
       @platform = platform
       @out = out
       @err = err
@@ -26,7 +26,7 @@ module HumanRuby
       @verbose = verbose
       @max_segments = max_segments
       @read_retries = read_retries
-      @segment_frames = segment_frames.to_i
+      @segment_steps = segment_steps.to_i
       @canonical_seed = canonical_seed
       @reader = reader || method(:default_read_state)
       @pause = pause || PauseHandler.new
@@ -76,12 +76,11 @@ module HumanRuby
             return exit_code_for(state["exit_code"])
           end
 
-          # Otherwise this is a fixed-size-segment fence. The policy accepted
-          # the submission (reached_stop? saw the work counter advance >= K
-          # past the base), and the worker typed no sentinel — so re-base the
-          # submitted sheet to the current odometer and let the loop re-seed
-          # the next segment from it.
-          prepare_segment_seed(result.sheet_path, state["next_frame_id"])
+          # Otherwise this is a fixed-size-segment fence. The policy accepted the
+          # submission (the step odometer advanced >= K past the base) and the
+          # worker typed no sentinel — re-base the submitted sheet to the current
+          # step odometer and re-seed the next segment from it.
+          prepare_segment_seed(result.sheet_path, state["step_total"])
         end
 
         seed_path = result.sheet_path
@@ -161,22 +160,23 @@ module HumanRuby
       fence_reached?(state)
     end
 
-    # Fixed-size-segment fence: the work odometer advanced at least
-    # `@segment_frames` frames past the segment's base. The worker types no
-    # sentinel — the host infers the boundary from the counter the sheet
-    # already tracks. Off (segment_frames == 0) → never a fence.
+    # Fixed-size-segment fence: the step odometer (Step_accumulator + live
+    # notes) advanced at least `@segment_steps` steps past the segment's base.
+    # The worker types no sentinel — the host infers the boundary from the
+    # counters the sheet already tracks. Off (segment_steps == 0) → never a
+    # fence.
     def fence_reached?(state)
-      return false unless @segment_frames.positive?
+      return false unless @segment_steps.positive?
 
-      (state["next_frame_id"].to_i - state["segment_base"].to_i) >= @segment_frames
+      (state["step_total"].to_i - state["step_base"].to_i) >= @segment_steps
     end
 
     def blank_exit_code?(code)
       code.nil? || code.to_s.strip.empty?
     end
 
-    def prepare_segment_seed(sheet_path, next_frame_id)
-      base = next_frame_id || 0
+    def prepare_segment_seed(sheet_path, step_total)
+      base = step_total || 0
       result = @pause.prepare_segment_seed(sheet_path, base)
       raise "human-ruby: segment-seed write failed: #{result.error}" unless result.ok
     end
