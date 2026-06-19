@@ -52,6 +52,7 @@ class TestCompiledFormulas < Minitest::Test
                  "_Registry sheet should be hidden")
 
     full_xml, status = Open3.capture2("unzip", "-p", @out_path)
+    full_xml = full_xml.scrub
     assert status.success?, "failed to read xlsx contents"
 
     %w[irep_main REGISTERS STEPS :bump :repeat].each do |snippet|
@@ -76,6 +77,7 @@ class TestCompiledFormulas < Minitest::Test
     end
 
     full_xml, status = Open3.capture2("unzip", "-p", @out_path)
+    full_xml = full_xml.scrub
     assert status.success?
 
     [
@@ -100,6 +102,7 @@ class TestCompiledFormulas < Minitest::Test
     assert status.success?, "CLI failed compiling talk_demo.rb: #{output}"
 
     full_xml, status = Open3.capture2("unzip", "-p", @out_path)
+    full_xml = full_xml.scrub
     assert status.success?
 
     refute_includes full_xml, "{{ARGC_COL}}",
@@ -123,6 +126,7 @@ class TestCompiledFormulas < Minitest::Test
     assert status.success?, "CLI failed compiling talk_demo.rb: #{output}"
 
     full_xml, status = Open3.capture2("unzip", "-p", @out_path)
+    full_xml = full_xml.scrub
     assert status.success?
 
     # `Set Rn to:` steps become a conditional description that renders the
@@ -244,6 +248,7 @@ class TestCompiledFormulas < Minitest::Test
     assert status.success?, "CLI failed: #{output}"
 
     full_xml, status = Open3.capture2("unzip", "-p", @out_path)
+    full_xml = full_xml.scrub
     assert status.success?
 
     refute_includes full_xml, "{{ARGC_COL}}"
@@ -262,6 +267,7 @@ class TestCompiledFormulas < Minitest::Test
     assert status.success?, "CLI failed compiling talk_demo.rb: #{output}"
 
     full_xml, status = Open3.capture2("unzip", "-p", @out_path)
+    full_xml = full_xml.scrub
     assert status.success?
 
     assert_match(%r{IF\(SUM\(\$H\$\d+:\$H\$\d+\)=0, "[^"]*IN SYNC"},
@@ -280,6 +286,7 @@ class TestCompiledFormulas < Minitest::Test
     assert status.success?, "CLI failed: #{output}"
 
     full_xml, status = Open3.capture2("unzip", "-p", @out_path)
+    full_xml = full_xml.scrub
     assert status.success?
 
     assert_match(%r{IF\(SUM\(\$G\$\d+:\$G\$\d+\)=0, "[^"]*IN SYNC"},
@@ -458,6 +465,7 @@ class TestCompiledFormulas < Minitest::Test
       workbook_xml, status = Open3.capture2("unzip", "-p", out, "xl/workbook.xml")
       assert status.success?
       full_xml, status = Open3.capture2("unzip", "-p", out)
+      full_xml = full_xml.scrub
       assert status.success?
 
       # Part A: irep registers anchor on the active frame, not first match.
@@ -948,6 +956,7 @@ class TestCompiledFormulas < Minitest::Test
       end
 
       full_xml, status = Open3.capture2("unzip", "-p", out)
+      full_xml = full_xml.scrub
       assert status.success?
 
       assert_includes full_xml,
@@ -1003,6 +1012,7 @@ class TestCompiledFormulas < Minitest::Test
                    "Nav_paused must alias to Done (the merged landing page)")
 
       full_xml, status = Open3.capture2("unzip", "-p", out)
+      full_xml = full_xml.scrub
       assert status.success?
 
       # Back-button must short-circuit on Exit_code = "stdin" — the
@@ -1053,6 +1063,7 @@ class TestCompiledFormulas < Minitest::Test
                  "Nav_paused must alias to Done so the formula branch stays valid")
 
     full_xml, status = Open3.capture2("unzip", "-p", @out_path)
+    full_xml = full_xml.scrub
     assert status.success?
 
     # No dynamic title formula in the non-gets case — the title is the
@@ -1082,6 +1093,7 @@ class TestCompiledFormulas < Minitest::Test
       assert status.success?, "CLI failed: #{output}"
 
       full_xml, status = Open3.capture2("unzip", "-p", out)
+      full_xml = full_xml.scrub
       assert status.success?
 
       assert_includes full_xml, 'IF(Segment_fires, HYPERLINK("#Nav_segment"',
@@ -1118,6 +1130,7 @@ class TestCompiledFormulas < Minitest::Test
       assert status.success?, "CLI failed: #{output}"
 
       full_xml, status = Open3.capture2("unzip", "-p", out)
+      full_xml = full_xml.scrub
       assert status.success?
 
       assert_includes full_xml,
