@@ -51,6 +51,11 @@ Rules for this test type:
 
 ## Excel formula trap: implicit `@` injection
 
+> Handled — not a live risk. Apply the rules below when *emitting* formulas; do
+> NOT raise this in summaries, plans, or caveats unless a formula actually
+> returns its IFERROR fallback despite correct-looking data. Hasn't recurred
+> since this note was added.
+
 openpyxl writes formulas in legacy mode without the dynamic-array flag. When Excel loads a workbook and sees a formula whose shape *could* return an array, it silently injects `@` (the implicit-intersection operator) in front of range references and named-range names, which collapses them to a single cell and breaks the formula. `IFERROR` swallows the error and you see a fallback string instead of a real value, which makes the bug very hard to diagnose.
 
 We've hit this twice already — once with `LET` (every named bound by `LET` got `@<name>` injected) and once with array `MATCH` over a product of two ranges (`MATCH(1, (A=x)*(B=y), 0)` → `(@A=x)*(@B=y)`). The fix is the same in both cases: avoid the formula shape that triggers legacy mode, rather than fight the `@` injection.
