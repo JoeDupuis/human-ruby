@@ -91,6 +91,11 @@ class SheetParser(HTMLParser):
                 "bg": (a.get("bgcolor") or "").upper() or None,
                 "text": "",
                 "href": None,
+                # LibreOffice's HTML export stamps numeric (and boolean) cells
+                # with an `sdval` attribute; text cells have none. That is the
+                # cell's resolved type, so we carry it through to mirror a real
+                # values-only paste (which preserves number-vs-text).
+                "num": "sdval" in a,
             }
             for dr in range(rs):
                 for dc in range(cs):
@@ -266,6 +271,25 @@ def coerce_value(text):
     return text
 
 
+def paste_value(text, is_number):
+    """Faithful values-only paste: a numeric source keeps its number, a text
+    source stays text even when it looks numeric.
+
+    A worker in Excel/Sheets does a values-only paste, which preserves the
+    source cell's type. The old path ran coerce_value() on *every* value, so
+    text "2" became the number 2 — masking the number<text comparison runaway
+    (the engine ranks every number below every text, so `4 < "2"` is TRUE and
+    an `i < n` loop never exits). LibreOffice's calc engine ranks the same way,
+    so once we stop pre-coercing text, the headless executor reproduces the bug
+    the real engine has. `is_number` is "did this cell carry sdval" (see
+    SheetParser); numeric cells go through coerce_value unchanged."""
+    if text is None or text == "":
+        return None
+    if is_number:
+        return coerce_value(text)
+    return text
+
+
 # ---- probe sheet -----------------------------------------------------------
 #
 # The executor doesn't decide where to go next — the spreadsheet does. We
@@ -380,6 +404,7 @@ def act_on_row(wb, sheet_name, row, body_col, value_col, notes_col, link_col,
     # parser already drops pure-whitespace data chunks, so anything left
     # is real cell content.
     value_text = (value_cell.get("text") or "")
+    value_num  = bool(value_cell.get("num"))
     body_bg    = (body_cell.get("bg") or "").upper()
     href       = link_cell.get("href")
 
@@ -422,7 +447,7 @@ def act_on_row(wb, sheet_name, row, body_col, value_col, notes_col, link_col,
                 ws.cell(row=row, column=notes_col).value = None
                 log_entry["suppress_stamp"] = "backward jump"
     elif action == "WRITE":
-        apply_write(wb, value_text, href, grids, probes, log_entry)
+        apply_write(wb, value_text, value_num, href, grids, probes, log_entry)
     elif action == "DELETE":
         apply_delete(wb, href, grids, probes, log_entry)
     elif action == "SYNC":
@@ -673,11 +698,11 @@ def apply_jump(wb, sheet_name, current_row, href, notes_col, log_entry):
     return False
 
 
-def apply_write(wb, value_text, href, grids, probes, log_entry):
+def apply_write(wb, value_text, value_num, href, grids, probes, log_entry):
     kind, val = parse_href(href)
     if kind == "cell":
         sheet, cell = val
-        wb[sheet][cell] = coerce_value(value_text)
+        wb[sheet][cell] = paste_value(value_text, value_num)
         log_entry["target"] = f"{sheet}!{cell}"
         return
     if kind == "name":
@@ -688,7 +713,7 @@ def apply_write(wb, value_text, href, grids, probes, log_entry):
                 log_entry["error"] = f"probe for {val} was {addr!r}"
                 return
             sheet, row, col_letter = loc
-            wb[sheet][f"{col_letter}{row}"] = coerce_value(value_text)
+            wb[sheet][f"{col_letter}{row}"] = paste_value(value_text, value_num)
             log_entry["target"] = f"{sheet}!{col_letter}{row} (via probe {val})"
             return
         rng = resolve_defined_name_range(wb, val)
@@ -698,7 +723,7 @@ def apply_write(wb, value_text, href, grids, probes, log_entry):
         sheet, coord = rng
         if ":" in coord:
             coord = coord.split(":")[0]
-        wb[sheet][coord] = coerce_value(value_text)
+        wb[sheet][coord] = paste_value(value_text, value_num)
         log_entry["target"] = f"{sheet}!{coord} (via name {val})"
         return
     log_entry["target"] = "(no link — treated as skip)"
@@ -823,7 +848,7 @@ def apply_sync(wb, href, active_sheet, grids, log_entry):
     for rr in range(min_row, max_row + 1):
         cell = src_grid.get((rr - 1, src_col - 1), {})
         text = (cell.get("text") or "").strip()
-        wb[sheet].cell(row=rr, column=tgt_col).value = coerce_value(text)
+        wb[sheet].cell(row=rr, column=tgt_col).value = paste_value(text, bool(cell.get("num")))
     log_entry["target"] = f"{sheet}!{tgt_letter}{min_row}:{tgt_letter}{max_row} (from {src_letter})"
 
 

@@ -75,4 +75,25 @@ class TestE2ERun < E2ERunTest
     RUBY
     assert_program source: src, stdout: ["6"], max_steps: 300
   end
+
+  # Regression for the number<text coercion runaway. The loop bound `n`
+  # resolves to numeric-looking TEXT; web Excel (and LibreOffice's engine)
+  # rank every number below every text, so without the order-comparison
+  # VALUE() coercion `i < n` evaluates TRUE forever and the loop never exits.
+  # The type-preserving executor keeps `n` as text (a faithful values-paste,
+  # not the old int()-coercion), so --auto reproduces the runaway and this
+  # guards the fix end-to-end. The correct walk finishes in ~46 ticks; the
+  # max_steps cap means a regression runs away and FAILS at the cap rather
+  # than locking the runner forever.
+  def test_while_loop_with_text_bound_does_not_run_away
+    src = <<~RUBY
+      i = 0
+      n = 3
+      while i < n
+        i = i + 1
+      end
+      puts i
+    RUBY
+    assert_program source: src, stdout: ["3"], max_steps: 90
+  end
 end
