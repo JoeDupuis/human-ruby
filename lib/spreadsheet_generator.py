@@ -3238,7 +3238,7 @@ def build_prep_sheet(wb, taken_names, segmented=False):
 
     row = 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=4)
-    style_cell(ws, row, 1, "Prep the sheet you're entering", font=TITLE_FONT)
+    style_cell(ws, row, 1, "Frame prep sheet", font=TITLE_FONT)
     row += 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=4)
     style_cell(
@@ -3254,14 +3254,7 @@ def build_prep_sheet(wb, taken_names, segmented=False):
     ws.row_dimensions[row].height = 50
     row += 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=4)
-    style_cell(
-        ws, row, 1,
-        "You're entering a frame for the first time. If this method is "
-        "already running further up the stack (recursion), its sheet still "
-        "shows that other call's notes — clear them, mark this frame ready, "
-        "then go run it. Do these in order.",
-        font=ITALIC_FONT, alignment=WRAP_TOP_LEFT,
-    )
+    style_cell(ws, row, 1, "", font=ITALIC_FONT, alignment=WRAP_TOP_LEFT)
     ws.row_dimensions[row].height = 44
     row += 1
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=4)
