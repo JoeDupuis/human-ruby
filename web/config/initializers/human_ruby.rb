@@ -8,5 +8,3 @@ require "step_counter"
 require "trace_store"
 require "human_ruby/extensions"
 require "human_ruby/graph_client"
-
-Dir[File.join(lib, "extensions", "*.rb")].sort.each { |f| require f }
