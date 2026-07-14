@@ -1,5 +1,5 @@
 <tr id="run_segment_<%= segment.id %>">
   <td>Task <%= segment.position %></td>
   <td><span class="badge badge-<%= segment.status %>"><%= segment.status %></span></td>
-  <td><%= link_to "open", segment_path(segment) %></td>
+  <td><%= link_to "open", segment_path(segment), target: "_blank", rel: "noopener" %></td>
 </tr>

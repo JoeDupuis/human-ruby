@@ -27,6 +27,11 @@
 
 <% if @run.pool? %>
   <h2>Work</h2>
+  <% segment = @run.segments.order(:id).last %>
+  <% if !@run.finished? && (segment.nil? || segment.finished?) %>
+    <%= render "runs/preparing_card",
+               message: segment ? "Reading the results — the next task is coming up…" : "Preparing your spreadsheet — this takes a few seconds…" %>
+  <% end %>
   <table class="segments">
     <thead><tr><th>Task</th><th>Status</th><th></th></tr></thead>
     <tbody id="run_segments">

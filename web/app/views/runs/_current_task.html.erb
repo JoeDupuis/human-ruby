@@ -3,16 +3,8 @@
 <% if run.finished? %>
   <%# nothing — the status line already says how it ended %>
 <% elsif segment.nil? || !segment.claimed? %>
-  <div class="task-card preparing">
-    <span class="spinner" aria-hidden="true"></span>
-    <span>
-      <% if segment && segment.finished? %>
-        Reading your spreadsheet…
-      <% else %>
-        Preparing your spreadsheet — this takes a few seconds…
-      <% end %>
-    </span>
-  </div>
+  <%= render "runs/preparing_card",
+             message: segment&.finished? ? "Reading your spreadsheet…" : "Preparing your spreadsheet — this takes a few seconds…" %>
 <% else %>
   <div class="task-card">
     <p>

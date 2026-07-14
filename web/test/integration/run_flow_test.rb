@@ -37,6 +37,35 @@ class RunFlowTest < ActionDispatch::IntegrationTest
     assert_equal 422, response.status
   end
 
+  test "a pool run shows a preparing spinner until a task is up, and between tasks" do
+    run = make_run(visibility: "pool", status: "compiling")
+
+    get run_path(run)
+    assert_select ".task-card.preparing .spinner"
+    assert_includes response.body, "Preparing your spreadsheet"
+
+    segment = make_segment(run)
+    get run_path(run)
+    assert_select ".task-card.preparing", count: 0
+
+    segment.update!(status: "settled")
+    get run_path(run)
+    assert_select ".task-card.preparing .spinner"
+    assert_includes response.body, "the next task is coming up"
+
+    run.update!(status: "succeeded")
+    get run_path(run)
+    assert_select ".task-card.preparing", count: 0
+  end
+
+  test "a pool run's task links open tasks#show in a new tab" do
+    run = make_run(visibility: "pool", status: "running")
+    segment = make_segment(run)
+
+    get run_path(run)
+    assert_select "a[href=?][target=_blank]", segment_path(segment), text: "open"
+  end
+
   test "typing into the terminal queues stdin and echoes it" do
     run = make_run(status: "waiting_stdin")
 
