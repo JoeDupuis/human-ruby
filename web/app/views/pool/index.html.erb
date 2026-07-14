@@ -1,0 +1,19 @@
+<% content_for :title, "worker pool — human-ruby" %>
+<%= turbo_stream_from "pool" %>
+
+<h1>Worker pool</h1>
+<p class="hint">
+  Ruby programs waiting for a human CPU. Claim one to get the spreadsheet
+  where you'll execute it by hand — each task can be claimed exactly once.
+</p>
+
+<table class="segments">
+  <thead><tr><th>Program</th><th></th></tr></thead>
+  <tbody id="pool_segments">
+    <%= render partial: "segments/pool_row", collection: @segments, as: :segment %>
+  </tbody>
+</table>
+
+<% if @segments.empty? %>
+  <p class="hint">Nothing to execute right now. Submit a program on the <%= link_to "New run", root_path %> page!</p>
+<% end %>

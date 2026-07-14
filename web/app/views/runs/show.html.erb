@@ -1,0 +1,37 @@
+<% content_for :title, "run #{@run.token.first(8)} — human-ruby" %>
+<%= turbo_stream_from @run %>
+<% unless @run.finished? %>
+  <div data-controller="poll-refresh" data-poll-refresh-interval-value="3000"></div>
+<% end %>
+
+<h1><%= @run.name.presence || "Run" %> <code><%= @run.token.first(8) %></code></h1>
+<% unless @run.pool? %>
+  <p class="hint">Private run — you execute it yourself, right from this page.</p>
+  <%= render "runs/current_task", run: @run %>
+<% end %>
+
+<details class="source">
+  <summary>Program source</summary>
+  <pre class="code"><%= @run.source %></pre>
+</details>
+
+<div class="terminal">
+  <div id="terminal_events">
+    <%= render partial: "terminal_events/terminal_event",
+               collection: @run.terminal_events.order(:id), as: :terminal_event %>
+  </div>
+  <div id="run_status">
+    <%= render "runs/status", run: @run %>
+  </div>
+</div>
+
+<% if @run.pool? %>
+  <h2>Work</h2>
+  <table class="segments">
+    <thead><tr><th>Task</th><th>Status</th><th></th></tr></thead>
+    <tbody id="run_segments">
+      <%= render partial: "segments/run_row",
+                 collection: @run.segments.order(:position, :id), as: :segment %>
+    </tbody>
+  </table>
+<% end %>

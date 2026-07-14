@@ -1,0 +1,26 @@
+<div class="status-line status-<%= run.status %>">
+  <% case run.status %>
+  <% when "queued" %>
+    <span class="badge">queued</span> waiting for a worker slot…
+  <% when "compiling" %>
+    <span class="badge">compiling</span> mruby → bytecode → spreadsheet…
+  <% when "running" %>
+    <span class="badge">running</span> humans are executing your program…
+  <% when "waiting_stdin" %>
+    <span class="badge blink">stdin</span> the program is waiting for input:
+  <% when "succeeded" %>
+    <span class="badge">exit</span> program finished with exit code <%= run.exit_code %>
+  <% when "failed" %>
+    <span class="badge">failed</span> <%= run.error %>
+  <% end %>
+</div>
+
+<% if run.waiting_stdin? %>
+  <%= form_with url: run_stdin_lines_path(run), class: "stdin-form" do |f| %>
+    <span class="prompt">&gt;</span>
+    <%# turbo-permanent: the poll-refresh morph must not wipe half-typed input %>
+    <%= f.text_field :body, autofocus: true, autocomplete: "off",
+                     id: "stdin_input", data: { turbo_permanent: true } %>
+    <%= f.submit "Send" %>
+  <% end %>
+<% end %>

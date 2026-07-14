@@ -1,0 +1,53 @@
+<% content_for :title, "task — human-ruby" %>
+<%= turbo_stream_from @segment.run %>
+<% unless @segment.finished? %>
+  <div data-controller="poll-refresh" data-poll-refresh-interval-value="3000"></div>
+<% end %>
+
+<h1>Be the CPU — <%= @segment.run.name %> <span class="badge badge-<%= @segment.status %>"><%= @segment.status %></span></h1>
+
+<% if @segment.open? %>
+  <p>
+    Claiming this task gives you — and only you — the link to the spreadsheet
+    where you'll execute real Ruby bytecode by hand.
+  </p>
+  <ul class="hint">
+    <li>One claim per task: once you claim it, nobody else can.</li>
+    <li>You'll follow step-by-step instructions in the sheet — no coding knowledge needed.</li>
+    <li>When you're finished (or stuck), come back here and submit.</li>
+  </ul>
+  <%= button_to "Claim this program", claim_segment_path(@segment), class: "primary" %>
+
+<% elsif @segment.claimed? && @segment.claimed_by?(current_worker_id) %>
+  <p><strong>This one is yours.</strong></p>
+  <ol>
+    <li>
+      <%= link_to "Open the spreadsheet", @segment.edit_url, target: "_blank", rel: "noopener", class: "primary" %>
+      — it opens in Excel for the web, no sign-in needed.
+    </li>
+    <li>Follow the instructions on the first sheet, step by step.</li>
+    <li>The sheet tells you when you're done. Close the tab and come back here.</li>
+  </ol>
+
+  <%= form_with url: complete_segment_path(@segment), class: "complete-form" do |f| %>
+    <div class="actions">
+      <%= f.submit "I finished", name: "outcome", value: "done", class: "primary" %>
+      <%= f.submit "Stuck (reset)", name: "outcome", value: "stuck" %>
+    </div>
+  <% end %>
+
+<% elsif @segment.claimed? %>
+  <p>This task was already claimed by someone else. Tasks can only be claimed once.</p>
+  <p><%= link_to "Find another program in the pool", pool_path %></p>
+
+<% elsif @segment.submitted? || @segment.status == "settled" %>
+  <p>This task has been submitted<%= " — thank you!" if @segment.claimed_by?(current_worker_id) %></p>
+  <p><%= link_to "Find another program in the pool", pool_path %></p>
+
+<% else %>
+  <p>This task was cancelled — its run ended or was re-dispatched.</p>
+  <p><%= link_to "Find another program in the pool", pool_path %></p>
+<% end %>
+
+<h2>The program you're running</h2>
+<pre class="code"><%= @segment.run.source %></pre>

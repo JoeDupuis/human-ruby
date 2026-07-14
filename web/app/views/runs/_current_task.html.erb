@@ -1,0 +1,27 @@
+<% segment = run.segments.order(:id).last %>
+
+<% if run.finished? %>
+  <%# nothing — the status line already says how it ended %>
+<% elsif segment.nil? || !segment.claimed? %>
+  <div class="task-card preparing">
+    <span class="spinner" aria-hidden="true"></span>
+    <span>
+      <% if segment && segment.finished? %>
+        Reading your spreadsheet…
+      <% else %>
+        Preparing your spreadsheet — this takes a few seconds…
+      <% end %>
+    </span>
+  </div>
+<% else %>
+  <div class="task-card">
+    <p>
+      <%= link_to "Open the spreadsheet", segment.edit_url, target: "_blank", rel: "noopener", class: "primary" %>
+      <span class="hint">— execute it step by step; when the sheet says you're done, hit Done below.</span>
+    </p>
+    <div class="actions">
+      <%= button_to "Done", complete_segment_path(segment), params: { outcome: "done" }, class: "primary" %>
+      <%= button_to "Stuck (reset)", complete_segment_path(segment), params: { outcome: "stuck" }, class: "stuck" %>
+    </div>
+  </div>
+<% end %>

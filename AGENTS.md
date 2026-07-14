@@ -10,6 +10,26 @@ Take mruby's VM and rewrite the execution engine so that humans step through byt
 
 The mruby source lives at `/Users/joedupuis/workspace/mruby`. Use it as reference for understanding opcodes, VM architecture, bytecode format, and data structures.
 
+## Web pool backend (`web/`)
+
+`web/` is a Rails app — the self-hosted alternative to the MTurk backend and the
+audience surface for the talk. People submit a Ruby program through a web
+"terminal" page (live stdout, stdin prompt when the VM parks); the program is
+compiled to an xlsx on OneDrive and its work appears as claimable **tasks** in
+a worker pool (claim-once reveals the anonymous Excel-for-web edit link).
+Private runs are auto-claimed by the submitter and run from the run page
+directly. It implements the same `HumanRuby::Platform` seam as `--mturk`
+(`PoolPlatform`) and reuses `SegmentRunner`, the stdin/extension bridge, and
+`GraphClient` from `lib/` unchanged — never say "segment" in its UI, though;
+the user-facing word is "task".
+
+See [web/README.md](web/README.md) for setup, architecture mapping, and test
+instructions. Quick facts: `cd web && bin/rails test` (unsandboxed, devenv);
+dev server via `bin/rails server` (jobs run in-process; **dev code reloading is
+disabled on purpose** — restart after code changes, a boot janitor reaps
+orphaned runs); OneDrive auth via `bin/rails graph:auth` (token in
+`~/.config/human-ruby/graph.json`).
+
 ## Temp Files
 
 For your own scratch files (test scripts, sample programs, debug artifacts) use `./tmp/` — it's gitignored and always sandbox-writable.

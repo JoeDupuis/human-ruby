@@ -1,0 +1,32 @@
+<h1>Run a Ruby program on the human VM</h1>
+<p class="hint">
+  Your program is compiled to mruby bytecode and turned into a spreadsheet.
+  Real humans execute it, one opcode at a time. Nothing runs on a CPU.
+</p>
+
+<%= form_with model: @run, class: "run-form" do |f| %>
+  <% if @run.errors.any? %>
+    <div class="flash alert"><%= @run.errors.full_messages.to_sentence %></div>
+  <% end %>
+
+  <%= f.label :name, "Name" %>
+  <%= f.text_field :name, placeholder: "hello world", maxlength: 60 %>
+
+  <%= f.label :source, "Program" %>
+  <%= f.text_area :source, rows: 14, spellcheck: false, class: "code",
+                  placeholder: "puts \"Hello from a human CPU\"" %>
+
+  <fieldset>
+    <legend>Who executes it?</legend>
+    <label>
+      <%= f.radio_button :visibility, "pool" %>
+      Release to the worker pool — anyone can claim and run it
+    </label>
+    <label>
+      <%= f.radio_button :visibility, "private", checked: @run.visibility != "pool" %>
+      Keep private — it's claimed for you automatically; you run it yourself
+    </label>
+  </fieldset>
+
+  <%= f.submit "Run it" %>
+<% end %>
