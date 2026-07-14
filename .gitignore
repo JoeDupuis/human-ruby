@@ -11,7 +11,8 @@ todo.md
 CLAUDE.local.md
 ~$*
 .codex/config.toml
-.claude/
+.claude/*
+!.claude/launch.json
 
 # Generated workbooks (keep the recalc baseline)
 *.xlsx

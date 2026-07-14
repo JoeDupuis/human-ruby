@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "web",
+      "runtimeExecutable": "devenv",
+      "runtimeArgs": ["shell", "--", "bash", "-c", "cd web && exec bin/rails server"],
+      "port": 3000
+    }
+  ]
+}
