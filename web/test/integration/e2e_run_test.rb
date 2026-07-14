@@ -34,6 +34,7 @@ class E2eRunTest < ActiveSupport::TestCase
 
   test "a gets/puts program round-trips through pool claim, human execution and stdin" do
     run = Run.create!(
+      name: "e2e round-trip",
       source: %(name = gets.chomp\nputs "hello " + name\n),
       visibility: "pool", segment_steps: 0, owner_id: "e2e-owner", status: "queued"
     )
