@@ -3,6 +3,13 @@ require "test_helper"
 class RunFlowTest < ActionDispatch::IntegrationTest
   include ActiveJob::TestHelper
 
+  test "the landing page describes the VM and links to the GitHub repo" do
+    get root_path
+    assert_response :success
+    assert_includes response.body, "https://github.com/JoeDupuis/human-ruby"
+    assert_includes response.body, "file read/write and exec are not activated"
+  end
+
   test "submitting a program creates a run and enqueues the job" do
     assert_enqueued_with(job: RunJob) do
       post runs_path, params: { run: { name: "smoke", source: "puts 1", visibility: "pool", segment_steps: 0 } }

@@ -1,7 +1,19 @@
 <h1>Run a Ruby program on the human VM</h1>
 <p class="hint">
-  Your program is compiled to mruby bytecode and turned into a spreadsheet.
-  Real humans execute it, one opcode at a time. Nothing runs on a CPU.
+  Ruby is fast. Mass produced. Impersonal. What if it wasn't?
+  <strong>human-ruby</strong> compiles your program to mruby bytecode and
+  renders it as a spreadsheet of step-by-step instructions. Real humans
+  execute it, one opcode at a time. Nothing runs on a CPU.
+</p>
+<p class="hint">
+  Submit a program below. For security reasons, kernel-level features like
+  file read/write and exec are not activated here — check out the repo and
+  run it locally if you want to test with file access.
+</p>
+<p class="hint">
+  Want to dig into the CLI, run it locally against Excel, or see how the VM
+  works? It's all on
+  <%= link_to "GitHub", "https://github.com/JoeDupuis/human-ruby" %>.
 </p>
 
 <%= form_with model: @run, class: "run-form" do |f| %>
