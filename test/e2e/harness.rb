@@ -147,12 +147,15 @@ module E2ERun
       # the final save and exit.
       Timeout.timeout(CLI_GRACE) { Process.wait(cli_pid) }
       cli_status = $?
-    rescue Timeout::Error
-      Process.kill("KILL", cli_pid) rescue nil
-      Process.wait(cli_pid) rescue nil
-      cli_status = nil
-      raise
     ensure
+      # Any raise before the CLI exits (executor wedge, xlsx-poll or
+      # CLI-grace timeout) must kill the CLI here: the pipe-pump joins
+      # below never return while the CLI holds the pipe write ends, and
+      # a raise path that skips the kill hangs the suite at teardown.
+      if cli_status.nil?
+        Process.kill("KILL", cli_pid) rescue nil
+        Process.wait(cli_pid) rescue nil
+      end
       out_thr.join
       err_thr.join
       cli_out_r.close rescue nil

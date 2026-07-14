@@ -309,15 +309,18 @@ PROBE_SHEET = "_executor_probe"
 PROBE_CELLS = {
     # Three-way state — PAUSED takes priority over DONE because Exit_code
     # might be set while CallStack still has frames (the gets pause sets
-    # Exit_code = "stdin" mid-program). The executor uses the sentinel to
-    # know it must wait for the CLI to clear the cell before walking on.
+    # Exit_code = "stdin", the extension bridge sets "extension", both
+    # mid-program). The executor uses the sentinel to know it must wait for
+    # the CLI to service the request and clear the cell before walking on —
+    # without the "extension" arm the executor races the CLI's watcher and
+    # the same-location stuck-guard fires whenever the service is slow.
     "A1": (
         # SEGMENT takes priority over everything: the fixed-size-segment fence
         # fired (work odometer advanced >= Segment_size frames into this chunk).
         # IFERROR guards workbooks compiled without the fence (no Segment_fires
         # name) — there it's FALSE and we fall through to the original states.
         '=IF(IFERROR(Segment_fires,FALSE),"SEGMENT",'
-        'IF(Exit_code="stdin","PAUSED",'
+        'IF(OR(Exit_code="stdin",Exit_code="extension"),"PAUSED",'
         'IF(COUNTA(CallStack_irep)=0,"DONE",'
         'CELL("address",Nav_back_active_frame))))'
     ),
@@ -519,6 +522,7 @@ def execute(xlsx_path, soffice, profile, workdir, max_steps=None, trace=False,
     trace_log = []
     stop_reached = False
     segment_reached = False
+    wedged = None
     last_location = None
     last_repeats = 0
     pause_ticks = 0
@@ -535,12 +539,12 @@ def execute(xlsx_path, soffice, profile, workdir, max_steps=None, trace=False,
         probes = read_probe_cells(grids)
         probe = probes[PROBE_BACK]
 
-        # PAUSED: the gets primitive parked the program with
-        # Exit_code = "stdin". The CLI is reading from its own stdin
-        # and will write the next Stdin_data cell + clear Exit_code.
-        # Sleep, then re-probe. We don't consume a step from the main
-        # max_steps budget on PAUSED iterations, but cap the pause via
-        # pause_max_ticks so a stalled CLI doesn't loop forever.
+        # PAUSED: the program parked with Exit_code = "stdin" (gets) or
+        # "extension" (registered-extension bridge). The CLI's watcher is
+        # servicing the request and will write the response + clear
+        # Exit_code. Sleep, then re-probe. We don't consume a step from
+        # the main max_steps budget on PAUSED iterations, but cap the
+        # pause via pause_max_ticks so a stalled CLI doesn't loop forever.
         if probe == "PAUSED":
             pause_ticks += 1
             trace_log.append({"tick": tick, "note": f"paused for stdin (iter {pause_ticks})"})
@@ -561,14 +565,19 @@ def execute(xlsx_path, soffice, profile, workdir, max_steps=None, trace=False,
             segment_reached = True
             break
 
-        if probe == "DONE" or not probe:
-            trace_log.append({"tick": tick, "note": f"probe={probe!r}, stopping"})
-            stop_reached = (probe == "DONE")
+        if probe == "DONE":
+            trace_log.append({"tick": tick, "note": "probe=DONE, stopping"})
+            stop_reached = True
+            break
+        if not probe:
+            wedged = "probe blank (Nav_back_active_frame did not resolve)"
+            trace_log.append({"tick": tick, "note": wedged})
             break
 
         loc = parse_probe(probe)
         if loc is None:
-            trace_log.append({"tick": tick, "note": f"unparseable probe={probe!r}"})
+            wedged = f"unparseable probe={probe!r}"
+            trace_log.append({"tick": tick, "note": wedged})
             break
         sheet_name, row, _col_letter = loc
 
@@ -578,7 +587,8 @@ def execute(xlsx_path, soffice, profile, workdir, max_steps=None, trace=False,
         if loc == last_location:
             last_repeats += 1
             if last_repeats > 2:
-                trace_log.append({"tick": tick, "note": f"probe stuck at {probe!r}"})
+                wedged = f"probe stuck at {probe!r}"
+                trace_log.append({"tick": tick, "note": wedged})
                 break
         else:
             last_repeats = 0
@@ -586,7 +596,8 @@ def execute(xlsx_path, soffice, profile, workdir, max_steps=None, trace=False,
 
         wb = openpyxl.load_workbook(xlsx_path)
         if sheet_name not in wb.sheetnames:
-            trace_log.append({"tick": tick, "note": f"probe points at unknown sheet {sheet_name!r}"})
+            wedged = f"probe points at unknown sheet {sheet_name!r}"
+            trace_log.append({"tick": tick, "note": wedged})
             break
 
         if sheet_name == "_prep":
@@ -600,13 +611,15 @@ def execute(xlsx_path, soffice, profile, workdir, max_steps=None, trace=False,
             ws = wb[sheet_name]
             hdr = find_steps_header(ws)
             if hdr is None:
-                trace_log.append({"tick": tick, "note": f"no STEPS section on {sheet_name!r}"})
+                wedged = f"no STEPS section on {sheet_name!r}"
+                trace_log.append({"tick": tick, "note": wedged})
                 break
             _header_row, body_col, value_col, notes_col, link_col = hdr
             try:
                 act_on_row(wb, sheet_name, row, body_col, value_col, notes_col,
                            link_col, grids, probes, trace_log, tick, probe, trace)
             except StopExecution as e:
+                wedged = f"{sheet_name!r} row {row}: {e}"
                 trace_log.append({"tick": tick, "row": row, "sheet": sheet_name,
                                   "note": str(e)})
                 break
@@ -638,6 +651,7 @@ def execute(xlsx_path, soffice, profile, workdir, max_steps=None, trace=False,
     return {
         "stop_reached": stop_reached,
         "segment_reached": segment_reached,
+        "wedged": wedged,
         "ticks": tick + 1,
         "stdout": stdout_lines,
         "trace": trace_log if trace else None,
@@ -865,6 +879,14 @@ def main():
     result = execute(args.xlsx, args.soffice, args.profile, args.workdir,
                      max_steps=args.max_steps, trace=args.trace)
     print(json.dumps(result, indent=2))
+    # A wedged walk (probe blank/stuck, unknown sheet, non-action row) means
+    # the workbook stopped making sense mid-run — fail loudly so callers
+    # don't mistake it for a clean finish. Deliberate caps (max-steps
+    # exhausted, stdin pause budget) still exit 0; the JSON carries the state.
+    if result["wedged"]:
+        print(f"spreadsheet_executor: walk wedged: {result['wedged']}",
+              file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
