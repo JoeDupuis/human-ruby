@@ -243,7 +243,8 @@ module Opcodes
     # the SEND lookup chain can find the method.
     def primitive_class_name_expr(receiver)
       r = receiver
-      %{IF(LEFT(#{r}&"",1)=":","Symbol",IF(ISNUMBER(#{r}),IF(INT(#{r})=#{r},"Integer","Float"),IF(#{r}="nil","NilClass",IF(#{r}="true","TrueClass",IF(#{r}="false","FalseClass","String")))))}
+      n = %{IFERROR(VALUE(#{r}&""), "")}
+      %{IF(LEFT(#{r}&"",1)=":","Symbol",IF(ISNUMBER(#{n}),IF(INT(#{n})=#{n},"Integer","Float"),IF(#{r}="nil","NilClass",IF(#{r}="true","TrueClass",IF(#{r}="false","FalseClass","String")))))}
     end
 
     def build_kwarg_pack_lines(start_step, dest, n, nk, new_frame_id_expr)
