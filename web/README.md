@@ -47,7 +47,32 @@ bin/rails server
 ```
 
 Jobs run in-process in development (`:async` adapter). In production the app
-uses Solid Queue — run `bin/jobs` alongside the server.
+uses Solid Queue, supervised inside Puma (`SOLID_QUEUE_IN_PUMA`).
+
+## Deploy (Kamal)
+
+The app deploys with Kamal from the **repo root** (not `web/`): the image
+needs `lib/`, `assets/` and an `mrbc` built from the patched mruby checkout,
+so the Dockerfile lives at the root and `config/deploy.yml` next to it.
+
+```bash
+bundle exec kamal deploy        # from the repo root, inside devenv
+```
+
+- Target host is `human-ruby` (tailscale); the public host
+  `human-ruby.dupuis.io` resolves straight to the server (Cloudflare
+  DNS-only) and kamal-proxy terminates TLS with a Let's Encrypt cert.
+- Secrets come from 1Password (`kamal-secrets/human-ruby` item) via
+  `.kamal/secrets`; `OP_ACCOUNT`/`OP_SECRETS` are set in `devenv.local.nix`.
+  There are no Rails credentials — `SECRET_KEY_BASE` is injected directly.
+- mruby: `bin/vendor-mruby` packs `../mruby` into `vendor/mruby-src.tar.gz`;
+  the Docker build compiles `mrbc` from it. Re-run and commit after changing
+  the mruby checkout.
+- OneDrive: the graph token lives on the `human_ruby_graph` volume
+  (`/home/rails/.config/human-ruby`). Seed it once with
+  `bundle exec kamal graph-auth` (device-code flow); refreshes persist on the
+  volume. No OneDrive secret is stored in 1Password.
+- sqlite databases live on the `human_ruby_web_storage` volume.
 
 ## Tests
 

@@ -30,6 +30,36 @@ disabled on purpose** — restart after code changes, a boot janitor reaps
 orphaned runs); OneDrive auth via `bin/rails graph:auth` (token in
 `~/.config/human-ruby/graph.json`).
 
+## Production (https://human-ruby.dupuis.io)
+
+Deployed with Kamal **from the repo root** (not `web/`), unsandboxed, inside
+devenv. The image carries `lib/`, `assets/` and an `mrbc` built from
+`vendor/mruby-src.tar.gz`.
+
+```bash
+bundle exec kamal deploy       # deploy HEAD (commit first — kamal builds from a git clone)
+bundle exec kamal logs         # tail app logs
+bundle exec kamal console      # rails console on the server
+```
+
+- Secrets resolve locally at deploy time from 1Password item
+  `kamal-secrets/human-ruby` (`SECRET_KEY_BASE`, `KAMAL_REGISTRY_PASSWORD`).
+  `OP_ACCOUNT`/`OP_SECRETS` env vars come from the untracked
+  `devenv.local.nix`. There are **no Rails credentials** — never create
+  `credentials.yml.enc`/`master.key`; the app only needs `SECRET_KEY_BASE`.
+- **OneDrive uploads failing / token expired?** Fix fast with
+  `bundle exec kamal graph-auth` — it prints a `login.microsoft.com/device`
+  code for Joé to enter; the token lands on the `human_ruby_graph` docker
+  volume and auto-refreshes from there. It survives deploys; only a long
+  offline stretch (~90 days) or a revoked grant kills it.
+- Server: tailscale host `human-ruby` (root ssh). TLS is a Let's Encrypt cert
+  managed by kamal-proxy; the DNS record is Cloudflare **DNS-only** — do not
+  re-enable the orange-cloud proxy.
+- **A deploy restarts the app and reaps every active run** (the boot janitor
+  fails them and tells submitters to resubmit). Don't deploy mid-demo.
+- After changing the mruby checkout, run `bin/vendor-mruby` and commit the
+  refreshed tarball, or production keeps compiling with the old `mrbc`.
+
 ## Temp Files
 
 For your own scratch files (test scripts, sample programs, debug artifacts) use `./tmp/` — it's gitignored and always sandbox-writable.
