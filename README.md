@@ -106,7 +106,7 @@ Knobs you'll want:
 
 | Flag | What it does |
 |---|---|
-| `--segment-steps N` | fence long programs into ~N-step segments, each posted as its own paid HIT |
+| `--segment-steps N` | fence long programs into ~N-step segments, each posted as its own paid HIT (default: auto-sized from the hourly rate so each HIT stays under MTurk's $10 cap) |
 | `--hourly-rate DOLLARS` | pay rate used to price each HIT (default 17.00) |
 | `--max-spend DOLLARS` / `--max-hits N` | pause and ask before blowing the budget |
 | `--hit-timeout SECONDS` | post a backup worker if a HIT sits unanswered |
@@ -114,6 +114,14 @@ Knobs you'll want:
 
 
 There are many more flags — run `bin/human-ruby --help` for the full list.
+
+To clean the sandbox account between experiments (stale HITs also make the worker preview page show old content), flush everything:
+
+```bash
+bin/human-ruby mturk-flush --aws-profile mturk
+```
+
+It expires every HIT, approves any submitted assignments, and deletes them; HITs a worker still holds are reported as skipped (exit code 1) — rerun once they're abandoned.
 
 ## What Ruby works?
 

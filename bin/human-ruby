@@ -32,8 +32,12 @@ class HumanRubyCLI
       parse_run_options
       load_extensions
       run_program
+    when "mturk-flush"
+      parse_mturk_flush_options
+      flush_mturk
     else
-      abort "Usage: human-ruby [run|compile] program.rb [options]"
+      abort "Usage: human-ruby [run|compile] program.rb [options]\n" \
+            "       human-ruby mturk-flush [--aws-profile NAME]"
     end
   end
 
@@ -46,7 +50,7 @@ class HumanRubyCLI
   def next_command
     first = @args.first
     return "run" if first && (first.start_with?("-") || first.end_with?(".rb"))
-    return @args.shift if %w[run compile].include?(first)
+    return @args.shift if %w[run compile mturk-flush].include?(first)
 
     @args.shift
   end
@@ -150,7 +154,8 @@ class HumanRubyCLI
         @options[:object_heap_size] = n
       end
       opts.on("--segment-steps N", Integer,
-              "Fence the walkthrough into segments of ~N executed steps; 0 disables (default: 0)") do |n|
+              "Fence the walkthrough into segments of ~N executed steps; 0 disables " \
+              "(default: 0; under --mturk, auto-sized so each HIT stays under MTurk's $10 cap)") do |n|
         @options[:segment_steps] = n
       end
       opts.on("--keep-values", "Preserve user-edited cell values from an existing output file") do
@@ -198,7 +203,8 @@ class HumanRubyCLI
         @options[:hit_timeout] = n
       end
       opts.on("--steps N", Integer,
-              "Price every HIT for a fixed N steps instead of auto-measuring each segment in LibreOffice") do |n|
+              "Price every HIT for a fixed N steps instead of the segment fence size " \
+              "(or instead of LibreOffice-measuring, when the fence is disabled)") do |n|
         @options[:steps] = n
       end
       opts.on("--hourly-rate DOLLARS", Float,
@@ -243,6 +249,7 @@ class HumanRubyCLI
   def run_program
     return resume_on_mturk if @options[:resume]
 
+    resolve_mturk_fence if @options[:mturk]
     irep = BytecodeParser.new(@source, optimize: !@options[:optimize].nil?).parse
     inputs = @options[:inputs] || []
     output_path = @options[:output] || default_output_path(".xlsx")
@@ -332,6 +339,7 @@ class HumanRubyCLI
   def resume_on_mturk
     require "securerandom"
     require_mturk
+    resolve_mturk_fence
     run_id = @options[:resume]
     checkpoint = HumanRuby::ResumeStore.load(run_id, dir: trace_dir)
     guard_resume_source!(checkpoint)
@@ -353,6 +361,33 @@ class HumanRubyCLI
     %w[INT TERM].each do |sig|
       Signal.trap(sig) { raise Interrupt }
     end
+  end
+
+  def parse_mturk_flush_options
+    parser = OptionParser.new do |opts|
+      opts.banner = "Usage: human-ruby mturk-flush [--aws-profile NAME]\n\n" \
+                    "Expire, approve-submitted, and delete every HIT on the MTurk Sandbox account."
+      opts.on("--aws-profile NAME",
+              "AWS named profile holding the MTurk credentials (default: AWS default chain)") do |p|
+        @options[:aws_profile] = p
+      end
+    end
+    parser.parse!(@args)
+  end
+
+  def flush_mturk
+    require "mturk_client"
+    mturk = HumanRuby::MTurkClient.new(sandbox: true, profile: @options[:aws_profile])
+    mturk.preflight!
+    result = mturk.flush!(out: $stdout)
+    puts "#{result.deleted} deleted, #{result.skipped.length} skipped"
+    return if result.skipped.empty?
+
+    puts "skipped HITs (likely a worker still holds an assignment — rerun once it's abandoned/returned):"
+    result.skipped.each { |h| puts "  #{h.hit_id} — #{h.title}" }
+    exit 1
+  rescue HumanRuby::MTurkClient::RequestRejected => e
+    abort "human-ruby: #{e.message}"
   end
 
   def build_mturk_runner(seed_path, run_id:, resume:, checkpoint: nil)
@@ -390,6 +425,32 @@ class HumanRubyCLI
       hourly_rate: @options[:hourly_rate] || HumanRuby::Pricing::DEFAULT_HOURLY_RATE,
       base_time: @options[:time_base] || HumanRuby::Pricing::DEFAULT_BASE_TIME,
       per_step_time: @options[:time_per_step] || HumanRuby::Pricing::DEFAULT_PER_STEP_TIME
+    )
+  end
+
+  # --mturk defaults the segment fence to the largest size the hourly rate fits
+  # under MTurk's $10-per-HIT cap. Each segment is then priced at the fence size
+  # directly — no LibreOffice test-run. An explicit --segment-steps (including 0
+  # to disable fencing and go back to measuring) wins.
+  def resolve_mturk_fence
+    return unless @options[:segment_steps].nil?
+
+    require "pricing"
+    cap = HumanRuby::Pricing::MTURK_REWARD_CAP
+    pricing = build_pricing
+    steps = pricing.max_steps_within(cap)
+    if steps < 1
+      abort format(
+        "human-ruby: no steps fit under MTurk's $%.2f/HIT cap at $%.2f/h with a %ds base time — " \
+        "lower --hourly-rate or --time-base, or pass --segment-steps explicitly",
+        cap, pricing.hourly_rate, pricing.base_time
+      )
+    end
+    @options[:segment_steps] = steps
+    warn format(
+      "human-ruby: fencing segments at %d steps ($%s per HIT at $%.2f/h, MTurk cap $%.2f) — " \
+      "pass --segment-steps to override",
+      steps, pricing.reward(steps), pricing.hourly_rate, cap
     )
   end
 

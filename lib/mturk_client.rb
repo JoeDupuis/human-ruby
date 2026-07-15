@@ -13,6 +13,8 @@ module HumanRuby
 
     Answer = Struct.new(:outcome, :comment, keyword_init: true)
     CreatedHit = Struct.new(:hit_id, :hit_type_id, keyword_init: true)
+    SkippedHit = Struct.new(:hit_id, :title, :error, keyword_init: true)
+    FlushResult = Struct.new(:found, :deleted, :skipped, keyword_init: true)
 
     def self.parse_answer(xml)
       fields = answer_fields(xml)
@@ -156,7 +158,68 @@ module HumanRuby
       @client.get_account_balance.available_balance
     end
 
+    def list_hits
+      hits = []
+      token = nil
+      loop do
+        resp = @client.list_hits(max_results: 100, next_token: token)
+        hits.concat(resp.hits)
+        token = resp.next_token
+        break if token.nil? || resp.hits.empty?
+      end
+      hits
+    end
+
+    # Expire every HIT on the account, approve any submitted assignments so
+    # the HITs become deletable, then delete them. HITs a worker still holds
+    # can't be deleted and land in the result's `skipped` list.
+    def flush!(out: nil)
+      hits = list_hits
+      out&.puts "human-ruby: found #{hits.length} HIT(s) on the #{@sandbox ? 'sandbox' : 'PRODUCTION'} account"
+      deleted = 0
+      skipped = []
+      hits.each do |hit|
+        flush_expire(hit, out)
+        flush_approve_submitted(hit, out)
+        if flush_delete(hit, out, skipped)
+          deleted += 1
+          out&.puts "human-ruby: deleted #{hit.hit_id} (was #{hit.hit_status}) — #{hit.title}"
+        end
+      end
+      FlushResult.new(found: hits.length, deleted: deleted, skipped: skipped)
+    end
+
     private
+
+    def flush_expire(hit, out)
+      expire(hit.hit_id)
+    rescue StandardError => e
+      raise unless mturk_service_error?(e)
+
+      out&.puts "human-ruby: expire failed for #{hit.hit_id}: #{e.message.strip}"
+    end
+
+    def flush_approve_submitted(hit, out)
+      assignments(hit.hit_id, statuses: %w[Submitted]).each do |a|
+        approve(a.assignment_id)
+        out&.puts "human-ruby: approved assignment #{a.assignment_id} on #{hit.hit_id}"
+      end
+    rescue StandardError => e
+      raise unless mturk_service_error?(e)
+
+      out&.puts "human-ruby: assignment check failed for #{hit.hit_id}: #{e.message.strip}"
+    end
+
+    def flush_delete(hit, out, skipped)
+      delete(hit.hit_id)
+      true
+    rescue StandardError => e
+      raise unless mturk_service_error?(e)
+
+      skipped << SkippedHit.new(hit_id: hit.hit_id, title: hit.title, error: e.message.strip)
+      out&.puts "human-ruby: SKIPPED #{hit.hit_id} (#{hit.hit_status}): #{e.message.strip}"
+      false
+    end
 
     def mturk_service_error?(error)
       defined?(Aws::MTurk::Errors::ServiceError) && error.is_a?(Aws::MTurk::Errors::ServiceError)

@@ -49,4 +49,26 @@ class TestPricing < Minitest::Test
     assert_equal 3, pricing.estimate_minutes(10)
     assert_equal "0.60", pricing.reward(10)
   end
+
+  def test_max_steps_within_the_mturk_cap_at_default_rates
+    pricing = HumanRuby::Pricing.new
+    steps = pricing.max_steps_within(HumanRuby::Pricing::MTURK_REWARD_CAP)
+    # $10 at $17/h buys 35 shown minutes; minus the 9-minute base -> 156 steps.
+    assert_equal 156, steps
+    assert_operator pricing.reward_amount(steps), :<=, 10.0
+    assert_operator pricing.reward_amount(steps + 1), :>, 10.0
+  end
+
+  def test_max_steps_within_allows_an_exact_budget_fit
+    pricing = HumanRuby::Pricing.new(hourly_rate: 12.0, base_time: 60, per_step_time: 60)
+    # $1 at $12/h buys exactly 5 minutes; minus the 1-minute base -> 4 steps at $1.00 even.
+    assert_equal 4, pricing.max_steps_within(1.0)
+    assert_equal "1.00", pricing.reward(4)
+    assert_operator pricing.reward_amount(5), :>, 1.0
+  end
+
+  def test_max_steps_within_goes_negative_when_the_base_time_busts_the_budget
+    pricing = HumanRuby::Pricing.new(hourly_rate: 17.0, base_time: 3600, per_step_time: 10)
+    assert_operator pricing.max_steps_within(10.0), :<, 0
+  end
 end
