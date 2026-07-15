@@ -5,6 +5,7 @@ module HumanRuby
     DEFAULT_READ_TIME = 120
     DEFAULT_BASE_TIME = DEFAULT_VIDEO_TIME + DEFAULT_READ_TIME
     DEFAULT_PER_STEP_TIME = 10
+    MTURK_REWARD_CAP = 10.0
 
     attr_reader :hourly_rate, :base_time, :per_step_time
 
@@ -29,6 +30,15 @@ module HumanRuby
 
     def reward(steps)
       format("%.2f", reward_amount(steps))
+    end
+
+    # Largest step count whose reward stays within `budget` dollars. The reward
+    # is billed per shown (ceil'd) minute, so cap the minutes first, then see
+    # how many steps fit in them after the fixed base time. Negative when the
+    # base time alone busts the budget.
+    def max_steps_within(budget)
+      minutes = (budget.to_f * 60.0 / hourly_rate).floor
+      (((minutes * 60.0) - base_time) / per_step_time).floor
     end
   end
 end

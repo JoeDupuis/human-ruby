@@ -89,6 +89,118 @@ class TestMTurkClient < Minitest::Test
     assert_equal 1, captured[:max_assignments]
   end
 
+  def test_list_hits_paginates_until_the_token_runs_out
+    aws = stub
+    tokens = []
+    aws.stub_responses(:list_hits, lambda { |ctx|
+      tokens << ctx.params[:next_token]
+      if tokens.length == 1
+        { hits: [{ hit_id: "H1", hit_status: "Reviewable", title: "one" }], next_token: "PAGE2" }
+      else
+        { hits: [{ hit_id: "H2", hit_status: "Reviewable", title: "two" }], next_token: nil }
+      end
+    })
+    client = HumanRuby::MTurkClient.new(client: aws)
+    hits = client.list_hits
+    assert_equal %w[H1 H2], hits.map(&:hit_id)
+    assert_equal [nil, "PAGE2"], tokens, "the second page must be requested with the returned token"
+  end
+
+  def test_flush_expires_approves_submitted_and_deletes_every_hit
+    aws = stub
+    expired = []
+    approved = []
+    deleted = []
+    aws.stub_responses(:list_hits, hits: [
+                         { hit_id: "H1", hit_status: "Assignable", title: "one" },
+                         { hit_id: "H2", hit_status: "Reviewable", title: "two" }
+                       ], next_token: nil)
+    aws.stub_responses(:update_expiration_for_hit, lambda { |ctx|
+      expired << ctx.params[:hit_id]
+      {}
+    })
+    aws.stub_responses(:list_assignments_for_hit, lambda { |ctx|
+      if ctx.params[:hit_id] == "H1"
+        { assignments: [{ assignment_id: "A1", hit_id: "H1", assignment_status: "Submitted" }] }
+      else
+        { assignments: [] }
+      end
+    })
+    aws.stub_responses(:approve_assignment, lambda { |ctx|
+      approved << ctx.params[:assignment_id]
+      {}
+    })
+    aws.stub_responses(:delete_hit, lambda { |ctx|
+      deleted << ctx.params[:hit_id]
+      {}
+    })
+
+    out = StringIO.new
+    result = HumanRuby::MTurkClient.new(client: aws).flush!(out: out)
+
+    assert_equal %w[H1 H2], expired
+    assert_equal %w[A1], approved
+    assert_equal %w[H1 H2], deleted
+    assert_equal 2, result.found
+    assert_equal 2, result.deleted
+    assert_empty result.skipped
+    assert_includes out.string, "deleted H1"
+    assert_includes out.string, "approved assignment A1"
+  end
+
+  def test_flush_skips_hits_that_cannot_be_deleted
+    aws = stub
+    aws.stub_responses(:list_hits, hits: [
+                         { hit_id: "H1", hit_status: "Assignable", title: "held" }
+                       ], next_token: nil)
+    aws.stub_responses(:list_assignments_for_hit, assignments: [])
+    aws.stub_responses(:delete_hit, lambda { |ctx|
+      raise Aws::MTurk::Errors::ServiceError.new(ctx, "a worker currently holds it")
+    })
+
+    out = StringIO.new
+    result = HumanRuby::MTurkClient.new(client: aws).flush!(out: out)
+
+    assert_equal 0, result.deleted
+    assert_equal 1, result.skipped.length
+    assert_equal "H1", result.skipped.first.hit_id
+    assert_equal "held", result.skipped.first.title
+    assert_includes result.skipped.first.error, "a worker currently holds it"
+    assert_includes out.string, "SKIPPED H1"
+  end
+
+  def test_flush_tolerates_expire_and_assignment_failures_and_still_deletes
+    aws = stub
+    aws.stub_responses(:list_hits, hits: [
+                         { hit_id: "H1", hit_status: "Reviewable", title: "one" }
+                       ], next_token: nil)
+    aws.stub_responses(:update_expiration_for_hit, lambda { |ctx|
+      raise Aws::MTurk::Errors::ServiceError.new(ctx, "already expired")
+    })
+    aws.stub_responses(:list_assignments_for_hit, lambda { |ctx|
+      raise Aws::MTurk::Errors::ServiceError.new(ctx, "throttled")
+    })
+    aws.stub_responses(:delete_hit, {})
+
+    out = StringIO.new
+    result = HumanRuby::MTurkClient.new(client: aws).flush!(out: out)
+
+    assert_equal 1, result.deleted
+    assert_empty result.skipped
+    assert_includes out.string, "expire failed for H1"
+    assert_includes out.string, "assignment check failed for H1"
+  end
+
+  def test_flush_works_silently_without_an_out_io
+    aws = stub
+    aws.stub_responses(:list_hits, hits: [
+                         { hit_id: "H1", hit_status: "Reviewable", title: "one" }
+                       ], next_token: nil)
+    aws.stub_responses(:list_assignments_for_hit, assignments: [])
+    result = HumanRuby::MTurkClient.new(client: aws).flush!
+    assert_equal 1, result.deleted
+  end
+
   ANSWER_NS = "http://mechanicalturk.amazonaws.com/AWSMechanicalTurkDataSchemas/2005-10-01/QuestionFormAnswers.xsd"
 
   def answer_xml(fields)
