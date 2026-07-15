@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Repack vendor/mruby-src.tar.gz from the sibling mruby checkout.
+# The Docker build compiles mrbc from this tarball, so re-run this (and
+# commit the result) whenever the mruby checkout changes.
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+mruby_dir="${1:-$repo_root/../mruby}"
+
+if [ ! -f "$mruby_dir/Rakefile" ]; then
+  echo "no mruby checkout at $mruby_dir" >&2
+  exit 1
+fi
+mruby_dir="$(cd -P "$mruby_dir" && pwd)"
+
+mkdir -p "$repo_root/vendor"
+
+commit="$(git -C "$mruby_dir" rev-parse HEAD 2>/dev/null || echo unknown)"
+echo "packing $mruby_dir ($commit)"
+
+# Stage a pruned copy: tar --exclude matches path suffixes (mruby/build/*
+# would also drop lib/mruby/build/*), so prune with explicit paths instead.
+mkdir -p "$repo_root/tmp"
+stage="$(mktemp -d "$repo_root/tmp/vendor-mruby.XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+
+# Dotfiles (.git*, CI configs) are irrelevant to the build, and git metadata
+# must not be copied at all (the prism submodule carries a .git file).
+mkdir "$stage/mruby"
+entries=()
+for entry in "$mruby_dir"/*; do
+  [ -e "$entry" ] || continue
+  case "$(basename "$entry")" in
+    build|bin|tmp|worktrees|doc) continue ;;
+  esac
+  entries+=("$(basename "$entry")")
+done
+tar -cf - --exclude='.git' --exclude='.gitmodules' --exclude='.DS_Store' \
+  -C "$mruby_dir" "${entries[@]}" | tar -xf - -C "$stage/mruby"
+
+prism="$stage/mruby/mrbgems/mruby-compiler/lib/prism"
+rm -rf "$prism/snapshots" "$prism/test" "$prism/doc" "$prism/java" \
+       "$prism/javascript" "$prism/rbi" "$prism/sig" "$prism/fuzz"
+find "$stage" -name '.DS_Store' -delete
+
+tar -czf "$repo_root/vendor/mruby-src.tar.gz" -C "$stage" mruby
+
+echo "$commit" > "$repo_root/vendor/mruby-src.commit"
+ls -lh "$repo_root/vendor/mruby-src.tar.gz"

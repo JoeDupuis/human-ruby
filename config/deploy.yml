@@ -1,0 +1,53 @@
+# Kamal deploy for the web pool backend (web/). Run kamal from the repo root:
+# the image builds from the repo root so it can include lib/, assets/ and the
+# vendored mruby toolchain (see Dockerfile).
+service: human-ruby-web
+
+image: joedupuis/human-ruby-web
+
+servers:
+  web:
+    - human-ruby
+
+logging:
+  driver: journald
+  options: {}
+
+# kamal-proxy terminates TLS with a Let's Encrypt cert; the DNS record points
+# straight at the server (no Cloudflare proxying).
+proxy:
+  ssl: true
+  host: human-ruby.dupuis.io
+  forward_headers: true
+
+registry:
+  username: joedupuis
+  password:
+    - KAMAL_REGISTRY_PASSWORD
+
+env:
+  secret:
+    - SECRET_KEY_BASE
+  clear:
+    SOLID_QUEUE_IN_PUMA: true
+    # Every active run pins a long-lived job thread; keep headroom above the
+    # number of simultaneous runs you expect during the talk.
+    JOB_THREADS: 10
+
+aliases:
+  console: app exec --interactive --reuse "bin/rails console"
+  shell: app exec --interactive --reuse "bash"
+  logs: app logs -f
+  dbc: app exec --interactive --reuse "bin/rails dbconsole --include-password"
+  # One-time OneDrive device-flow auth; the token lands on the graph volume
+  # and refreshes itself from there.
+  graph-auth: app exec --interactive --reuse "bin/rails graph:auth"
+
+volumes:
+  - "human_ruby_web_storage:/rails/web/storage"
+  - "human_ruby_graph:/home/rails/.config/human-ruby"
+
+asset_path: /rails/web/public/assets
+
+builder:
+  arch: amd64
