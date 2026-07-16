@@ -673,9 +673,14 @@ class TestOpcodes < Minitest::Test
     assert_set render("SSEND0", ["R3", ":rand"]), dest: "R3", value: "=RAND()"
   end
 
+  # The bound is coerced with IFERROR(VALUE(x), x) before every use: integer
+  # literals paste as TEXT, and the raw `n = INT(n)` integer-check compares
+  # text "10" against the number 10 (FALSE), which wrongly routes to the
+  # RAND()*n FLOAT branch — `rand(10)` then returns a non-integer.
   def test_send_rand_with_arg_branches_int_vs_float
+    n = "IFERROR(VALUE(Editable_R6), Editable_R6)"
     assert_set render("SEND", ["R5", ":rand", "n=1"]), dest: "R5",
-      value: "=IFERROR(IF(Editable_R6<=0, RAND(), IF(Editable_R6=INT(Editable_R6), RANDBETWEEN(0, Editable_R6-1), RAND()*Editable_R6)), RAND())"
+      value: "=IFERROR(IF(#{n}<=0, RAND(), IF(#{n}=INT(#{n}), RANDBETWEEN(0, #{n}-1), RAND()*#{n})), RAND())"
   end
 
   def test_send_rand_with_two_args_falls_through_to_ritual
