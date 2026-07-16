@@ -68,7 +68,13 @@ class E2eRunTest < ActiveSupport::TestCase
           warn "e2e worker: claiming segment #{segment.position}"
           segment.claim_by("sim-human")
           execute_sheet(@graph.uploads.fetch(segment.item_id))
-          segment.reload.submit(outcome: "done")
+          # Mirror SegmentsController#complete, which only submits while the
+          # task is still claimed: the live peek auto-submits the moment the
+          # sheet reads as stopped, and the runner may have settled it while
+          # we were still walking. A raw submit here would drag a settled
+          # task back to "submitted" — something the real UI can't do.
+          segment.reload
+          segment.submit(outcome: "done") if segment.claimed?
           warn "e2e worker: submitted segment #{segment.position}"
         elsif run.waiting_stdin? && !answered
           warn "e2e worker: typing stdin"

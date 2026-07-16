@@ -34,6 +34,13 @@ class TestE2ERun < E2ERunTest
     assert_program source: "puts gets\n", stdin: "hello\n", stdout: ["hello"]
   end
 
+  # `"literal " + var` is everyday Ruby and the shape the web pool's own e2e
+  # runs. Excel's `+` is arithmetic, so the concat has to resolve through the
+  # `&` fallback or the step's value cell is #VALUE! and the walk wedges.
+  def test_string_concat_with_plus_joins_literal_and_stdin
+    assert_program source: %(puts "hello " + gets.chomp\n), stdin: "Joe\n", stdout: ["hello Joe"]
+  end
+
   def test_gets_chomp_strips_trailing_newline
     # `gets.chomp` is the canonical idiom. Our `gets` already returns
     # without a trailing newline (cell-based), so chomp is a no-op for

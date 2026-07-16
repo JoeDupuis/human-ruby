@@ -19,9 +19,28 @@ module Opcodes
     def arith_line(dest:, rhs_expr:, sym:, excel_op:, function: false)
       di = dest.sub(/^R/, "")
       override = operator_override_expr(di, sym)
-      primitive = function ? "#{excel_op}(Editable_R#{di}, #{rhs_expr})" \
-                           : "Editable_R#{di} #{excel_op} #{rhs_expr}"
+      primitive = if function
+                    "#{excel_op}(Editable_R#{di}, #{rhs_expr})"
+                  elsif sym == "+"
+                    plus_primitive(di, rhs_expr)
+                  else
+                    "Editable_R#{di} #{excel_op} #{rhs_expr}"
+                  end
       set("Set #{dest} to:", "=IFERROR(#{override}, #{primitive})", link: "{{NAV_REG:#{dest}}}")
+    end
+
+    # Ruby's `+` adds numbers and concatenates strings; Excel's `+` is
+    # arithmetic only, so `"hello " + name` came back #VALUE! and the walk
+    # wedged on a step whose value cell could never resolve. Try the numeric
+    # add first (VALUE coerces the numeric-looking text a values-only paste
+    # leaves behind) and fall back to `&` when either side isn't a number.
+    #
+    # Same trade-off as the comparisons below: registers hold text, so we
+    # can't tell integer 5 from string "5" — `"5" + "5"` yields 10 where Ruby
+    # says "55". Accepted; the alternative is a formula that can't add.
+    def plus_primitive(dest_idx, rhs_expr)
+      lhs = "Editable_R#{dest_idx}"
+      "IFERROR(VALUE(#{lhs}) + VALUE(#{rhs_expr}), #{lhs} & #{rhs_expr})"
     end
 
     # Every comparison (`<`, `>`, `<=`, `>=`, `==`, `!=`) coerces numeric-looking
