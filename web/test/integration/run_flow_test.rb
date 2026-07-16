@@ -10,6 +10,31 @@ class RunFlowTest < ActionDispatch::IntegrationTest
     assert_includes response.body, "file read/write and exec are not activated"
   end
 
+  test "the submit form offers the premade programs with prefill data" do
+    get root_path
+    assert_response :success
+
+    assert_select "select#premade_program[data-controller=prefill][data-action='prefill#apply']" do
+      assert_select "option", PremadeProgram.all.size + 1
+    end
+
+    hello = PremadeProgram.find("hello")
+    assert_select "option[value=hello][data-prefill-run-name=?]", hello.name
+    assert_select "option[value=hello][data-prefill-run-source*=?]", "Hello from a human CPU"
+    assert_select "option[value=fizzbuzz][data-prefill-run-source*=?]", "FizzBuzz"
+  end
+
+  # Programs with a measured step count advertise it; the ones that read stdin
+  # run for a length that depends on what the user types, so they say so
+  # instead of quoting a bogus number.
+  test "the picker labels show step counts, or note input-dependent length" do
+    get root_path
+    assert_response :success
+
+    assert_select "option[value=fizzbuzz]", text: /~447 steps/
+    assert_select "option[value=guess_number]", text: /steps depend on your input/
+  end
+
   test "submitting a program creates a run and enqueues the job" do
     assert_enqueued_with(job: RunJob) do
       post runs_path, params: { run: { name: "smoke", source: "puts 1", visibility: "pool", segment_steps: 0 } }

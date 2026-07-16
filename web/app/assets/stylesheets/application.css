@@ -47,7 +47,7 @@ code { color: var(--purple); }
 .run-form fieldset { border: 1px solid var(--border); border-radius: 6px; }
 .run-form label { display: block; }
 
-textarea, input[type="text"], input[type="number"] {
+textarea, input[type="text"], input[type="number"], select {
   background: var(--panel);
   color: var(--text);
   border: 1px solid var(--border);

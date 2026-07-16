@@ -96,4 +96,46 @@ class TestE2ERun < E2ERunTest
     RUBY
     assert_program source: src, stdout: ["3"], max_steps: 90
   end
+
+  # Regression for the equality-coercion bug (sibling of the order-comparison
+  # guard above). Integer literals paste as TEXT while computed results
+  # (`%`, `.length`, arithmetic) come back as NUMBERS, and Excel/LibreOffice
+  # say `0 = "0"` is FALSE. Without VALUE() coercion on `==`/`!=`, every
+  # `i % 3 == 0` misfires (FizzBuzz printed plain integers) and `n != 5`
+  # inverts (Wordle's `guess.length != 5` computed `5 != 5` as TRUE and looped
+  # forever). This pins both faces: a computed value must compare equal to a
+  # literal, and `!=` against the matching literal must be false.
+  def test_equality_coerces_computed_value_against_literal
+    src = <<~RUBY
+      puts "mod0"  if 6 % 3 == 0
+      puts "len5"  if "abcde".length == 5
+      puts "ne4"   if "abcde".length != 4
+      puts "NOPE"  if "abcde".length != 5
+    RUBY
+    assert_program source: src, stdout: %w[mod0 len5 ne4], max_steps: 200
+  end
+
+  # Guard the other direction: the coercion must not collapse genuinely
+  # unequal values. `nil == 0` and `"cat" == "dog"` must stay false (VALUE()
+  # fails on non-numeric text and IFERROR keeps the original), so only the
+  # true branch prints.
+  def test_equality_still_distinguishes_unequal_values
+    src = <<~RUBY
+      puts "nil0" if nil == 0
+      puts "cd"   if "cat" == "dog"
+      puts "ok"   if 2 == 2
+    RUBY
+    assert_program source: src, stdout: ["ok"], max_steps: 150
+  end
+
+  # Regression for `rand(n)` returning a FLOAT (same text/number coercion
+  # family as the equality bug). The integer literal `n` pastes as text, so the
+  # formula's `n = INT(n)` integer-check compares text against number (FALSE)
+  # and routes to the RAND()*n float branch — `rand(10)+1` then yields a
+  # non-integer secret that an integer guess never `==`s (guess_number looped
+  # forever). `rand(1)` is deterministic: the integer branch gives RANDBETWEEN
+  # (0,0) = 0 exactly, whereas the float branch would print a decimal.
+  def test_rand_with_integer_bound_returns_integer
+    assert_program source: "puts rand(1)\n", stdout: ["0"], max_steps: 120
+  end
 end
