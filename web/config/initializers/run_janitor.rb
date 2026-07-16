@@ -14,7 +14,7 @@ Rails.application.config.after_initialize do
 
       graph = nil
       begin
-        graph = HumanRuby::GraphClient.new
+        graph = HumanRuby::GraphClient.new(interactive: false)
         graph = nil unless graph.authenticated?
         graph&.authenticate!
       rescue StandardError

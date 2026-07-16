@@ -52,7 +52,7 @@ class RunJob < ApplicationJob
   def build_graph
     return graph_builder.call if graph_builder
 
-    graph = HumanRuby::GraphClient.new
+    graph = HumanRuby::GraphClient.new(interactive: false)
     unless graph.authenticated?
       raise GraphNotAuthenticated,
             "OneDrive is not authenticated — run `bin/rails graph:auth` once on the server"
