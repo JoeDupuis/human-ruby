@@ -24,26 +24,27 @@ module Opcodes
       set("Set #{dest} to:", "=IFERROR(#{override}, #{primitive})", link: "{{NAV_REG:#{dest}}}")
     end
 
-    # Order comparisons (`<`, `>`, `<=`, `>=`) must coerce numeric-looking text
-    # to real numbers before comparing. Excel/Sheets rank every number below
-    # every text, so a values-only paste that leaves one register a native
-    # number and the other text makes e.g. `4 < "2"` evaluate TRUE — an
-    # `i < n` loop then never exits and the counter runs away. `IFERROR(VALUE
-    # (x), x)` turns "4" into 4 while leaving genuine text as itself, so string
-    # ordering (String includes Comparable) still works. Equality (`=`) is left
-    # untouched: `"4" = 4` is correctly FALSE and matches Ruby's `"4" == 4`.
-    ORDER_OPS = ["<", ">", "<=", ">="].freeze
-
+    # Every comparison (`<`, `>`, `<=`, `>=`, `==`, `!=`) coerces numeric-looking
+    # text to real numbers before comparing, via `IFERROR(VALUE(x), x)` on both
+    # sides. Excel/Sheets rank every number below every text, and a values-only
+    # paste can leave one register a native number and the other text — integer
+    # literals in particular paste as text while computed results (`%`, `.length`,
+    # arithmetic) come back as numbers. Without coercion:
+    #   - order ops: `4 < "2"` evaluates TRUE, so an `i < n` loop never exits;
+    #   - equality: `0 = "0"` is FALSE, so `i % 3 == 0` and `n != 5` misfire.
+    # `IFERROR(VALUE(x), x)` turns "4" into 4 while leaving genuine non-numeric
+    # text as itself, so string comparison still works.
+    #
+    # Trade-off on equality: two numerically-equal-but-textually-different values
+    # (`5 == "5"`, `"5" == "5.0"`) now compare equal, where Ruby's `==` would say
+    # false. We accept this small divergence — proper types are a future change;
+    # with literals stored as text, `5 == "5"` already returned true before this.
     def compare_line(dest:, rhs_reg:, sym:, excel_op:)
       di = dest.sub(/^R/, "")
       ai = rhs_reg.sub(/^R/, "")
       override = operator_override_expr(di, sym)
-      lhs = "Editable_R#{di}"
-      rhs = "Editable_R#{ai}"
-      if ORDER_OPS.include?(excel_op)
-        lhs = "IFERROR(VALUE(#{lhs}), #{lhs})"
-        rhs = "IFERROR(VALUE(#{rhs}), #{rhs})"
-      end
+      lhs = "IFERROR(VALUE(Editable_R#{di}), Editable_R#{di})"
+      rhs = "IFERROR(VALUE(Editable_R#{ai}), Editable_R#{ai})"
       primitive = %{IF(#{lhs} #{excel_op} #{rhs}, "true", "false")}
       set("Set #{dest} to:", "=IFERROR(#{override}, #{primitive})", link: "{{NAV_REG:#{dest}}}")
     end

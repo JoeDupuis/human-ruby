@@ -21,6 +21,16 @@
     <div class="flash alert"><%= @run.errors.full_messages.to_sentence %></div>
   <% end %>
 
+  <label for="premade_program">Start from a premade program</label>
+  <select id="premade_program" data-controller="prefill" data-action="prefill#apply">
+    <option value="">Write your own below…</option>
+    <% PremadeProgram.all.each do |program| %>
+      <option value="<%= program.key %>"
+              data-prefill-run-name="<%= program.name %>"
+              data-prefill-run-source="<%= program.source %>"><%= premade_program_option_label(program) %></option>
+    <% end %>
+  </select>
+
   <%= f.label :name, "Name" %>
   <%= f.text_field :name, placeholder: "hello world", maxlength: 60 %>
 

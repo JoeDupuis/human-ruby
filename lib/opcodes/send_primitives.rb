@@ -291,7 +291,13 @@ module Opcodes
           "=RAND()"
         else
           arg = reg_at(dest, 1).sub(/^R/, "")
-          %{=IFERROR(IF(Editable_R#{arg}<=0, RAND(), IF(Editable_R#{arg}=INT(Editable_R#{arg}), RANDBETWEEN(0, Editable_R#{arg}-1), RAND()*Editable_R#{arg})), RAND())}
+          # Coerce the bound to a real number first. Integer literals paste as
+          # text, and the raw `n = INT(n)` integer-check compares text "10"
+          # against number 10 (FALSE), which wrongly routes to the RAND()*n
+          # FLOAT branch — so `rand(10)` returns a non-integer and `guess ==
+          # secret` never matches. `IFERROR(VALUE(n), n)` normalizes "10" to 10.
+          a = "IFERROR(VALUE(Editable_R#{arg}), Editable_R#{arg})"
+          %{=IFERROR(IF(#{a}<=0, RAND(), IF(#{a}=INT(#{a}), RANDBETWEEN(0, #{a}-1), RAND()*#{a})), RAND())}
         end
       [set("Set #{dest} to:", formula, link: "{{NAV_REG:#{dest}}}")]
     end

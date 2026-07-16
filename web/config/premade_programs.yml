@@ -1,0 +1,108 @@
+---
+- key: hello
+  name: Hello, human
+  blurb: One string through puts — watch the machine move.
+  steps: 7
+  source: 'puts "Hello from a human CPU"
+
+    '
+- key: tip_calculator
+  name: Tip calculator
+  blurb: Arithmetic and string interpolation.
+  steps: 35
+  source: |
+    bill = 60
+    tip = bill * 20 / 100
+    puts "Bill: $#{bill}"
+    puts "Tip: $#{tip}"
+    puts "Total: $#{bill + tip}"
+- key: countdown
+  name: Countdown
+  blurb: A while loop counting down to liftoff.
+  steps: 52
+  source: |
+    i = 3
+    while i > 0
+      puts i
+      i = i - 1
+    end
+    puts "Liftoff!"
+- key: greeter
+  name: Greeter
+  blurb: Reads your name from stdin and greets you.
+  steps: 19
+  source: |
+    puts "What's your name?"
+    name = gets.chomp
+    puts "Hello, #{name}! You were computed by a human."
+- key: robot_class
+  name: Robot class
+  blurb: A class with state and a method call.
+  steps: 105
+  source: |
+    class Robot
+      def initialize(name)
+        @name = name
+      end
+
+      def greet
+        "BEEP BOOP. I am #{@name}."
+      end
+    end
+
+    puts Robot.new("Rubotron").greet
+- key: closure_counter
+  name: Closure counter
+  blurb: A lambda factory — closures capture state.
+  steps: 142
+  source: |
+    make_counter = -> {
+      count = 0
+      -> { count = count + 1 }
+    }
+    c = make_counter.call
+    puts c.call
+    puts c.call
+- key: factorial
+  name: Factorial
+  blurb: Recursion — fact(5) climbs down the call stack.
+  steps: 174
+  source: |
+    def fact(n)
+      return 1 if n <= 1
+      n * fact(n - 1)
+    end
+
+    puts fact(5)
+- key: fizzbuzz
+  name: FizzBuzz
+  blurb: The classic — conditionals and modulo, 1 to 15.
+  steps: 447
+  source: |
+    i = 1
+    while i <= 15
+      if i % 15 == 0
+        puts "FizzBuzz"
+      elsif i % 3 == 0
+        puts "Fizz"
+      elsif i % 5 == 0
+        puts "Buzz"
+      else
+        puts i
+      end
+      i = i + 1
+    end
+- key: guess_number
+  name: Guess the number
+  blurb: Higher/lower guessing game against a random secret.
+  steps:
+  source: |
+    secret = rand(10) + 1
+    puts "Guess a number between 1 and 10"
+    guess = 0
+    while guess != secret
+      guess = gets.chomp.to_i
+      puts "Higher!" if guess < secret
+      puts "Lower!" if guess > secret
+    end
+    puts "You got it!"
