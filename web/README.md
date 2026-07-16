@@ -47,7 +47,10 @@ bin/rails server
 ```
 
 Jobs run in-process in development (`:async` adapter). In production the app
-uses Solid Queue, supervised inside Puma (`SOLID_QUEUE_IN_PUMA`).
+uses Solid Queue, supervised inside Puma (`SOLID_QUEUE_IN_PUMA`). Runs live on
+a dedicated `runs` queue whose worker caps simultaneous runs (`RUN_THREADS`);
+Turbo broadcasts and maintenance jobs run on a separate worker so live
+terminals never queue behind long-lived runs.
 
 ## Deploy (Kamal)
 

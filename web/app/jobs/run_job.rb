@@ -1,7 +1,7 @@
 class RunJob < ApplicationJob
   class GraphNotAuthenticated < StandardError; end
 
-  queue_as :default
+  queue_as :runs
 
   class_attribute :graph_builder, default: nil
   class_attribute :poll_interval, default: 5

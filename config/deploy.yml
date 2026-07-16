@@ -30,9 +30,17 @@ env:
     - SECRET_KEY_BASE
   clear:
     SOLID_QUEUE_IN_PUMA: true
-    # Every active run pins a long-lived job thread; keep headroom above the
-    # number of simultaneous runs you expect during the talk.
-    JOB_THREADS: 10
+    # Pool-page refresh broadcasts make every viewer re-GET on each task
+    # change; 2×5 request slots absorb those bursts (server has 8 cores).
+    WEB_CONCURRENCY: 2
+    RAILS_MAX_THREADS: 5
+    # Max simultaneous runs. These are threads in one worker process, not
+    # processes — an idle run thread just sleeps. Broadcasts run on their own
+    # worker (JOB_THREADS, default 3) so terminals never starve behind runs.
+    RUN_THREADS: 200
+    # Each run thread can hold a DB connection while awake; keep the pool
+    # above RUN_THREADS.
+    HUMAN_RUBY_DB_POOL: 220
 
 aliases:
   console: app exec --interactive --reuse "bin/rails console"
