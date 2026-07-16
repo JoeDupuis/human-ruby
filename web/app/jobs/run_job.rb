@@ -1,7 +1,7 @@
 class RunJob < ApplicationJob
   class GraphNotAuthenticated < StandardError; end
 
-  queue_as :default
+  queue_as :runs
 
   class_attribute :graph_builder, default: nil
   class_attribute :poll_interval, default: 5
@@ -52,7 +52,7 @@ class RunJob < ApplicationJob
   def build_graph
     return graph_builder.call if graph_builder
 
-    graph = HumanRuby::GraphClient.new
+    graph = HumanRuby::GraphClient.new(interactive: false)
     unless graph.authenticated?
       raise GraphNotAuthenticated,
             "OneDrive is not authenticated — run `bin/rails graph:auth` once on the server"

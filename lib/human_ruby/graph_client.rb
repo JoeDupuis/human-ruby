@@ -32,11 +32,12 @@ module HumanRuby
     def initialize(client_id: ENV["GRAPH_CLIENT_ID"] || DEFAULT_CLIENT_ID,
                    tenant: ENV["GRAPH_TENANT"] || "common",
                    token_path: GraphClient.default_token_path,
-                   io: $stderr)
+                   io: $stderr, interactive: true)
       @client_id = client_id
       @tenant = tenant
       @token_path = token_path
       @io = io
+      @interactive = interactive
       @token = load_token
     end
 
@@ -144,6 +145,9 @@ module HumanRuby
 
     def refresh_or_login
       return if @token && @token["refresh_token"] && refresh
+      unless @interactive
+        raise Error, "Joé needs to update the token for the Microsoft API"
+      end
       device_login
     end
 
