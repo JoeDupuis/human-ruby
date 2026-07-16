@@ -17,6 +17,18 @@ class TestFormulaArithOps < FormulaEvalTest
     assert_equal 5, r[:values]["add"]
   end
 
+  # Ruby's `+` concatenates strings. Excel's `+` is arithmetic, so this used
+  # to resolve to #VALUE! and the walkthrough wedged on the step forever.
+  def test_add_primitive_concatenates_string_registers
+    r = evaluate(
+      source: SRC,
+      writes: { "Editable_R7" => "hello ", "Editable_R8" => "Joe" },
+      locate: { add: { sheet: "irep_main", contains: '"|:+"' } },
+      values: [:add],
+    )
+    assert_equal "hello Joe", r[:values]["add"]
+  end
+
   def test_mul_primitive_returns_product
     r = evaluate(
       source: SRC,
