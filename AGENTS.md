@@ -52,9 +52,9 @@ bundle exec kamal console      # rails console on the server
   code for Joé to enter; the token lands on the `human_ruby_graph` docker
   volume and auto-refreshes from there. It survives deploys; only a long
   offline stretch (~90 days) or a revoked grant kills it.
-- Server: tailscale host `human-ruby` (root ssh). TLS is a Let's Encrypt cert
-  managed by kamal-proxy; the DNS record is Cloudflare **DNS-only** — do not
-  re-enable the orange-cloud proxy.
+- Server: tailscale host `human-ruby` (root ssh). kamal-proxy terminates TLS
+  with a Let's Encrypt cert. Hosting/network details are private — see
+  CLAUDE.local.md.
 - **A deploy restarts the app and reaps every active run** (the boot janitor
   fails them and tells submitters to resubmit). Don't deploy mid-demo.
 - After changing the mruby checkout, run `bin/vendor-mruby` and commit the

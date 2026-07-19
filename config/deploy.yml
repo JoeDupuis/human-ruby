@@ -13,12 +13,15 @@ logging:
   driver: journald
   options: {}
 
-# kamal-proxy terminates TLS with a Let's Encrypt cert; the DNS record points
-# straight at the server (no Cloudflare proxying).
+# kamal-proxy terminates TLS with a Let's Encrypt cert. log_max_size must
+# stay empty: the server's docker daemon defaults to the journald log driver,
+# which rejects kamal's --log-opt max-size on the proxy container.
 proxy:
   ssl: true
   host: human-ruby.dupuis.io
   forward_headers: true
+  run:
+    log_max_size: ""
 
 registry:
   username: joedupuis
