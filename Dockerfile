@@ -5,7 +5,7 @@
 # because the Rails app loads ../lib and ../assets, and the compiler shells
 # out to mrbc built from the vendored (patched) mruby source.
 
-ARG RUBY_VERSION=3.4.2
+ARG RUBY_VERSION=3.4.13
 FROM docker.io/library/ruby:$RUBY_VERSION-slim AS base
 
 WORKDIR /rails/web
