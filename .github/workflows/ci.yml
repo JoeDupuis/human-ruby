@@ -21,7 +21,7 @@ jobs:
 
       - name: Cache mrbc
         id: mrbc-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: mruby/bin/mrbc
           key: mrbc-${{ runner.os }}-${{ hashFiles('vendor/mruby-src.tar.gz') }}
@@ -37,6 +37,9 @@ jobs:
         run: |
           tar -xzf vendor/mruby-src.tar.gz
           cd mruby && rake -j4 && install -D build/host/bin/mrbc bin/mrbc
+
+      - name: Link mrbc next to the repo
+        run: ln -sfn "$GITHUB_WORKSPACE/mruby" "$GITHUB_WORKSPACE/../mruby"
 
       - name: Set up Ruby for web
         uses: ruby/setup-ruby@v1
@@ -64,7 +67,7 @@ jobs:
 
       - name: Cache mrbc
         id: mrbc-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: mruby/bin/mrbc
           key: mrbc-${{ runner.os }}-${{ hashFiles('vendor/mruby-src.tar.gz') }}
@@ -80,6 +83,9 @@ jobs:
         run: |
           tar -xzf vendor/mruby-src.tar.gz
           cd mruby && rake -j4 && install -D build/host/bin/mrbc bin/mrbc
+
+      - name: Link mrbc next to the repo
+        run: ln -sfn "$GITHUB_WORKSPACE/mruby" "$GITHUB_WORKSPACE/../mruby"
 
       - name: Run tests
         run: bundle exec rake test
