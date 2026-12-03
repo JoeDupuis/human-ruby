@@ -231,21 +231,22 @@ class TestBytecodeParser < Minitest::Test
   def test_string_interpolation
     result = parse_source('name = "world"; puts "hello #{name}"')
 
-    assert_equal ["world", "hello ", ""], result[:pools]
+    assert_equal ["world", "hello "], result[:pools]
     assert_equal({ 1 => "name" }, result[:local_vars])
 
     ops = result[:instructions].map { |i| i[:op] }
     assert_includes ops, "STRCAT"
 
     strcat = result[:instructions].find { |i| i[:op] == "STRCAT" }
-    assert_includes strcat[:args], "(R4)"
+    assert_equal ["R3", "R4"], strcat[:args]
   end
 
   def test_empty_string_pool
-    result = parse_source('name = "world"; puts "hello #{name}"')
+    result = parse_source('s = ""; puts "hello #{s}"')
 
-    assert_equal "", result[:pools][2]
-    refute_nil result[:pools][2]
+    assert_equal ["", "hello "], result[:pools]
+    empty_load = result[:instructions].find { |i| i[:op] == "STRING" && i[:args][1] == "L[0]" }
+    assert_equal "", empty_load[:comment]
   end
 
   def test_rescue_catch_handlers
@@ -299,7 +300,7 @@ class TestBytecodeParser < Minitest::Test
     assert_equal ["one", "two", "other"], result[:pools]
     assert_includes result[:symbols], :===
     ops = result[:instructions].map { |i| i[:op] }
-    assert_equal 2, ops.count { |o| o == "JMPNOT" }
+    assert_equal 2, ops.count { |o| o == "JMPIF" }
   end
 
   def test_range_iteration
@@ -351,8 +352,7 @@ class TestBytecodeParser < Minitest::Test
 
     class_body = result[:children].first
     speak_method = class_body[:children][1]
-    assert_equal ["Woof! I'm ", ""], speak_method[:pools]
-    refute_nil speak_method[:pools][1]
+    assert_equal ["Woof! I'm "], speak_method[:pools]
   end
 
   def test_destructuring_assignment
@@ -371,7 +371,8 @@ class TestBytecodeParser < Minitest::Test
 
     strcat_insts.each do |inst|
       assert_equal 2, inst[:args].length, "STRCAT should have 2 args (dest and source register)"
-      assert_match(/^\(R\d+\)$/, inst[:args][1])
+      dest = inst[:args][0][/\AR(\d+)\z/, 1].to_i
+      assert_equal "R#{dest + 1}", inst[:args][1]
     end
   end
 
