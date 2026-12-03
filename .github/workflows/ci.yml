@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [ main ]
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Install packages
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y build-essential git libyaml-dev pkg-config sqlite3 python3 python3-pip
+
+      - name: Install Python packages
+        run: pip3 install --break-system-packages openpyxl pillow
+
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Cache mrbc
+        id: mrbc-cache
+        uses: actions/cache@v4
+        with:
+          path: mruby/bin/mrbc
+          key: mrbc-${{ runner.os }}-${{ hashFiles('vendor/mruby-src.tar.gz') }}
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: .ruby-version
+          bundler-cache: true
+
+      - name: Build mrbc
+        if: steps.mrbc-cache.outputs.cache-hit != 'true'
+        run: |
+          tar -xzf vendor/mruby-src.tar.gz
+          cd mruby && rake -j4 && install -D build/host/bin/mrbc bin/mrbc
+
+      - name: Set up Ruby for web
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: .ruby-version
+          bundler-cache: true
+          working-directory: web
+
+      - name: Run web CI
+        working-directory: web
+        run: bin/ci
+
+  lib:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Install packages
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y build-essential git libyaml-dev pkg-config python3 python3-pip
+
+      - name: Install Python packages
+        run: pip3 install --break-system-packages openpyxl pillow
+
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Cache mrbc
+        id: mrbc-cache
+        uses: actions/cache@v4
+        with:
+          path: mruby/bin/mrbc
+          key: mrbc-${{ runner.os }}-${{ hashFiles('vendor/mruby-src.tar.gz') }}
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: .ruby-version
+          bundler-cache: true
+
+      - name: Build mrbc
+        if: steps.mrbc-cache.outputs.cache-hit != 'true'
+        run: |
+          tar -xzf vendor/mruby-src.tar.gz
+          cd mruby && rake -j4 && install -D build/host/bin/mrbc bin/mrbc
+
+      - name: Run tests
+        run: bundle exec rake test
