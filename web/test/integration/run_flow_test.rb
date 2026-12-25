@@ -119,4 +119,18 @@ class RunFlowTest < ActionDispatch::IntegrationTest
     assert_includes response.body, "Hello from a human CPU"
     assert_includes response.body, "exit code 0"
   end
+
+  test "one visitor can only submit so many programs in a row" do
+    11.times { |i| post runs_path, params: { run: { name: "n#{i}", source: "puts 1", visibility: "pool", segment_steps: 0 } } }
+
+    assert_redirected_to root_path
+    assert_equal 10, Run.count
+  end
+
+  test "overlong stdin is cut to the limit" do
+    run = make_run(status: "waiting_stdin")
+
+    post run_stdin_lines_path(run), params: { body: "x" * 5_000 }
+    assert_equal StdinLine::MAX_BODY_LENGTH, run.stdin_lines.sole.body.length
+  end
 end

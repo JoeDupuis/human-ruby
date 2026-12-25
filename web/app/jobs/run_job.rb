@@ -3,17 +3,24 @@ class RunJob < ApplicationJob
 
   queue_as :runs
 
+  # A run waits on humans, but not forever: an abandoned one would hold its
+  # thread and its public edit link until the next restart.
+  MAX_DURATION = 24.hours
+
+  class Expired < StandardError; end
+
   class_attribute :graph_builder, default: nil
   class_attribute :poll_interval, default: 5
 
   def perform(run)
+    @deadline = MAX_DURATION.from_now
     run.update!(status: "compiling")
     seed_path = ProgramCompiler.new(run).compile
 
     run.update!(status: "running")
     exit_code = build_runner(run, seed_path).run
     run.update!(status: "succeeded", exit_code: exit_code || 0)
-  rescue ProgramCompiler::Error, GraphNotAuthenticated => e
+  rescue ProgramCompiler::Error, GraphNotAuthenticated, Expired => e
     fail_run(run, e.message)
   rescue StandardError => e
     fail_run(run, "#{e.class}: #{e.message}")
@@ -44,6 +51,8 @@ class RunJob < ApplicationJob
   # requests.
   def pool_friendly_sleeper
     lambda do |secs|
+      raise Expired, "nobody finished this run in time; resubmit the program" if Time.current > @deadline
+
       ActiveRecord::Base.connection_pool.release_connection
       sleep secs
     end

@@ -5,6 +5,10 @@ class ProgramCompiler
 
   COMPILE_SCRIPT = File.expand_path("../../bin/compile", __dir__)
   TIMEOUT = 120
+  # Compiling runs on whatever source a visitor submits. mrbc and python inherit
+  # these limits.
+  LIMITS = HumanRuby::PythonScript.limits.merge(rlimit_cpu: TIMEOUT).freeze
+  SLOTS = Concurrent::Semaphore.new(3)
   KEPT_ENV = %w[PATH TMPDIR LANG LC_ALL PYTHONPATH].freeze
 
   def initialize(run)
@@ -18,7 +22,12 @@ class ProgramCompiler
     xlsx_path = dir.join("program.xlsx")
     File.write(source_path, @run.source)
 
-    output = run_scrubbed(source_path.to_s, xlsx_path.to_s)
+    SLOTS.acquire
+    begin
+      output = run_scrubbed(source_path.to_s, xlsx_path.to_s)
+    ensure
+      SLOTS.release
+    end
     raise Error, "compile produced no workbook:\n#{output}" unless File.exist?(xlsx_path)
 
     xlsx_path.to_s
@@ -33,12 +42,12 @@ class ProgramCompiler
     env = KEPT_ENV.filter_map { |k| [k, ENV[k]] if ENV[k] }.to_h
     Open3.popen2e(
       env, RbConfig.ruby, COMPILE_SCRIPT, source_path, xlsx_path, @run.segment_steps.to_s,
-      unsetenv_others: true, chdir: File.dirname(source_path)
+      unsetenv_others: true, chdir: File.dirname(source_path), pgroup: true, **LIMITS
     ) do |stdin, out, wait_thr|
       stdin.close
       reader = Thread.new { out.read }
       unless wait_thr.join(TIMEOUT)
-        Process.kill("KILL", wait_thr.pid) rescue nil
+        Process.kill("KILL", -wait_thr.pid) rescue nil
         reader.join(5)
         raise Error, "compile timed out after #{TIMEOUT}s"
       end

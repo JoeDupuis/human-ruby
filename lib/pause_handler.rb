@@ -1,6 +1,6 @@
 require "json"
-require "open3"
 require_relative "human_ruby/extensions"
+require_relative "human_ruby/python_script"
 
 module HumanRuby
   class PauseHandler
@@ -10,7 +10,7 @@ module HumanRuby
     Result = Struct.new(:ok, :error, keyword_init: true)
 
     def write_stdin(path, line)
-      run(WRITER_SCRIPT, JSON.generate(path: path, line: line))
+      run(WRITER_SCRIPT, { path: path, line: line })
     end
 
     # Prepare a submitted sheet to seed the NEXT fixed-size segment: clear the
@@ -18,7 +18,7 @@ module HumanRuby
     # odometer reading at this boundary, so the next worker starts a fresh step
     # budget and doesn't reopen onto the "submit" landing.
     def prepare_segment_seed(path, step_base)
-      run(WRITER_SCRIPT, JSON.generate(path: path, step_base: step_base.to_i))
+      run(WRITER_SCRIPT, { path: path, step_base: step_base.to_i })
     end
 
     def dispatch_extension(kind, args_str)
@@ -37,13 +37,13 @@ module HumanRuby
     end
 
     def write_extension(path, response, error)
-      run(EXTENSION_WRITER_SCRIPT, JSON.generate(path: path, response: response, error: error))
+      run(EXTENSION_WRITER_SCRIPT, { path: path, response: response, error: error })
     end
 
     private
 
     def run(script, payload)
-      output, status = Open3.capture2("python3", script, stdin_data: payload, err: File::NULL)
+      output, status = PythonScript.run(script, payload)
       return Result.new(ok: false, error: "writer process failed: #{output}") unless status.success?
 
       parsed = parse(output)

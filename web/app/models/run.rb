@@ -1,5 +1,6 @@
 class Run < ApplicationRecord
   VISIBILITIES = %w[pool private].freeze
+  MAX_SOURCE_LENGTH = 10_000
   STATUSES = %w[queued compiling running waiting_stdin succeeded failed].freeze
 
   has_secure_token :token
@@ -8,6 +9,7 @@ class Run < ApplicationRecord
   has_many :stdin_lines, dependent: :destroy
 
   validates :source, presence: true
+  validates :source, length: { maximum: MAX_SOURCE_LENGTH }, on: :create
   validates :name, presence: true, length: { maximum: 60 }, on: :create
   validates :visibility, inclusion: { in: VISIBILITIES }
   validates :status, inclusion: { in: STATUSES }
