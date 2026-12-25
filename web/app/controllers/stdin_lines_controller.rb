@@ -6,7 +6,7 @@ class StdinLinesController < ApplicationController
       return
     end
 
-    body = params[:body].to_s
+    body = params[:body].to_s.first(StdinLine::MAX_BODY_LENGTH)
     run.stdin_lines.create!(body: body)
     run.terminal_events.create!(kind: "stdin", body: body)
     redirect_to run_path(run)

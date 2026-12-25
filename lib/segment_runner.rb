@@ -1,6 +1,6 @@
 require "json"
-require "open3"
 require_relative "platform"
+require_relative "human_ruby/python_script"
 require_relative "pause_handler"
 require_relative "segment_policy"
 require_relative "vm_sentinels"
@@ -209,9 +209,7 @@ module HumanRuby
     end
 
     def default_read_state(path)
-      output, status = Open3.capture2(
-        "python3", READER_SCRIPT, stdin_data: JSON.generate(path: path), err: File::NULL
-      )
+      output, status = PythonScript.run(READER_SCRIPT, { path: path })
       return { "ok" => false, "error" => "reader process failed" } unless status.success?
 
       JSON.parse(output)

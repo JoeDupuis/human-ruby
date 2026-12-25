@@ -49,4 +49,12 @@ jobs:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
           OP_ACCOUNT: ${{ secrets.OP_ACCOUNT }}
           OP_SECRETS: ${{ secrets.OP_SECRETS }}
-        run: bundle exec kamal deploy
+        # Kamal refuses to deploy to a proxy older than the one it ships with, and
+        # never replaces it by itself.
+        run: |
+          minimum=$(bundle exec ruby -rkamal -e 'puts Kamal::Configuration::Proxy::Run::MINIMUM_VERSION')
+          details=$(bundle exec kamal proxy details)
+          if ! grep -qF "kamal-proxy:$minimum" <<< "$details"; then
+            bundle exec kamal proxy reboot -y
+          fi
+          bundle exec kamal deploy

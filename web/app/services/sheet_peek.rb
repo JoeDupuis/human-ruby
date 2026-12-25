@@ -1,12 +1,8 @@
-require "open3"
-
 class SheetPeek
   READER_SCRIPT = File.expand_path("../../../lib/spreadsheet_reader.py", __dir__)
 
   def self.state(path)
-    output, status = Open3.capture2(
-      "python3", READER_SCRIPT, stdin_data: JSON.generate(path: path), err: File::NULL
-    )
+    output, status = HumanRuby::PythonScript.run(READER_SCRIPT, { path: path })
     return {} unless status.success?
 
     JSON.parse(output)

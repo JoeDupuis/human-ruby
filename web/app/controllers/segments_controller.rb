@@ -18,7 +18,7 @@ class SegmentsController < ApplicationController
   def complete
     if @segment.claimed? && @segment.claimed_by?(current_worker_id)
       outcome = params[:outcome] == "stuck" ? "stuck" : "done"
-      @segment.submit(outcome: outcome, comment: params[:comment].presence)
+      @segment.submit(outcome: outcome, comment: params[:comment].to_s.first(1_000).presence)
       redirect_back fallback_location: segment_path(@segment), notice: "Thanks! Your work was submitted."
     elsif @segment.claimed?
       redirect_back fallback_location: segment_path(@segment), alert: "This task belongs to another worker."
